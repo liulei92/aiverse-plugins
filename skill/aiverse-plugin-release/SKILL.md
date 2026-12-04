@@ -1,0 +1,65 @@
+---
+name: "aiverse-plugin-release"
+description: "AiVerse 插件从开发目录同步进 GitHub 仓库、打包、tag 发版、上架 yhdmgf/aiverseRules 商店的流程，版本以本地 plugin.json 为准，含可复制的常用提示词。用户说发布插件、发版、打 tag、上架商店、同步插件到仓库、release 没有、接入插件时使用。"
+---
+# AiVerse 插件发布
+
+开发在 `~/.aiverse/plugin-dev/<目录>/`（宿主监听、改完自动重打包），发布在 `~/workspace/aiverse-plugins/`（git 仓库）。源码以开发目录为准，仓库是镜像；开发目录丢失或换机时先 `python3 scripts/restore-dev.py <目录>` 从仓库恢复（目标已存在会拒绝，`--force` 才覆盖），再继续后续流程。
+
+## 接入新插件
+
+1. `plugin.json` 的 `repository` 改成 `https://github.com/liulei92/aiverse-plugins`；
+2. `python3 scripts/sync-dev.py <目录>`，再 `python3 scripts/package.py <目录>`（打包前按宿主清单规则校验，报错按提示改）；
+3. 根 README 插件表加一行，加 `## <目录>（中文名）` 章节；
+4. 提交 `feat(<目录>): 接入插件仓库（<版本>）`。
+
+## 发版
+
+版本以本地 `plugin.json` 为准：本地跳到多少就发多少，云端不在远端版本上重算。
+
+1. 确认目标版本没发过：
+
+```bash
+ver=$(node -p "require('./<目录>/plugin.json').version")
+git tag -l "<目录>-v$ver"
+```
+
+有输出表示该版本已发布，先升清单版本再继续；
+
+2. `python3 scripts/sync-dev.py <目录>`，`node <目录>/test/harness.mjs` 全绿，`python3 scripts/package.py <目录>` 通过清单校验；
+3. `git add -A && git commit`，`git tag <目录>-v<版本>`，`git push && git push --tags`；
+4. `release.yml` 校验 tag 与清单版本一致后自动出包 `{id}_{version}.zip`。
+
+## 商店
+
+后台上传 zip（默认，通过后自动展开源码、更新索引）；需要控制索引字段时改走 PR。审核：单文件 ≤ 2 MiB、解压 ≤ 16 MiB、禁可执行/脚本、`publisher` 等于 id 首段。索引 `repository` 与包内一致。
+
+## 要点
+
+- 清单限制：贡献项的 `description` ≤ 600 字符、`title`/`name` ≤ 80，超了宿主判「清单无效」，harness 与 CI 都不查这项；
+- 包必须带 `lib/`（dist 依赖）；
+- harness 用绝对路径，不依赖 cwd；
+- 测试 HTTP 客户端加 `agent: false`；
+- workflow 在 `set -e` 下用 `if`，不用 `[ ] &&`；
+- PRoot 里不要 `mv` git 仓库；
+- CI 的 node 用 22。
+
+## 验证
+
+harness 全绿、`package.py` 清单校验通过并输出正常、Actions `verify` 与 `release` 都成功、商店条目 `package_url` 可下载。
+
+## 常用提示词
+
+- 新插件接入：`把 <目录> 接入 aiverse-plugins 仓库：改 repository、同步、打包、README 加章节、提交。`
+- 发版：`发布 <目录>：版本用本地 plugin.json 的值，确认没发过，同步、跑测试、提交、打 tag、推送，并核对 release 资产。`
+- 只同步：`把 <目录> 同步到 aiverse-plugins 并提交。`
+- 状态核对：`检查 <目录> 的 release 与商店条目状态。`
+- CI 修复：`CI 挂了，拉 verify 日志定位并修，修完回写 plugin-dev 再同步。`
+
+## 技能自身
+
+母版在本仓库 `skill/aiverse-plugin-release/`（正文、脚本、workflow 镜像）。改完仓库后安装到宿主技能目录（目标已存在会拒绝，`--force` 覆盖）：
+
+```bash
+python3 scripts/install-skill.py aiverse-plugin-release --force
+```

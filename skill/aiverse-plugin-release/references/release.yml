@@ -1,0 +1,50 @@
+name: release
+
+on:
+  push:
+    tags: ['*-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 校验 tag 并打包
+        id: pack
+        run: |
+          set -e
+          tag="${GITHUB_REF_NAME}"
+          dir=""
+          for d in */; do
+            d="${d%/}"
+            [ -f "$d/plugin.json" ] || continue
+            case "$tag" in "$d"-v*) dir="$d" ;; esac
+          done
+          [ -n "$dir" ] || { echo "tag $tag 找不到对应插件目录"; exit 1; }
+          ver="${tag#"$dir"-v}"
+          manifest=$(node -p "require('./$dir/plugin.json').version")
+          [ "$ver" = "$manifest" ] || { echo "tag 版本 $ver 与 $dir/plugin.json 的 $manifest 不一致"; exit 1; }
+          if [ -f "$dir/test/harness.mjs" ]; then
+            node "$dir/test/harness.mjs"
+          fi
+          python3 scripts/package.py "$dir"
+          zip="$dir/dist-zip/$(node -p "const m=require('./$dir/plugin.json');m.id+'_'+m.version+'.zip'")"
+          [ -f "$zip" ] || { echo "没找到 $zip"; exit 1; }
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+
+      - name: 创建 Release 并上传资产
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "${{ steps.pack.outputs.zip }}" \
+            --title "$(node -p "const m=require('./${{ steps.pack.outputs.dir }}/plugin.json');const n=m.name;((typeof n==='string'?n:(n['zh-CN']||n.default)))+' ${{ steps.pack.outputs.version }}'")" \
+            --generate-notes
