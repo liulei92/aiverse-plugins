@@ -31,10 +31,15 @@ jobs:
           ver="${tag#"$dir"-v}"
           manifest=$(node -p "require('./$dir/plugin.json').version")
           [ "$ver" = "$manifest" ] || { echo "tag 版本 $ver 与 $dir/plugin.json 的 $manifest 不一致"; exit 1; }
+          if [ -f "$dir/test/harness.mjs" ]; then
+            node "$dir/test/harness.mjs"
+          fi
           python3 scripts/package.py "$dir"
+          zip="$dir/dist-zip/$(node -p "const m=require('./$dir/plugin.json');m.id+'_'+m.version+'.zip'")"
+          [ -f "$zip" ] || { echo "没找到 $zip"; exit 1; }
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
           echo "version=$ver" >> "$GITHUB_OUTPUT"
-          echo "zip=$(ls "$dir"/dist-zip/*.zip)" >> "$GITHUB_OUTPUT"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
 
       - name: 创建 Release 并上传资产
         env:
