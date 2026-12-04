@@ -1,0 +1,602 @@
+'use strict';
+
+/**
+ * 插件 runtime 入口。
+ *
+ * 宿主通过 stdin/stdout 上的 JSON-RPC 单行消息调用：
+ *   method ∈ tool.invoke / hook.invoke / ui.invoke，handler 名在 params.handler，参数在 params.args。
+ */
+
+const readline = require('readline');
+
+const config = require('../lib/config');
+const accounts = require('../lib/accounts');
+const gateway = require('../lib/gateway');
+const dumate = require('../lib/dumate');
+const checkin = require('../lib/checkin');
+const calllog = require('../lib/logs');
+const { MODELS, AS_OF } = require('../lib/models');
+
+// ── 宿主通道 ──────────────────────────────────────────────────
+
+const send = (msg) => {
+  try {
+    process.stdout.write(JSON.stringify(msg) + '\n');
+  } catch (e) {
+    // stdout 关闭即插件被结束，忽略
+  }
+};
+
+let hostSeq = 0;
+const hostPending = new Map();
+
+/** 调宿主能力并等应答；长耗时方法（网页登录）单独放宽超时。 */
+function hostCall(method, params, timeoutMs = 30000) {
+  const id = 'host-' + ++hostSeq;
+  return new Promise((resolve, reject) => {
+    hostPending.set(id, { resolve, reject });
+    send({ jsonrpc: '2.0', id, method, params: params || {} });
+    setTimeout(() => {
+      if (hostPending.has(id)) {
+        hostPending.delete(id);
+        reject(new Error(`宿主方法 ${method} 超时`));
+      }
+    }, timeoutMs);
+  });
+}
+
+function handleHostResponse(msg) {
+  const pending = hostPending.get(msg.id);
+  if (!pending) return;
+  hostPending.delete(msg.id);
+  if (msg.error) pending.reject(new Error(msg.error.message || '宿主调用失败'));
+  else pending.resolve(msg.result);
+}
+
+// ── 日志 ──────────────────────────────────────────────────────
+
+const LOG_RING = [];
+const LOG_RING_MAX = 200;
+
+/** 日志统一脱敏：cookie / token 类键值一律打码，不落进页面日志与宿主日志。 */
+function scrubLog(text) {
+  return String(text || '')
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[redacted]')
+    .replace(/((?:cookie|cookies|authorization|token|csrftoken|bce-sessionid|BDUSS|STOKEN)[\s"':=]{1,3})[^\s,;"']{8,}/gi, '$1[redacted]')
+    // 整段 `a=1; b=2; ...` 的 cookie 串：一次性打掉所有值
+    .replace(/((?:[A-Za-z0-9_.-]{2,32}=[^;\s]{6,})(?:;\s*[A-Za-z0-9_.-]{2,32}=[^;\s]{6,})+)/g, '[redacted-cookie]')
+    .replace(/([A-Za-z0-9_\-]{10,})\s*=\s*([^\s;]{16,})/g, '$1=[redacted]');
+}
+
+accounts.setLogSink((level, message) => {
+  const msg = scrubLog(message);
+  LOG_RING.push({ t: Date.now(), level: String(level || 'info'), message: msg });
+  if (LOG_RING.length > LOG_RING_MAX) LOG_RING.splice(0, LOG_RING.length - LOG_RING_MAX);
+  try {
+    send({ jsonrpc: '2.0', id: 'log-' + ++hostSeq, method: 'host.log', params: { level, message: msg } });
+  } catch (e) {
+    try {
+      process.stderr.write(`[${level}] ${msg}\n`);
+    } catch (e2) {
+      // 忽略
+    }
+  }
+});
+
+// ── 网关启停（钩子与工具共用）────────────────────────────────
+
+let stoppedByUser = false;
+
+async function startGateway() {
+  const cfg = config.read();
+  return gateway.start(cfg.port || config.DEFAULTS.port, cfg.lan === true);
+}
+
+/** 供局域网设备使用的地址（首个可用网卡优先）；没检测到网卡返回空串。 */
+function lanUrlFor(port) {
+  const first = gateway.lanAddresses()[0];
+  return first ? `http://${first.address}:${port}/v1` : '';
+}
+
+async function ensureGateway() {
+  if (stoppedByUser) return { running: false, skipped: 'stoppedByUser' };
+  const cfg = config.read();
+  if (cfg.autoStart === false) return { running: false, skipped: 'autoStart=off' };
+  if (gateway.isRunning()) return { running: true, port: gateway.port() };
+  const result = await startGateway();
+  return { running: true, port: result.port };
+}
+
+// ── 账号入库 ──────────────────────────────────────────────────
+
+/** 错误转给人看的短文案：中断类错误不说「aborted」。 */
+function messageOf(err) {
+  if (!err) return '未知错误';
+  if (err.name === 'AbortError' || /aborted/i.test(String(err.message || ''))) return '请求超时或已取消';
+  return String(err.message || err);
+}
+
+// 网页登录的完成状态：页面轮询，插件后台跑
+let loginState = { status: 'idle', startedAt: 0, uid: '', name: '', message: '' };
+
+async function performWebviewLogin(args, ms) {
+  try {
+    const result = await hostCall(
+      'host.webview.login',
+      {
+        url: (args && args.url) || dumate.LOGIN_URL,
+        targetDomain: (args && args.targetDomain) || 'baidu.com',
+        cookieName: 'bce-sessionid',
+        timeoutMs: ms,
+      },
+      ms + 5000,
+    );
+    const cookies = cookiesFromInput((result && result.cookies) || {});
+    if (cookies.length === 0) {
+      throw new Error('宿主未回传 Cookie，请在跳回 console.bce.baidu.com 后点右上角保存');
+    }
+    const saved = await saveAccountFromCookies(cookies);
+    loginState = {
+      status: 'done',
+      startedAt: loginState.startedAt,
+      uid: saved.uid,
+      name: saved.name,
+      message: saved.updated ? '已更新' : '已添加',
+      kicked: saved.kicked || [],
+    };
+  } catch (e) {
+    loginState = {
+      status: 'error',
+      startedAt: loginState.startedAt,
+      uid: '',
+      name: '',
+      message: messageOf(e),
+    };
+    accounts.log('warn', `网页登录失败：${messageOf(e)}`);
+  }
+}
+
+function cookiesFromInput(input) {
+  if (Array.isArray(input)) return dumate.normalizeCookies(input);
+  if (input && typeof input === 'object') {
+    return Object.keys(input)
+      .map((name) => ({ name, value: String(input[name] === undefined ? '' : input[name]), domain: '.baidu.com' }))
+      .filter((c) => c.name);
+  }
+  return dumate.parseCookieString(String(input || ''));
+}
+
+/**
+ * 登录后复检其他账号：同一 WebView 里后登录会把前一个挤下线，
+ * 这里主动打一次 user/info，把已经被踢的立即标红，而不是等下次聊天/签到才暴露。
+ */
+async function probeOtherSessions(targetUid) {
+  const others = accounts.listAll().filter(
+    (a) => String(a.uid) !== String(targetUid) && Array.isArray(a.cookies) && a.cookies.length > 0,
+  );
+  const kicked = [];
+  for (const account of others) {
+    try {
+      await dumate.fetchUserInfo(account.cookies);
+    } catch (e) {
+      if (!e || e.signIn !== 'expired') continue;
+      const list = accounts.listAll();
+      accounts.markInvalid(list, account.uid);
+      accounts.saveAll(list);
+      kicked.push({ uid: String(account.uid).slice(-4), name: account.name || '' });
+    }
+  }
+  return kicked;
+}
+
+/** 校验 Cookie → 按白名单裁剪 → 查账号信息 → 入库（同 uid 覆盖 cookie）。 */
+async function saveAccountFromCookies(cookies) {
+  const raw = cookies || [];
+  const missing = dumate.REQUIRED_COOKIES.filter((name) => !raw.some((c) => c.name === name));
+  if (missing.length > 0) {
+    throw new Error(`Cookie 缺少关键字段：${missing.join('、')}。请确认复制的是 console.bce.baidu.com 请求头里的 Cookie 值`);
+  }
+  // 网页登录回传的是 baidu.com 全域 Cookie，只留 DuMate 用得到的四项
+  const list = dumate.filterCookies(raw);
+  const info = await dumate.fetchUserInfo(list);
+  const all = accounts.listAll();
+  const existing = accounts.find(all, info.uid);
+  if (existing) {
+    existing.cookies = list;
+    existing.name = info.name || existing.name;
+    existing.valid = 'ok';
+    existing.checkedAt = Date.now();
+    existing.cooldownUntil = 0;
+    existing.lastLoginAt = Date.now();
+    existing.invalidAt = 0;
+    accounts.saveAll(all);
+    return { ok: true, updated: true, uid: info.uid, name: existing.name, kicked: await probeOtherSessions(info.uid) };
+  }
+  const account = accounts.makeAccount({ uid: info.uid, name: info.name, cookies: list });
+  all.push(account);
+  accounts.saveAll(all);
+  return { ok: true, updated: false, uid: info.uid, name: account.name, kicked: await probeOtherSessions(info.uid) };
+}
+
+// ── handlers ──────────────────────────────────────────────────
+
+const handlers = {
+  // ── 工具 ──
+  'tools.status': async () => {
+    const all = accounts.listAll();
+    const cfg = config.read();
+    const port = gateway.port() || cfg.port;
+    const lan = gateway.isRunning() ? gateway.bindHost() === '0.0.0.0' : cfg.lan === true;
+    return {
+      running: gateway.isRunning(),
+      port,
+      host: gateway.bindHost(),
+      lan,
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      lanUrl: lan ? lanUrlFor(port) : '',
+      accounts: all.length,
+      enabled: all.filter((a) => a.enabled !== false).length,
+      invalid: all.filter((a) => a.valid === 'invalid').length,
+      models: MODELS.length,
+    };
+  },
+
+  'tools.start': async (args) => {
+    const cfg = config.read();
+    const port = Number(args && args.port) || cfg.port || config.DEFAULTS.port;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('端口必须在 1-65535 之间');
+    const lan = args && args.lan !== undefined ? args.lan === true : cfg.lan === true;
+    stoppedByUser = false;
+    // 已在跑时 gateway.start 直接返回旧实例；监听地址或端口不同得先停，否则返回的状态与实例不一致
+    const wantHost = lan ? '0.0.0.0' : '127.0.0.1';
+    if (gateway.isRunning() && (gateway.bindHost() !== wantHost || gateway.port() !== port)) {
+      await gateway.stop();
+    }
+    const result = await gateway.start(port, lan);
+    config.write(Object.assign({}, cfg, { port, lan }));
+    return {
+      ok: true,
+      port: result.port,
+      lan,
+      baseUrl: `http://127.0.0.1:${result.port}/v1`,
+      lanUrl: lan ? lanUrlFor(result.port) : '',
+    };
+  },
+
+  'tools.stop': async () => {
+    const result = await gateway.stop();
+    stoppedByUser = true;
+    return { ok: true, stopped: result.stopped };
+  },
+
+  'tools.checkin': async (args) => {
+    const uid = String((args && args.uid) || '');
+    const list = accounts.listAll().filter((a) => (uid ? String(a.uid) === uid : a.enabled !== false));
+    const results = await checkin.runWithBudget(list, async (account) => {
+      try {
+        const r = await checkin.checkinOne(account);
+        return { uid: account.uid, name: account.name, ok: r.outcome !== 'failed', outcome: r.outcome, message: r.message };
+      } catch (e) {
+        if (e && e.signIn === 'expired') {
+          const current = accounts.listAll();
+          accounts.markInvalid(current, account.uid);
+          accounts.saveAll(current);
+        }
+        return { uid: account.uid, name: account.name, ok: false, outcome: 'failed', message: messageOf(e) };
+      }
+    });
+    return { results };
+  },
+
+  'tools.points': async (args) => {
+    const uid = String((args && args.uid) || '');
+    const list = accounts.listAll().filter((a) => (uid ? String(a.uid) === uid : true));
+    const results = await checkin.runWithBudget(list, async (account) => {
+      try {
+        const p = await checkin.refreshPoints(account);
+        return { uid: account.uid, name: account.name, ok: true, credit: p.credit, checkinDone: p.checkinDone };
+      } catch (e) {
+        if (e && e.signIn === 'expired') {
+          const current = accounts.listAll();
+          accounts.markInvalid(current, account.uid);
+          accounts.saveAll(current);
+        }
+        return { uid: account.uid, name: account.name, ok: false, message: messageOf(e) };
+      }
+    });
+    return { results };
+  },
+
+  // ── 钩子 ──
+  'hooks.app_started': async () => {
+    try {
+      const info = await ensureGateway();
+      accounts.log('info', `app.started：${JSON.stringify(info)}`);
+      if (config.read().autoCheckin !== false) {
+        checkin.ensureDaily().catch((e) => accounts.log('warn', `自动签到失败：${e.message}`));
+      }
+      return info;
+    } catch (e) {
+      accounts.log('error', `app.started 启动网关失败：${e.message}`);
+      return { running: false, error: e.message };
+    }
+  },
+
+  'hooks.request_started': async () => {
+    try {
+      const info = await ensureGateway();
+      if (config.read().autoCheckin !== false) {
+        checkin.ensureDaily().catch((e) => accounts.log('warn', `自动签到失败：${e.message}`));
+      }
+      return info;
+    } catch (e) {
+      accounts.log('error', `request.started 启动网关失败：${e.message}`);
+      return { running: false, error: e.message };
+    }
+  },
+
+  // ── 页面 ──
+  'ui.state': async () => {
+    const cfg = config.read();
+    const all = accounts.listAll();
+    const port = gateway.port() || cfg.port;
+    const lan = gateway.isRunning() ? gateway.bindHost() === '0.0.0.0' : cfg.lan === true;
+    return {
+      running: gateway.isRunning(),
+      port,
+      host: gateway.bindHost(),
+      lan,
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      lanUrl: lan ? lanUrlFor(port) : '',
+      apiKey: config.apiKeys()[0] || '',
+      apiKeyRequired: config.apiKeys().length > 0,
+      strategy: config.strategy(),
+      autoCheckin: cfg.autoCheckin !== false,
+      autoStart: cfg.autoStart !== false,
+      accounts: all.length,
+      models: MODELS.length,
+      modelsAsOf: AS_OF,
+    };
+  },
+
+  'ui.accounts': async () => {
+    const list = accounts.listAll();
+    return {
+      accounts: list.map((a) => Object.assign(accounts.publicView(a), {
+        checkinToday: a.lastCheckinDate === checkin.today(),
+      })),
+    };
+  },
+
+  'ui.models': async () => ({ models: MODELS, asOf: AS_OF }),
+
+  'ui.set_api_key': async (args) => {
+    const mode = String((args && args.mode) || 'generate');
+    if (mode === 'clear') {
+      config.clearApiKeys();
+      return { ok: true, apiKey: '', apiKeyRequired: false };
+    }
+    const key = config.generateApiKey();
+    return { ok: true, apiKey: key, apiKeyRequired: true };
+  },
+
+  'ui.save_config': async (args) => {
+    const cfg = config.read();
+    const next = Object.assign({}, cfg);
+    if (args && args.port !== undefined) {
+      const port = Number(args.port);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('端口必须在 1-65535 之间');
+      next.port = port;
+    }
+    if (args && args.lan !== undefined) next.lan = args.lan === true;
+    if (args && args.strategy !== undefined) {
+      if (!config.STRATEGIES.includes(args.strategy)) throw new Error(`未知调度策略：${args.strategy}`);
+      next.strategy = args.strategy;
+    }
+    if (args && args.autoCheckin !== undefined) next.autoCheckin = args.autoCheckin !== false;
+    config.write(next);
+
+    // 监听地址与端口都只在 listen 时生效；网关在跑就顺手重启，别让页面挂着旧地址
+    const wasRunning = gateway.isRunning();
+    const changed =
+      (next.lan === true) !== (cfg.lan === true) || Number(next.port) !== Number(gateway.port() || cfg.port);
+    let restarted = false;
+    if (wasRunning && changed) {
+      await gateway.stop();
+      await gateway.start(next.port, next.lan === true);
+      restarted = true;
+    }
+    return {
+      ok: true,
+      port: next.port,
+      lan: next.lan === true,
+      strategy: next.strategy,
+      autoCheckin: next.autoCheckin !== false,
+      restarted,
+    };
+  },
+
+  // 网页登录：优先页面桥 aicode.webview.login，页面桥缺失时降级到这里
+  // 网页登录：宿主登录页可能开很久（短信/扫码），而页面一次 ui.invoke 只有 60s，
+  // 所以这里只负责「发起」，结果落到 loginState，页面轮询 ui.login_state 收尾。
+  'ui.webview_login': async (args) => {
+    if (loginState.status === 'running') {
+      return { started: false, status: 'running', message: '登录已在进行中' };
+    }
+    const ms = Math.min(Math.max(Number((args && args.timeoutMs) || 300000), 10000), 600000);
+    loginState = { status: 'running', startedAt: Date.now(), uid: '', name: '', message: '' };
+    performWebviewLogin(args, ms);
+    return { started: true, status: 'running', timeoutMs: ms };
+  },
+
+  'ui.login_state': async () => ({ ...loginState }),
+
+  'ui.login_with_cookie': async (args) => {
+    const cookies = cookiesFromInput(args && (args.cookies || args.cookie));
+    if (cookies.length === 0) throw new Error('没有解析出 Cookie');
+    return saveAccountFromCookies(cookies);
+  },
+
+  'ui.checkin': async (args) => handlers['tools.checkin'](args),
+
+  'ui.points': async (args) => handlers['tools.points'](args),
+
+  'ui.toggle_account': async (args) => {
+    const uid = String((args && args.uid) || '');
+    const enabled = !(args && args.enabled === false);
+    const list = accounts.listAll();
+    const target = accounts.find(list, uid);
+    if (!target) throw new Error('账号不存在');
+    target.enabled = enabled;
+    accounts.saveAll(list);
+    return { ok: true, uid, enabled };
+  },
+
+  'ui.move_account': async (args) => {
+    const uid = String((args && args.uid) || '');
+    const direction = String((args && args.direction) || '');
+    const list = accounts.listAll();
+    const result = accounts.move(list, uid, direction);
+    if (!result.ok) {
+      throw new Error(result.reason === 'not_found' ? '账号不存在' : '方向只能是 top / up / down');
+    }
+    if (result.moved) accounts.saveAll(list);
+    return { ok: true, moved: result.moved };
+  },
+
+  'ui.remove_account': async (args) => {
+    const uid = String((args && args.uid) || '');
+    const list = accounts.listAll();
+    const rest = list.filter((a) => String(a.uid) !== uid);
+    if (rest.length === list.length) throw new Error('账号不存在');
+    accounts.saveAll(rest);
+    return { ok: true, removed: uid };
+  },
+
+  'ui.logs': async () => ({ logs: LOG_RING.slice(-200), calls: calllog.list() }),
+
+  'ui.clear_logs': async (args) => {
+    const kind = String((args && args.kind) || 'all');
+    if (kind !== 'request') LOG_RING.length = 0;
+    if (kind !== 'system') await calllog.clear();
+    return { ok: true, kind };
+  },
+};
+
+// ── 分发 ──────────────────────────────────────────────────────
+
+const CALL_METHODS = ['tool.invoke', 'hook.invoke', 'ui.invoke'];
+
+function handleHostRequest(id, method, params) {
+  params = params || {};
+  if (CALL_METHODS.indexOf(method) < 0) {
+    return send({ jsonrpc: '2.0', id, error: { code: 'METHOD_UNKNOWN', message: String(method) } });
+  }
+  const name = params.handler;
+  const handler = handlers[name];
+  if (typeof handler !== 'function') {
+    return send({ jsonrpc: '2.0', id, error: { code: 'HANDLER_NOT_FOUND', message: String(name) } });
+  }
+  Promise.resolve()
+    .then(() => handler(params.args || {}))
+    .then((result) => send({ jsonrpc: '2.0', id, result: result === undefined ? null : result }))
+    .catch((error) =>
+      send({
+        jsonrpc: '2.0',
+        id,
+        error: { code: 'PLUGIN_ERROR', message: String((error && error.message) || error) },
+      }),
+    );
+}
+
+// ── 启动 ──────────────────────────────────────────────────────
+
+process.on('uncaughtException', (e) => {
+  try {
+    send({ jsonrpc: '2.0', id: 'crash-' + Date.now(), error: { code: 'PLUGIN_UNCAUGHT', message: String((e && e.stack) || e) } });
+  } catch (x) {
+    // 忽略
+  }
+});
+
+process.on('unhandledRejection', (reason) => {
+  try {
+    send({ jsonrpc: '2.0', id: 'reject-' + Date.now(), error: { code: 'PLUGIN_UNHANDLED', message: String((reason && reason.message) || reason) } });
+  } catch (x) {
+    // 忽略
+  }
+});
+
+// 启动时把已存账号的 Cookie 按白名单裁剪（旧版本登录会把 baidu.com 全域 Cookie 写进去）
+function trimStoredCookies() {
+  const list = accounts.listAll();
+  let changed = false;
+  for (const account of list) {
+    const before = Array.isArray(account.cookies) ? account.cookies.length : 0;
+    const kept = dumate.filterCookies(account.cookies || []);
+    if (kept.length !== before) {
+      account.cookies = kept;
+      changed = true;
+    }
+  }
+  if (changed) {
+    accounts.saveAll(list);
+    accounts.log('info', '已按白名单裁剪已存账号的 Cookie');
+  }
+}
+
+try {
+  const backfill = accounts.listAll();
+  if (accounts.backfillTimes(backfill)) accounts.saveAll(backfill);
+} catch (e) {
+  accounts.log('warn', `回填账号时间失败：${e.message}`);
+}
+
+try {
+  calllog.load();
+} catch (e) {
+  accounts.log('warn', `读取调用日志失败：${e.message}`);
+}
+
+try {
+  trimStoredCookies();
+} catch (e) {
+  accounts.log('warn', `裁剪旧 Cookie 失败：${e.message}`);
+}
+
+try {
+  startGateway().catch((e) => accounts.log('error', `网关自动启动失败：${e.message}`));
+} catch (e) {
+  accounts.log('error', `读取配置失败：${e.message}`);
+}
+
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  let msg;
+  try {
+    msg = JSON.parse(line);
+  } catch (e) {
+    return;
+  }
+  try {
+    if (msg.method && msg.id !== undefined) {
+      handleHostRequest(msg.id, msg.method, msg.params || {});
+    } else if (msg.id !== undefined) {
+      handleHostResponse(msg);
+    }
+  } catch (e) {
+    // 单条消息异常不影响后续
+  }
+});
+
+function shutdown() {
+  gateway.stop()
+    .then(() => calllog.flush())
+    .finally(() => process.exit(0));
+}
+
+rl.on('close', shutdown);
+// 宿主用信号结束插件时也要把日志刷完（SIGKILL 无解，属已知边界）
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

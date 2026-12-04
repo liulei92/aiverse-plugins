@@ -1,0 +1,136 @@
+{
+  "manifestVersion": 1,
+  "id": "liulei92.dumate-gateway",
+  "name": {
+    "default": "DuMate Gateway",
+    "zh-CN": "百度搭子网关"
+  },
+  "version": "1.0.16",
+  "publisher": "liulei92",
+  "repository": "https://github.com/liulei92/aiverse-plugins",
+  "description": {
+    "default": "Self-hosted OpenAI-compatible gateway for Baidu DuMate accounts: cookie login, account pool, daily check-in, points overview. Protocol ported from R227BOUT/magpie-dumate (MIT).",
+    "zh-CN": "把百度搭子（DuMate）账号的个人模型积分接成本地 OpenAI 兼容网关：账号池、每日签到、积分展示。协议移植自 R227BOUT/magpie-dumate（MIT）。"
+  },
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": {
+    "pluginApi": "^1.0.0"
+  },
+  "runtime": {
+    "type": "javascript",
+    "entry": "dist/main.js",
+    "resident": true
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "dumate-local",
+        "name": {
+          "default": "DuMate (Plugin)",
+          "zh-CN": "百度搭子（插件内置）"
+        },
+        "description": {
+          "default": "Gateway served by this plugin on 127.0.0.1:8937 (LAN access can be enabled in the plugin page). Start it from the plugin page.",
+          "zh-CN": "由本插件提供的网关，默认监听 127.0.0.1:8937，可在插件页面开启局域网访问。在插件页面配置并启动。"
+        },
+        "format": "openai",
+        "baseUrl": "http://127.0.0.1:8937/v1"
+      }
+    ],
+    "tools": [
+      {
+        "id": "status",
+        "title": {
+          "default": "Gateway status",
+          "zh-CN": "网关状态"
+        },
+        "description": {
+          "default": "Report gateway state, listen port and account counts.",
+          "zh-CN": "查看网关运行状态、监听端口与账号数。"
+        },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.status"
+      },
+      {
+        "id": "start",
+        "title": {
+          "default": "Start gateway",
+          "zh-CN": "启动网关"
+        },
+        "description": {
+          "default": "Start the local HTTP gateway.",
+          "zh-CN": "启动本地 HTTP 网关。"
+        },
+        "inputSchema": "schemas/start.input.json",
+        "handler": "tools.start"
+      },
+      {
+        "id": "stop",
+        "title": {
+          "default": "Stop gateway",
+          "zh-CN": "停止网关"
+        },
+        "description": {
+          "default": "Stop the local HTTP gateway.",
+          "zh-CN": "停止本地 HTTP 网关。"
+        },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.stop"
+      },
+      {
+        "id": "checkin",
+        "title": {
+          "default": "Daily check-in",
+          "zh-CN": "每日签到"
+        },
+        "description": {
+          "default": "Run daily check-in for one account or all enabled accounts.",
+          "zh-CN": "对一个账号或全部启用账号执行每日签到。"
+        },
+        "inputSchema": "schemas/checkin.input.json",
+        "handler": "tools.checkin"
+      },
+      {
+        "id": "points",
+        "title": {
+          "default": "Refresh points",
+          "zh-CN": "刷新积分"
+        },
+        "description": {
+          "default": "Query each account's DuMate points balance.",
+          "zh-CN": "查询各账号的搭子积分余额。"
+        },
+        "inputSchema": "schemas/checkin.input.json",
+        "handler": "tools.points"
+      }
+    ],
+    "uiEntries": [
+      {
+        "id": "console",
+        "title": {
+          "default": "DuMate Gateway",
+          "zh-CN": "百度搭子网关"
+        },
+        "slot": "settings.ai",
+        "page": "pages/config.html",
+        "icon": "zap"
+      }
+    ],
+    "configPage": "pages/config.html",
+    "hooks": [
+      {
+        "id": "app_boot",
+        "event": "app.started",
+        "handler": "hooks.app_started",
+        "mode": "observe"
+      },
+      {
+        "id": "req_boot",
+        "event": "agent.request.started",
+        "handler": "hooks.request_started",
+        "mode": "observe"
+      }
+    ]
+  }
+}

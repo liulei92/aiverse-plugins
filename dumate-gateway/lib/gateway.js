@@ -1,0 +1,622 @@
+'use strict';
+
+/**
+ * 本地 OpenAI 兼容网关。
+ *
+ *   GET  /health               健康检查
+ *   GET  /v1/models            内置 22 模型清单（带 context_length / max_output_tokens / 能力标记）
+ *   GET  /v1/me                账号与积分概览
+ *   POST /v1/chat/completions  对话（流式/非流式），账号池调度 + failover
+ *
+ * 模型 ID 直接用原始 id（单供应商，不加 `@昵称` 后缀）；带后缀的请求会剥掉后缀再匹配。
+ */
+
+const http = require('http');
+const os = require('os');
+const config = require('./config');
+const accounts = require('./accounts');
+const dumate = require('./dumate');
+const sse = require('./sse');
+const calllog = require('./logs');
+const { MODELS, AS_OF } = require('./models');
+
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+const MAX_SWITCHES = 2;
+const COOLDOWN_MS = 10 * 60 * 1000;
+// 5xx / 网络错误只冷却一小段：既不让同一账号被连续打爆，也不至于永久停用
+const NETWORK_COOLDOWN_MS = 60 * 1000;
+
+let server = null;
+let listenPort = 0;
+let listenHost = '127.0.0.1';
+let starting = null;
+let roundRobinCursor = 0;
+
+// ── 鉴权 ──────────────────────────────────────────────────────
+
+function presentedKey(req) {
+  const header = String(req.headers.authorization || '');
+  if (header) {
+    const idx = header.indexOf(' ');
+    if (idx > 0 && header.slice(0, idx).toLowerCase() === 'bearer') {
+      return header.slice(idx + 1).trim();
+    }
+  }
+  return String(req.headers['x-api-key'] || '').trim();
+}
+
+function authorized(req) {
+  return config.verifyApiKey(presentedKey(req));
+}
+
+// ── 响应工具 ──────────────────────────────────────────────────
+
+function sendJson(res, status, obj) {
+  if (res.destroyed || res.writableEnded) return;
+  const body = Buffer.from(JSON.stringify(obj), 'utf8');
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': body.length,
+    'Access-Control-Allow-Origin': '*',
+  });
+  res.end(body);
+}
+
+function sendError(res, status, message, type, code) {
+  sendJson(res, status, {
+    error: { message: String(message || '请求失败'), type: type || 'proxy_error', code: code === undefined ? null : code },
+  });
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY_BYTES) {
+        const err = new Error('请求体过大');
+        err.code = 'BODY_TOO_LARGE';
+        reject(err);
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+    req.on('close', () => {
+      if (!req.complete) {
+        const err = new Error('请求已中断');
+        err.code = 'REQUEST_ABORTED';
+        reject(err);
+      }
+    });
+  });
+}
+
+// ── 账号调度 ──────────────────────────────────────────────────
+
+function isPickable(account, now) {
+  if (!account) return false;
+  if (account.enabled === false) return false;
+  if (account.valid === 'invalid') return false;
+  if (account.cooldownUntil && account.cooldownUntil > now) return false;
+  return Array.isArray(account.cookies) && account.cookies.length > 0;
+}
+
+function pickable() {
+  const now = Date.now();
+  return accounts.listAll().filter((a) => isPickable(a, now));
+}
+
+/** 策略：credit 积分最高优先 / roundrobin 轮转 / order 按添加顺序。 */
+function pickAccount(excluded) {
+  const list = pickable().filter((a) => !excluded.has(a.uid));
+  if (list.length === 0) return null;
+  const strategy = config.strategy();
+  if (strategy === 'credit') {
+    return list.slice().sort((a, b) => (Number(b.credit) || 0) - (Number(a.credit) || 0))[0];
+  }
+  if (strategy === 'roundrobin') {
+    roundRobinCursor = (roundRobinCursor + 1) % list.length;
+    return list[roundRobinCursor];
+  }
+  return list[0];
+}
+
+function cooldown(uid, ms) {
+  const list = accounts.listAll();
+  const target = accounts.find(list, uid);
+  if (!target) return;
+  target.cooldownUntil = Date.now() + ms;
+  accounts.saveAll(list);
+}
+
+function markInvalid(uid) {
+  const list = accounts.listAll();
+  const target = accounts.find(list, uid);
+  if (!target) return;
+  target.valid = 'invalid';
+  target.checkedAt = Date.now();
+  target.invalidAt = Date.now();
+  accounts.saveAll(list);
+}
+
+// ── 路由：模型清单 ────────────────────────────────────────────
+
+function modelPayload() {
+  return MODELS.map((m) => ({
+    id: m.id,
+    object: 'model',
+    created: 0,
+    owned_by: 'DuMate',
+    name: m.name,
+    context_length: m.context,
+    context_window: m.context,
+    max_context_tokens: m.context,
+    max_output_tokens: m.output,
+    tool_call: m.toolCall,
+    supports_tools: m.toolCall,
+    supports_vision: m.vision,
+    supports_reasoning: m.reasoning,
+    capabilities: { tools: m.toolCall, vision: m.vision, reasoning: m.reasoning },
+  }));
+}
+
+function handleModels(req, res) {
+  if (!authorized(req)) return sendError(res, 401, '访问密钥不匹配：请在插件页复制「访问密钥」填进宿主提供商，或在设置里关闭访问校验');
+  sendJson(res, 200, { object: 'list', data: modelPayload(), as_of: AS_OF });
+}
+
+function handleMe(req, res) {
+  if (!authorized(req)) return sendError(res, 401, '访问密钥不匹配：请在插件页复制「访问密钥」填进宿主提供商，或在设置里关闭访问校验');
+  const list = accounts.listAll();
+  sendJson(res, 200, {
+    object: 'proxy.me',
+    accounts: list.map((a) => accounts.publicView(a)),
+    listenPort,
+    uptime: Math.floor(process.uptime()),
+  });
+}
+
+// ── 路由：对话 ────────────────────────────────────────────────
+
+function switchableStatus(status) {
+  const s = Number(status);
+  if (!s) return true;
+  return s === 401 || s === 403 || s === 429 || s >= 500;
+}
+
+function stripOwnerSuffix(raw) {
+  const text = String(raw || '');
+  const at = text.lastIndexOf('@');
+  return at > 0 ? text.slice(0, at) : text;
+}
+
+async function handleChat(req, res, rawBody) {
+  // 调用日志：请求级统计，收尾时一次性写进内存环。
+  // 注册在鉴权、解析与 404 判断之前，所以「key 不对」「无账号」「坏请求」都会留一条。
+  let switched = 0;
+  const requestStartedAt = Date.now();
+  let firstFrameAt = 0;
+  let usedAccount = '';
+  let translatorRef = null;
+  let aggregatorRef = null;
+  let logged = false;
+  let logModel = '';
+  let logStream = false;
+  const logCall = (overrideStatus) => {
+    if (logged) return;
+    logged = true;
+    const tokens = aggregatorRef ? aggregatorRef.usage() : (translatorRef ? translatorRef.usage() : null);
+    calllog.push({
+      model: logModel,
+      stream: logStream,
+      status: overrideStatus || res.statusCode,
+      ms: Date.now() - requestStartedAt,
+      ttftMs: firstFrameAt ? firstFrameAt - requestStartedAt : 0,
+      switches: switched,
+      account: usedAccount,
+      // null = 上游没给 usage（不伪造成 0）
+      inputTokens: tokens ? (tokens.prompt_tokens || 0) : null,
+      outputTokens: tokens ? (tokens.completion_tokens || 0) : null,
+    });
+  };
+  res.on('error', () => {});
+  res.on('finish', () => logCall());
+  // res.end() 会立刻置 writableEnded；连接在 finish 前断掉时只有 close，故用 writableFinished 判断
+  res.on('close', () => logCall(res.writableFinished ? undefined : 499));
+
+  if (!authorized(req)) {
+    return sendError(res, 401, '访问密钥不匹配：请在插件页复制「访问密钥」填进宿主提供商，或在设置里关闭访问校验');
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(rawBody);
+  } catch (e) {
+    logCall(400);
+    return sendError(res, 400, '请求体不是合法 JSON', 'invalid_request_error');
+  }
+  if (!payload || typeof payload !== 'object') {
+    logCall(400);
+    return sendError(res, 400, '请求体不是 JSON 对象', 'invalid_request_error');
+  }
+
+  const model = stripOwnerSuffix(payload.model) || MODELS[0].id;
+  const streaming = payload.stream === true;
+  logModel = model;
+  logStream = streaming;
+  const bodyText = dumate.prepareChatBody(Object.assign({}, payload, { model }));
+
+  const all = accounts.listAll();
+  const usable = pickable();
+  if (usable.length === 0) {
+    let reason = '没有可用账号，请先在插件里登录百度账号';
+    if (all.length > 0 && all.every((a) => a.enabled === false)) reason = '账号已停用，请在插件里重新启用';
+    else if (all.length > 0 && all.every((a) => a.valid === 'invalid')) reason = '账号已失效，请在插件里重新登录';
+    else if (all.length > 0 && usable.length === 0) reason = '账号都在冷却中，稍后自动恢复';
+    return sendError(res, 404, `DuMate：${reason}`, 'model_not_found');
+  }
+
+  const maxSwitches = Math.min(usable.length - 1, MAX_SWITCHES);
+  const excluded = new Set();
+  let lastError = null;
+
+
+  let clientAborted = false;
+  const abortController = typeof AbortController === 'function' ? new AbortController() : null;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientAborted = true;
+      if (abortController) abortController.abort();
+    }
+  });
+
+  for (;;) {
+    const account = pickAccount(excluded);
+    if (!account) break;
+    usedAccount = String(account.uid).slice(-4);
+
+    let headersSent = false;
+    const aggregator = streaming ? null : sse.createAggregator(model);
+    const translator = sse.createTranslator({ model });
+    aggregatorRef = aggregator;
+    translatorRef = translator;
+    let emittedFrames = 0;
+
+    const emit = (frames) => {
+      if (clientAborted || res.destroyed) return;
+      if (aggregator) {
+        aggregator.push(frames);
+        return;
+      }
+      for (const frame of frames) {
+        // [DONE] 统一在收尾处补发：零帧时不能因为一个 [DONE] 就把响应头写出去
+        if (frame === '[DONE]') continue;
+        if (!headersSent) {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+            'Access-Control-Allow-Origin': '*',
+          });
+          headersSent = true;
+        }
+        if (!firstFrameAt) firstFrameAt = Date.now();
+        emittedFrames += 1;
+        res.write(`data: ${frame}\n\n`);
+      }
+    };
+
+    try {
+      const result = await dumate.openChat(
+        account.cookies,
+        bodyText,
+        (line) => emit(translator.translate(line)),
+        { signal: abortController && abortController.signal, accountId: account.uid },
+      );
+      if (clientAborted) return;
+
+      if (result.usageFellBack) {
+        accounts.log('info', '上游不认 stream_options，已关闭 usage 透传；用量与速度统计会缺失');
+      }
+
+      if (result.status === 401) {
+        // token 重取后仍 401：凭证已死，标失效再换号
+        markInvalid(account.uid);
+        lastError = { status: 401, message: 'DuMate 登录态已失效，请在插件里重新登录' };
+        if (!headersSent && switched < maxSwitches) {
+          excluded.add(account.uid);
+          switched += 1;
+          accounts.log('info', `账号 ${String(account.uid).slice(-4)} 登录失效，换号重试 ${switched}/${maxSwitches}`);
+          continue;
+        }
+        return sendError(res, lastError.status, lastError.message, 'authentication_error');
+      }
+
+      if (result.status < 200 || result.status >= 300) {
+        lastError = {
+          status: result.status,
+          message: result.errorText || `DuMate 返回 HTTP ${result.status}`,
+        };
+        // 冷却与能不能换号无关：单账号也要避免立刻被再次选中
+        if (result.status === 429) cooldown(account.uid, COOLDOWN_MS);
+        else if (result.status >= 500) cooldown(account.uid, NETWORK_COOLDOWN_MS);
+        if (!headersSent && switchableStatus(result.status) && switched < maxSwitches) {
+          excluded.add(account.uid);
+          switched += 1;
+          accounts.log('info', `DuMate HTTP ${result.status}，换号重试 ${switched}/${maxSwitches}`);
+          continue;
+        }
+        return sendError(res, lastError.status, lastError.message, 'upstream_error', lastError.status);
+      }
+
+      if (aggregator) {
+        const upstreamError = aggregator.error();
+        if (upstreamError) {
+          return sendError(res, 502, upstreamError.message, 'upstream_error', upstreamError.code);
+        }
+        if (!aggregator.complete()) {
+          return sendError(res, 502, '上游流被截断（未收到结束标记）', 'upstream_error');
+        }
+        if (aggregator.isEmpty()) {
+          return sendError(res, 502, '上游返回了空内容', 'upstream_error');
+        }
+        return sendJson(res, 200, aggregator.result());
+      }
+
+      // 流式：一帧正文都没出来就是失败，不能伪装成 200 + [DONE]
+      if (!headersSent && emittedFrames === 0) {
+        return sendError(res, 502, '上游没有返回任何内容', 'upstream_error');
+      }
+
+      if (!headersSent) {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+          'Access-Control-Allow-Origin': '*',
+        });
+      }
+      // 上游在流里回 error：HTTP 状态仍是 200，但日志按失败记，别让页面显示成成功
+      if (translator.error()) logCall(502);
+      // 收尾统一补一次 [DONE]：上游发完 finish_reason 就断连接、或不发 [DONE] 时都能收尾
+      if (!res.destroyed) res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    } catch (e) {
+      const aborted = e && (e.name === 'AbortError' || /aborted/i.test(String(e.message || '')));
+      if (aborted) {
+        if (!headersSent) sendError(res, 499, '请求已取消', 'client_closed');
+        else {
+          try {
+            res.end();
+          } catch (e2) {
+            // 连接已断
+          }
+        }
+        return;
+      }
+      accounts.log('error', `对话失败：${e.message}`);
+      lastError = { status: 502, message: e.message || '上游请求失败' };
+      // 网络类失败给 60s 冷却：credit 策略下否则下次请求又会稳定选到同一账号
+      cooldown(account.uid, NETWORK_COOLDOWN_MS);
+      if (!headersSent && switched < maxSwitches) {
+        excluded.add(account.uid);
+        switched += 1;
+        accounts.log('info', `网络错误，换号重试 ${switched}/${maxSwitches}`);
+        continue;
+      }
+      if (!headersSent) return sendError(res, 502, lastError.message, 'upstream_error');
+      logCall(502);
+      // 已吐过头：补一个错误帧 + 终止标记，让宿主能报出原因，而不是看到半截断流
+      try {
+        if (res.destroyed) return;
+        res.write(`data: ${sse.errorFrame(lastError.message)}\n\n`);
+        res.write('data: [DONE]\n\n');
+        res.end();
+      } catch (e2) {
+        // 连接已断
+      }
+      return;
+    }
+  }
+
+  if (lastError) return sendError(res, lastError.status, lastError.message, 'upstream_error', lastError.status);
+  return sendError(res, 404, '没有可用账号', 'model_not_found');
+}
+
+// ── 服务生命周期 ──────────────────────────────────────────────
+
+function createHandler() {
+  return async (req, res) => {
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Authorization, Content-Type, x-api-key',
+      });
+      res.end();
+      return;
+    }
+
+    const url = String(req.url || '/').split('?')[0];
+    try {
+      if (req.method === 'GET' && (url === '/health' || url === '/')) {
+        return sendJson(res, 200, {
+          ok: true,
+          service: 'dumate-gateway',
+          version: require('../plugin.json').version,
+          accounts: accounts.listAll().length,
+          usable: pickable().length,
+        });
+      }
+      if (req.method === 'GET' && url === '/v1/models') return handleModels(req, res);
+      if (req.method === 'GET' && url === '/v1/me') return handleMe(req, res);
+      if (req.method === 'POST' && url === '/v1/chat/completions') {
+        let body;
+        try {
+          body = await readBody(req);
+        } catch (e) {
+          const status = e.code === 'BODY_TOO_LARGE' ? 413 : e.code === 'REQUEST_ABORTED' ? 499 : 400;
+          calllog.push({ model: '', stream: false, status, ms: 0, ttftMs: 0, switches: 0, account: '', inputTokens: null, outputTokens: null });
+          if (status === 413) return sendError(res, 413, '请求体过大', 'invalid_request_error');
+          return sendError(res, status, e.message || '请求读取失败', 'invalid_request_error');
+        }
+        return handleChat(req, res, body);
+      }
+      return sendError(res, 404, `未知路由 ${req.method} ${url}`, 'not_found');
+    } catch (e) {
+      accounts.log('error', `处理 ${url} 失败：${e.message}`);
+      if (!res.headersSent) sendError(res, 500, e.message || '内部错误');
+    }
+  };
+}
+
+/**
+ * 本机可供局域网访问的 IPv4，只用于页面展示与复制，不参与监听。
+ * 排序：wlan > 有线 > 热点 > 其他 > 蜂窝（rmnet 走移动网络，别家设备连不上）。
+ */
+function lanAddresses() {
+  const out = [];
+  let ifaces = {};
+  try {
+    ifaces = os.networkInterfaces();
+  } catch (e) {
+    return out;
+  }
+  for (const name of Object.keys(ifaces)) {
+    for (const item of ifaces[name] || []) {
+      if (!item || item.family !== 'IPv4' || item.internal) continue;
+      if (/^169\.254\./.test(item.address)) continue;
+      // 198.18/15 是基准测试网段（VPN/tun 常用），100.64/10 是运营商 CGNAT，都不是局域网可用地址
+      if (/^198\.(18|19)\./.test(item.address)) continue;
+      if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(item.address)) continue;
+      if (/^0\.0\.0\.0$/.test(item.address)) continue;
+      out.push({ iface: name, address: item.address });
+    }
+  }
+  const rank = (name) => {
+    if (/^wlan/i.test(name)) return 0;
+    if (/^(eth|en)/i.test(name)) return 1;
+    if (/^(ap|swlan|softap|wifi)/i.test(name)) return 2;
+    if (/^(rmnet|pdp|ccwifi|ccmni|wwan)/i.test(name)) return 9;
+    return 5;
+  };
+  return out.sort((a, b) => rank(a.iface) - rank(b.iface));
+}
+
+/** 当前监听地址：0.0.0.0 表示局域网模式，未启动时回落回环。 */
+function bindHost() {
+  return listenHost;
+}
+
+/**
+ * 启动网关。
+ *
+ * 并发去重：自动启动 / 钩子 / tools.start 可能同时调到，共用同一个 starting Promise；
+ * EADDRINUSE 做一次 500ms 重试（stop 强关连接后端口可能还没完全释放）。
+ */
+function start(port, lan) {
+  if (server) return Promise.resolve({ port: listenPort, host: listenHost, already: true });
+  if (starting) return starting;
+
+  const p = Number(port) || config.DEFAULTS.port;
+  const host = lan ? '0.0.0.0' : '127.0.0.1';
+  const run = () =>
+    new Promise((resolve, reject) => {
+      const instance = http.createServer(createHandler());
+      instance.on('error', (e) => {
+        server = null;
+        listenPort = 0;
+        reject(e);
+      });
+      instance.listen(p, host, () => {
+        server = instance;
+        listenPort = p;
+        listenHost = host;
+        const first = lan ? lanAddresses()[0] : null;
+        accounts.log(
+          'info',
+          lan
+            ? `网关已启动：监听 0.0.0.0:${p}，局域网入口 ${first ? `http://${first.address}:${p}/v1` : '未检测到本机 IP'}`
+            : `网关已启动：http://127.0.0.1:${p}/v1`,
+        );
+        resolve({ port: p, host });
+      });
+    });
+
+  starting = run()
+    .catch((e) => {
+      if (e.code !== 'EADDRINUSE') throw e;
+      return new Promise((resolve) => setTimeout(resolve, 500))
+        .then(run)
+        .catch((e2) => {
+          throw new Error(
+            e2.code === 'EADDRINUSE'
+              ? `端口 ${p} 已被占用，可换 ${p + 1}～${p + 10} 之间的空闲端口重试`
+              : e2.message,
+          );
+        });
+    })
+    .finally(() => {
+      starting = null;
+    });
+  return starting;
+}
+
+function closeServer() {
+  return new Promise((resolve) => {
+    if (!server) return resolve({ stopped: false });
+    const instance = server;
+    server = null;
+    listenPort = 0;
+    listenHost = '127.0.0.1';
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve({ stopped: true });
+    };
+    try {
+      instance.closeAllConnections && instance.closeAllConnections();
+    } catch (e) {
+      // 旧 node 没有该方法，靠 close 回调兜底
+    }
+    instance.close(finish);
+    setTimeout(finish, 2000);
+  });
+}
+
+function stop() {
+  return new Promise((resolve) => {
+    if (starting) {
+      starting.then(
+        () => resolve(closeServer()),
+        () => resolve({ stopped: false }),
+      );
+      return;
+    }
+    resolve(closeServer());
+  });
+}
+
+function isRunning() {
+  return server !== null;
+}
+
+function port() {
+  return listenPort;
+}
+
+module.exports = {
+  start,
+  stop,
+  isRunning,
+  port,
+  bindHost,
+  lanAddresses,
+  modelPayload,
+};

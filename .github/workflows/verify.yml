@@ -1,0 +1,68 @@
+name: verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 找出改动了哪些插件
+        id: changed
+        run: |
+          set -e
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            range="origin/${{ github.base_ref }}...HEAD"
+          else
+            before="${{ github.event.before }}"
+            if echo "$before" | grep -qE '^0+$'; then
+              range=""
+            else
+              range="$before..${{ github.sha }}"
+            fi
+          fi
+
+          if [ -n "$range" ]; then
+            changed=$(git diff --name-only "$range" || true)
+          else
+            changed=$(git ls-files)
+          fi
+
+          # 打包脚本、工作流、根 README 改动影响所有插件，退回全量
+          if echo "$changed" | grep -qE '^(scripts/|\.github/|README\.md)'; then
+            dirs=$(for d in */; do d="${d%/}"; [ -f "$d/plugin.json" ] && echo "$d"; done)
+          else
+            dirs=$(echo "$changed" | awk -F/ 'NF>1{print $1}' | sort -u | while read -r d; do [ -f "$d/plugin.json" ] && echo "$d"; done)
+          fi
+
+          if [ -z "$dirs" ]; then
+            echo "没有插件改动，跳过"
+            exit 0
+          fi
+          echo "本次要跑："
+          echo "$dirs"
+          echo "dirs<<EOF" >> "$GITHUB_OUTPUT"
+          echo "$dirs" >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+      - name: 自测与打包
+        if: steps.changed.outputs.dirs != ''
+        run: |
+          set -e
+          echo "${{ steps.changed.outputs.dirs }}" | while read -r dir; do
+            [ -n "$dir" ] || continue
+            if [ -f "$dir/test/harness.mjs" ]; then
+              node "$dir/test/harness.mjs"
+            fi
+            python3 scripts/package.py "$dir"
+          done

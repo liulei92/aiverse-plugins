@@ -1,0 +1,783 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>百度搭子网关</title>
+<link rel="stylesheet" href="/__aicode/theme.css">
+<link rel="stylesheet" href="/__aicode/ui.css">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; }
+  body {
+    background: var(--aiverse-page-bg, #f2f2f6);
+    color: var(--aiverse-on-surface, #1b1b1f);
+    font-family: var(--aiverse-font-sans, system-ui, -apple-system, sans-serif);
+    font-size: calc(14px * var(--aiverse-font-scale, 1));
+    padding: 8px 12px 74px;
+  }
+
+  /* 页头 */
+  .head { display: flex; align-items: center; gap: 8px; padding: 6px 2px 10px; }
+  .head h1 { font-size: calc(17px * var(--aiverse-font-scale, 1)); margin: 0; font-weight: 700; flex: 1; min-width: 0; }
+  .url { font-size: .72em; color: var(--aiverse-subtle-text, #8a8a99); }
+
+  /* 卡片与行 */
+  .card {
+    background: var(--aiverse-card-surface, #fff);
+    border: 1px solid var(--aiverse-subtle-border, #eeeef4);
+    border-radius: 14px;
+    margin-bottom: 10px;
+    overflow: hidden;
+  }
+  .card-h {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 13px 4px;
+    font-size: calc(12px * var(--aiverse-font-scale, 1));
+    color: var(--aiverse-on-surface-variant, #6b6b74);
+  }
+  .card-h .grow { flex: 1; min-width: 0; }
+  .addr { display: flex; align-items: center; gap: 8px; padding: 4px 13px 2px; }
+  .addr:first-child { padding-top: 8px; }
+  .addr .url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .78em; }
+  .addr-tag { flex: none; font-size: .68em; padding: 2px 6px; border-radius: 6px; background: var(--aiverse-surface-variant, #f2f2f6); color: var(--aiverse-on-surface-variant, #666); }
+  .card-b { padding: 2px 0 10px; }
+  .row { display: flex; align-items: center; gap: 9px; padding: 9px 13px; border-top: 1px solid var(--aiverse-subtle-border, #f4f4f8); }
+  .row:first-child { border-top: none; }
+  .row.tight { padding: 7px 13px; }
+  .grow { flex: 1; min-width: 0; }
+  .t { font-size: .95em; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .s { margin-top: 2px; font-size: .76em; color: var(--aiverse-on-surface-variant, #7a7a84); line-height: 1.45; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .actions { display: flex; gap: 6px; flex: none; align-items: center; }
+  .pad { padding: 6px 13px 2px; }
+  .hint { padding: 2px 13px 8px; font-size: .76em; color: var(--aiverse-on-surface-variant, #7a7a84); line-height: 1.55; }
+
+  /* 小按钮（行内密集操作用） */
+  .btn {
+    font-family: inherit; font-size: .82em; font-weight: 600; line-height: 1;
+    border: 0; border-radius: 9px; padding: 9px 12px; cursor: pointer;
+    background: var(--aiverse-primary-soft, #eef1ff); color: var(--aiverse-primary, #3b6cf6);
+    white-space: nowrap;
+  }
+  .btn.primary { background: var(--aiverse-primary, #3b6cf6); color: var(--aiverse-on-primary, #fff); }
+  .btn.danger { background: rgba(210,69,61,.12); color: var(--aiverse-error, #d2453d); }
+  .btn.ghost { background: var(--aiverse-surface-variant, #f2f2f6); color: var(--aiverse-on-surface, #333); }
+  .btn:disabled { opacity: .45; }
+  .btn.wide { width: 100%; padding: 11px; font-size: .86em; }
+
+  /* 标记 */
+  .pill { font-size: .68em; padding: 2px 7px; border-radius: 6px; background: var(--aiverse-surface-variant, #f2f2f6); color: var(--aiverse-on-surface-variant, #666); vertical-align: 1px; }
+  .pill.ok { background: var(--aiverse-success-soft, #e8f8ee); color: var(--aiverse-success, #1f8a4c); }
+  .pill.warn { background: var(--aiverse-warning-soft, #fff4e5); color: var(--aiverse-warning, #a86a12); }
+  .pill.bad { background: rgba(210,69,61,.12); color: var(--aiverse-error, #d2453d); }
+
+  /* 访问密钥 */
+  .keyline { display: flex; align-items: center; gap: 6px; padding: 8px 13px 2px; }
+  .keybox {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    background: var(--aiverse-surface-variant, #f4f4f8); border-radius: 8px; padding: 7px 10px;
+    font-size: .78em;
+  }
+
+  /* 日志 */
+  .log { padding: 4px 13px; font-size: .72em; line-height: 1.5; color: var(--aiverse-on-surface-variant, #6b6b74); word-break: break-all; }
+  .log .tm { color: var(--aiverse-subtle-text, #a0a0aa); margin-right: 6px; }
+  .log.warn { color: var(--aiverse-warning, #a86a12); }
+  .log.error { color: var(--aiverse-error, #c8372d); }
+
+  /* 账号操作弹层 */
+  .sheet-list { padding: 4px 12px 12px; }
+  .sheet-item {
+    display: block; width: 100%; border: 0; text-align: left; cursor: pointer;
+    background: transparent; color: var(--aiverse-on-surface, #1b1b1f);
+    font-family: inherit; font-size: .92em; padding: 13px 8px; border-radius: 10px;
+  }
+  .sheet-item:active { background: var(--aiverse-surface-variant, #f2f2f6); }
+  .sheet-item:disabled { color: var(--aiverse-subtle-text, #b0b0ba); cursor: default; }
+  .sheet-item.danger { color: var(--aiverse-error, #d2453d); }
+
+  /* 空态 */
+  .empty { padding: 16px 13px; text-align: center; font-size: .8em; color: var(--aiverse-on-surface-variant, #999); }
+
+  /* 底部 tab */
+  #tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 55;
+    display: flex; background: var(--aiverse-card-surface, #fff);
+    border-top: 1px solid var(--aiverse-subtle-border, #eeeef4);
+    padding-bottom: env(safe-area-inset-bottom, 0);
+  }
+  #tabbar button {
+    flex: 1; border: 0; background: transparent; font-family: inherit;
+    padding: 12px 0 11px; font-size: .82em; font-weight: 500;
+    color: var(--aiverse-on-surface-variant, #666); cursor: pointer;
+  }
+  #tabbar button.on { color: var(--aiverse-primary, #3b6cf6); font-weight: 700; }
+
+  /* 密度覆盖：宿主默认尺寸偏大，这里按 handoff 实测值压一档 */
+  .aicode-outlined-field { margin: 6px 12px 8px; }
+  .aicode-field { padding: 8px 12px; gap: 4px; }
+  .aicode-input, .aicode-select, .aicode-textarea {
+    min-height: 40px; padding: 10px 12px;
+    border-radius: var(--aicode-radius-sm); font-size: calc(14px * var(--aicode-font-scale));
+  }
+  .aicode-textarea { min-height: 72px; }
+  .aicode-button { min-height: 34px; padding: 0 12px; font-size: calc(13px * var(--aicode-font-scale)); }
+  .aicode-button-compact { min-height: 28px; }
+  .aicode-info-row { padding: 9px 13px; font-size: calc(13px * var(--aicode-font-scale)); }
+  .aicode-segmented { height: 34px; border-radius: var(--aicode-radius-sm); }
+  .aicode-switch { transform: scale(.86); transform-origin: right center; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%);
+    background: rgba(24,24,30,.94); color: #fff; font-size: .78em;
+    padding: 9px 16px; border-radius: 18px; opacity: 0; transition: opacity .18s;
+    pointer-events: none; max-width: 86vw; text-align: center; z-index: 90;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="head">
+    <h1>百度搭子网关</h1>
+    <span class="pill" :class="state.running ? 'ok' : 'bad'">{{ state.running ? '运行中' : '已停止' }}</span>
+  </div>
+
+  <main v-show="tab === 'accounts'">
+    <div class="card">
+      <div class="card-h"><span class="grow">网关</span></div>
+      <div class="card-b">
+        <div class="addr">
+          <span class="addr-tag">本机</span>
+          <span class="mono url">{{ baseUrlText }}</span>
+          <button class="btn sm" @click="copyUrl(baseUrlText)">复制</button>
+        </div>
+        <div class="addr" v-if="state.lan && state.lanUrl">
+          <span class="addr-tag">局域网</span>
+          <span class="mono url">{{ state.lanUrl }}</span>
+          <button class="btn sm" @click="copyUrl(state.lanUrl)">复制</button>
+        </div>
+        <div class="addr" v-else-if="state.lan">
+          <span class="addr-tag">局域网</span>
+          <span class="s url">没有检测到可用网卡地址</span>
+        </div>
+        <div class="row tight">
+          <div class="grow">
+            <div class="t">{{ state.accounts || 0 }} 个账号 · {{ state.models || 0 }} 个模型</div>
+            <div class="s">{{ runningText }}</div>
+          </div>
+          <div class="actions">
+            <button class="btn primary" :disabled="state.running" @click="start">启动</button>
+            <button class="btn ghost" :disabled="!state.running" @click="stop">停止</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><span class="grow">积分</span><button class="btn sm" @click="refreshAllPoints">刷新全部</button></div>
+      <div class="card-b">
+        <div class="row tight">
+          <div class="grow"><div class="t">{{ totalCredit }} 积分</div><div class="s">今日已签 {{ checkedInToday }} / {{ accounts.length }} 个账号</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><span class="grow">账号</span></div>
+      <div class="card-b">
+        <div v-if="!accounts.length" class="empty">还没有账号，先在下面添加</div>
+        <div v-for="a in accounts" :key="a.uid" class="row">
+          <div class="grow">
+            <div class="t">
+              {{ a.name || ('账号 ' + a.uidSuffix) }}
+              <span v-if="a.valid === 'invalid'" class="pill bad">登录失效</span>
+              <span v-else-if="!a.enabled" class="pill">已停用</span>
+            </div>
+            <div class="s">
+              {{ a.credit === null || a.credit === undefined ? '积分未刷新' : (a.credit + ' 积分') }}
+              · {{ a.checkinToday ? '今日已签到' : '今日未签到' }}
+              · {{ a.uidSuffix }}<template v-if="sessionText(a)"> · {{ sessionText(a) }}</template>
+            </div>
+          </div>
+          <div class="actions">
+            <aicode-switch :model-value="a.enabled" @update:model-value="(v) => toggle(a, v)"></aicode-switch>
+            <button class="btn" @click="checkinOne(a.uid)">签到</button>
+            <button class="btn ghost" aria-label="更多操作" @click="openOrder(a)">⋯</button>
+          </div>
+        </div>
+        <div class="pad">
+          <button class="btn ghost wide" :disabled="checkinBusy || !accounts.length" @click="checkinAll">
+            {{ checkinBusy ? '签到中…' : '立即签到（全部）' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><span class="grow">添加账号</span></div>
+      <div class="card-b">
+        <div class="hint" style="padding-top:6px">点「网页登录」后在应用内登录百度账号，等页面跳回 console.bce.baidu.com，再点右上角「保存」。</div>
+        <div class="hint">同一时间只能保持一个百度会话在线：登录新账号会把之前登录的挤下线，被挤的会标红，需要时再登回来。</div>
+        <div class="hint" v-if="loginHint">{{ loginHint }}</div>
+        <div class="pad">
+          <button class="btn primary wide" :disabled="loginBusy" @click="webLogin">{{ loginBusy ? '登录中…' : '网页登录' }}</button>
+        </div>
+        <div class="pad">
+          <button class="btn ghost wide" @click="pasteOpen = !pasteOpen">{{ pasteOpen ? '收起粘贴 Cookie' : '粘贴 Cookie（兜底）' }}</button>
+        </div>
+        <div v-if="pasteOpen">
+          <aicode-field label="Cookie（console.bce.baidu.com 请求头，需含 bce-sessionid）">
+            <aicode-textarea v-model="cookieText" placeholder="BDUSS=...; STOKEN=...; bce-sessionid=..."></aicode-textarea>
+          </aicode-field>
+          <div class="pad" style="padding-bottom:8px">
+            <button class="btn wide" :disabled="loginBusy || !cookieText.trim()" @click="pasteLogin">验证并添加</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <main v-show="tab === 'models'">
+    <div class="card">
+      <div class="card-h"><span class="grow">模型清单（{{ models.length }}）</span><span class="url">{{ state.modelsAsOf || '' }}</span></div>
+      <div class="card-b">
+        <div class="hint" style="padding-top:6px">渠道声明值，不代表账号一定有调用权限；调用失败按上游错误透传。</div>
+        <div v-if="!models.length" class="empty">模型清单未加载</div>
+        <div v-for="m in models" :key="m.id" class="row">
+          <div class="grow">
+            <div class="t">{{ m.name || m.id }}</div>
+            <div class="s mono" v-if="m.name && m.name !== m.id">{{ m.id }}</div>
+            <div class="s">
+              上下文 {{ fmt(m.context) }} · 输出 {{ fmt(m.output) }}
+              <span v-if="m.toolCall" class="pill">工具</span>
+              <span v-if="m.reasoning" class="pill">推理</span>
+              <span v-if="m.vision" class="pill">识图</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <main v-show="tab === 'settings'">
+    <div class="card">
+      <div class="card-h"><span class="grow">访问密钥</span></div>
+      <div class="card-b">
+        <div class="hint" style="padding-top:6px">
+          {{ state.apiKeyRequired
+            ? '宿主提供商里的 API Key 要填这个，否则拉不到模型列表。'
+            : '未启用访问校验：宿主提供商里填任意非空值（如 dumate）即可。' }}
+        </div>
+        <div class="hint" v-if="state.apiKeyRequired">提供商报 401 时：要么复制下面的密钥填进去，要么直接点「关闭访问校验」。</div>
+        <div class="keyline" v-if="state.apiKeyRequired">
+          <span class="keybox mono">{{ state.apiKey }}</span>
+          <button class="btn" @click="copyKey">复制</button>
+        </div>
+        <div class="pad">
+          <button class="btn ghost wide" @click="toggleKey">{{ state.apiKeyRequired ? '关闭访问校验' : '生成随机密钥' }}</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><span class="grow">调度与端口</span></div>
+      <div class="card-b">
+        <aicode-field label="调度策略">
+          <aicode-segmented v-model="strategy" :options="strategyOptions"></aicode-segmented>
+        </aicode-field>
+        <div class="hint" style="padding-top:0">账号列表的顺序就是「顺序」策略的取号顺序；积分优先与轮转下，它只影响并列与轮转起点。</div>
+        <aicode-field label="端口">
+          <aicode-input v-model="portText" type="number" placeholder="8937"></aicode-input>
+        </aicode-field>
+        <div class="row tight">
+          <div class="grow"><div class="t">允许局域网访问</div><div class="s">监听 0.0.0.0，地址在「账号」页网关卡片顶部复制</div></div>
+          <aicode-switch v-model="lanAccess"></aicode-switch>
+        </div>
+        <div class="hint" v-if="lanAccess && !state.apiKeyRequired">局域网已开但没设访问密钥，同网设备都能用你的账号额度；建议到上面生成一枚。</div>
+        <div class="row tight">
+          <div class="grow"><div class="t">每日自动签到</div><div class="s">App 启动或聊天请求时按北京时间日去重</div></div>
+          <aicode-switch v-model="autoCheckin"></aicode-switch>
+        </div>
+        <div class="pad" style="padding-top:8px">
+          <button class="btn primary wide" @click="saveConfig">保存设置</button>
+        </div>
+        <div class="hint">保存时若端口或监听模式有变动且网关在运行，会自动重启网关。</div>
+
+      </div>
+    </div>
+  </main>
+
+  <main v-show="tab === 'logs'">
+    <div class="card">
+      <div class="card-h">
+        <span class="grow">日志</span>
+        <button class="btn" @click="loadLogs">刷新</button>
+        <button class="btn danger" @click="clearLogs">清空</button>
+      </div>
+      <div class="pad" style="padding:2px 12px 8px">
+        <aicode-segmented v-model="logTab" :options="logTabs"></aicode-segmented>
+      </div>
+      <div class="card-b">
+        <template v-if="logTab === 'system'">
+          <div v-if="!logs.length" class="empty">暂无系统日志</div>
+          <div v-for="(l, i) in logs" :key="'s' + i" class="log" :class="l.level">
+            <span class="tm">{{ time(l.t) }}</span>{{ l.message }}
+          </div>
+        </template>
+        <template v-else>
+          <div v-if="!calls.length" class="empty">暂无请求日志</div>
+          <div v-for="(c, i) in calls" :key="'c' + i" class="log" :class="callClass(c)">
+            <span class="tm">{{ time(c.t) }}</span>{{ callText(c) }}
+          </div>
+        </template>
+      </div>
+    </div>
+  </main>
+
+  <div id="tabbar">
+    <button :class="{ on: tab === 'accounts' }" @click="tab = 'accounts'">账号</button>
+    <button :class="{ on: tab === 'models' }" @click="tab = 'models'; loadModels()">模型</button>
+    <button :class="{ on: tab === 'settings' }" @click="tab = 'settings'">设置</button>
+    <button :class="{ on: tab === 'logs' }" @click="tab = 'logs'; loadLogs()">日志</button>
+  </div>
+
+  <aicode-bottom-sheet v-model="orderSheetOpen" title="账号操作">
+    <div class="sheet-list">
+      <button class="sheet-item" :disabled="orderIndex <= 0" @click="moveAccount('top')">置顶</button>
+      <button class="sheet-item" :disabled="orderIndex <= 0" @click="moveAccount('up')">上移</button>
+      <button class="sheet-item" :disabled="orderIndex < 0 || orderIndex >= accounts.length - 1" @click="moveAccount('down')">下移</button>
+      <button class="sheet-item danger" @click="removeFromSheet">删除账号</button>
+    </div>
+  </aicode-bottom-sheet>
+
+  <aicode-dialog
+    v-model="removeOpen"
+    title="删除账号"
+    :message="removeName ? ('删除「' + removeName + '」后需要重新登录，继续吗？') : '删除后需要重新登录，继续吗？'"
+    confirm-text="删除"
+    @confirm="removeConfirmed"></aicode-dialog>
+
+  <div id="toast"></div>
+</div>
+
+<script src="/__aicode/aicode.js"></script>
+<script src="/__aicode/vue.global.prod.js"></script>
+<script src="/__aicode/aicode-ui-vue.js"></script>
+<script>
+const { createApp, ref, computed, onMounted } = Vue;
+
+function toast(text) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+async function invoke(handler, args) {
+  return await aicode.invoke(handler, args || {});
+}
+
+createApp({
+  setup() {
+    const tab = ref('accounts');
+    const state = ref({});
+    const accounts = ref([]);
+    const models = ref([]);
+    const logs = ref([]);
+    const calls = ref([]);
+    const logTab = ref('system');
+    const logTabs = [
+      { value: 'system', label: '系统' },
+      { value: 'request', label: '请求' },
+    ];
+    const strategy = ref('credit');
+    const portText = ref('8937');
+    const lanAccess = ref(false);
+    const autoCheckin = ref(true);
+    const pasteOpen = ref(false);
+    const cookieText = ref('');
+    const loginBusy = ref(false);
+    const loginHint = ref('');
+    const checkinBusy = ref(false);
+    const removeOpen = ref(false);
+    const removeTarget = ref(null);
+    const orderSheetOpen = ref(false);
+    const orderTarget = ref(null);
+    const moving = ref(false);
+    const orderIndex = computed(() =>
+      accounts.value.findIndex((a) => orderTarget.value && a.uid === orderTarget.value.uid));
+
+    const strategyOptions = [
+      { value: 'credit', label: '积分优先' },
+      { value: 'roundrobin', label: '轮转' },
+      { value: 'order', label: '顺序' },
+    ];
+
+    const totalCredit = computed(() => {
+      const sum = accounts.value.reduce((acc, a) => acc + (Number(a.credit) || 0), 0);
+      return Math.round(sum * 100) / 100;
+    });
+
+    const checkedInToday = computed(() => accounts.value.filter((a) => a.checkinToday).length);
+
+    // 卡片顶部上下两行地址：本机（宿主 provider 用）与局域网（同网设备用）
+    const baseUrlText = computed(() =>
+      state.value.baseUrl || ('http://127.0.0.1:' + (state.value.port || 8937) + '/v1'));
+
+    const runningText = computed(() => {
+      if (!state.value.running) return '网关未启动，提供商调用会失败';
+      if (!state.value.lan) return '宿主提供商可直接调用';
+      return state.value.lanUrl ? '局域网模式：同网设备用上面的局域网地址' : '局域网模式已开，但没有可用网卡地址';
+    });
+
+    const removeName = computed(() =>
+      removeTarget.value ? (removeTarget.value.name || ('账号 ' + removeTarget.value.uidSuffix)) : '');
+
+    function fmt(n) {
+      const v = Number(n) || 0;
+      if (!v) return '—';
+      if (v >= 1000000) return Math.round(v / 100000) / 10 + 'M';
+      if (v >= 1000) return Math.round(v / 1000) + 'K';
+      return String(v);
+    }
+
+    function ago(ts) {
+      const diff = Date.now() - Number(ts || 0);
+      if (!(diff >= 0)) return '';
+      if (diff < 60000) return '刚刚';
+      if (diff < 3600000) return Math.floor(diff / 60000) + ' 分钟前';
+      if (diff < 86400000) return Math.floor(diff / 3600000) + ' 小时前';
+      return Math.floor(diff / 86400000) + ' 天前';
+    }
+
+    function sessionText(a) {
+      if (a && a.invalidAt) return '失效于 ' + ago(a.invalidAt);
+      if (a && a.lastLoginAt) return '登录于 ' + ago(a.lastLoginAt);
+      return '';
+    }
+
+    function time(ts) {
+      const d = new Date(Number(ts) || Date.now());
+      const p = (x) => String(x).padStart(2, '0');
+      return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+    }
+
+    async function refreshState() {
+      state.value = await invoke('ui.state');
+      strategy.value = state.value.strategy || 'credit';
+      portText.value = String(state.value.port || 8937);
+      lanAccess.value = state.value.lan === true;
+      autoCheckin.value = state.value.autoCheckin !== false;
+    }
+
+    async function refreshAccounts() {
+      const r = await invoke('ui.accounts');
+      accounts.value = r.accounts || [];
+    }
+
+    async function refreshAll() {
+      try {
+        await refreshState();
+        await refreshAccounts();
+      } catch (e) {
+        toast(e.message || '刷新失败');
+      }
+    }
+
+    async function start() {
+      try {
+        await invoke('tools.start', {});
+        toast('已启动');
+        await refreshState();
+      } catch (e) {
+        toast(e.message || '启动失败');
+      }
+    }
+
+    async function stop() {
+      try {
+        await invoke('tools.stop', {});
+        toast('已停止');
+        await refreshState();
+      } catch (e) {
+        toast(e.message || '停止失败');
+      }
+    }
+
+    async function toggleKey() {
+      try {
+        const mode = state.value.apiKeyRequired ? 'clear' : 'generate';
+        const r = await invoke('ui.set_api_key', { mode });
+        await refreshState();
+        toast(mode === 'clear' ? '已关闭访问校验' : '已生成密钥，复制后填进提供商');
+      } catch (e) {
+        toast(e.message || '操作失败');
+      }
+    }
+
+    async function copyKey() {
+      const key = state.value.apiKey || '';
+      if (!key) return;
+      try {
+        await aicode.clipboard.write(key);
+        toast('已复制');
+      } catch (e) {
+        toast('复制失败，请长按密钥选择复制');
+      }
+    }
+
+    async function copyUrl(text) {
+      const value = String(text || '').trim();
+      if (!value) return;
+      try {
+        await aicode.clipboard.write(value);
+        toast('已复制 ' + value);
+      } catch (e) {
+        toast('复制失败，请长按地址选择复制');
+      }
+    }
+
+    // 登录：插件后台跑宿主登录页，页面轮询状态（一次 invoke 只有 60s，不等长登录）
+    async function webLogin() {
+      loginBusy.value = true;
+      loginHint.value = '';
+      try {
+        const options = {
+          url: 'https://login.bce.baidu.com/?from=oa_dumate&redirect=https%3A%2F%2Fconsole.bce.baidu.com%2F',
+          targetDomain: 'baidu.com',
+          cookieName: 'bce-sessionid',
+          timeoutMs: 300000,
+        };
+        const started = await invoke('ui.webview_login', options);
+        if (!started || !started.started) {
+          toast((started && started.message) || '登录已在进行中');
+          return;
+        }
+        loginHint.value = '登录页已打开，完成后这里会自动刷新';
+        const deadline = Date.now() + 5 * 60 * 1000;
+        while (Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 2000));
+          let st;
+          try {
+            st = await invoke('ui.login_state');
+          } catch (e) {
+            continue;
+          }
+          if (st.status === 'done') {
+            const kicked = (st.kicked || []).map((k) => k.name || ('账号 ' + k.uid)).join('、');
+            toast((st.message || '已添加') + ' ' + (st.name || st.uid || '') + (kicked ? ('；' + kicked + ' 已被挤下线') : ''));
+            loginHint.value = '';
+            await refreshAll();
+            return;
+          }
+          if (st.status === 'error') {
+            toast(st.message || '登录失败');
+            loginHint.value = '';
+            return;
+          }
+        }
+        toast('登录超时，可重试或改用粘贴 Cookie');
+      } catch (e) {
+        toast(e.message || '登录失败');
+      } finally {
+        loginBusy.value = false;
+        loginHint.value = '';
+      }
+    }
+
+    async function pasteLogin() {
+      if (!cookieText.value.trim()) return;
+      loginBusy.value = true;
+      try {
+        const r = await invoke('ui.login_with_cookie', { cookie: cookieText.value.trim() });
+        toast((r.updated ? '已更新 ' : '已添加 ') + (r.name || r.uid));
+        cookieText.value = '';
+        pasteOpen.value = false;
+        await refreshAll();
+      } catch (e) {
+        toast(e.message || '添加失败');
+      } finally {
+        loginBusy.value = false;
+      }
+    }
+
+    async function toggle(account, enabled) {
+      try {
+        await invoke('ui.toggle_account', { uid: account.uid, enabled });
+        await refreshAccounts();
+      } catch (e) {
+        toast(e.message || '操作失败');
+      }
+    }
+
+    async function checkinOne(uid) {
+      try {
+        const r = await invoke('ui.checkin', { uid });
+        const first = (r.results || [])[0];
+        toast(first ? first.message : '已提交');
+        await refreshAccounts();
+      } catch (e) {
+        toast(e.message || '签到失败');
+      }
+    }
+
+    async function checkinAll() {
+      checkinBusy.value = true;
+      try {
+        const r = await invoke('ui.checkin', {});
+        const list = r.results || [];
+        const claimed = list.filter((x) => x.outcome === 'claimed').length;
+        const done = list.filter((x) => x.outcome === 'done').length;
+        const failed = list.filter((x) => x.outcome === 'failed').length;
+        toast(`签到完成：成功 ${claimed}、已签 ${done}、失败 ${failed}`);
+        await refreshAccounts();
+      } catch (e) {
+        toast(e.message || '签到失败');
+      } finally {
+        checkinBusy.value = false;
+      }
+    }
+
+    async function refreshAllPoints() {
+      try {
+        const r = await invoke('ui.points', {});
+        const list = r.results || [];
+        const ok = list.filter((x) => x.ok).length;
+        toast(`已刷新 ${ok} / ${list.length} 个账号`);
+        await refreshAccounts();
+      } catch (e) {
+        toast(e.message || '刷新失败');
+      }
+    }
+
+    function askRemove(account) {
+      removeTarget.value = account;
+      removeOpen.value = true;
+    }
+
+    function openOrder(account) {
+      orderTarget.value = account;
+      orderSheetOpen.value = true;
+    }
+
+    async function moveAccount(direction) {
+      const target = orderTarget.value;
+      if (!target || moving.value) return;
+      moving.value = true;
+      try {
+        const r = await invoke('ui.move_account', { uid: target.uid, direction });
+        orderSheetOpen.value = false;
+        await refreshAccounts();
+        if (r.moved) toast('已调整顺序');
+      } catch (e) {
+        toast(e.message || '调整失败');
+      } finally {
+        moving.value = false;
+      }
+    }
+
+    function removeFromSheet() {
+      const target = orderTarget.value;
+      orderSheetOpen.value = false;
+      if (target) askRemove(target);
+    }
+
+    async function removeConfirmed() {
+      const target = removeTarget.value;
+      removeOpen.value = false;
+      if (!target) return;
+      try {
+        await invoke('ui.remove_account', { uid: target.uid });
+        toast('已删除');
+        await refreshAll();
+      } catch (e) {
+        toast(e.message || '删除失败');
+      }
+    }
+
+    async function saveConfig() {
+      try {
+        const r = await invoke('ui.save_config', {
+          port: Number(portText.value) || 8937,
+          lan: lanAccess.value,
+          strategy: strategy.value,
+          autoCheckin: autoCheckin.value,
+        });
+        toast(r && r.restarted ? '已保存并重启网关' : '已保存');
+        await refreshState();
+      } catch (e) {
+        toast(e.message || '保存失败');
+      }
+    }
+
+    async function loadModels() {
+      try {
+        const r = await invoke('ui.models');
+        models.value = r.models || [];
+      } catch (e) {
+        toast(e.message || '模型清单读取失败');
+      }
+    }
+
+    function callText(c) {
+      const parts = [
+        c.model || '-',
+        '账号' + (c.account || '-'),
+        c.stream ? '流式' : '非流式',
+        Number(c.status) === 499 ? '客户端中断' : 'HTTP ' + c.status,
+        (Math.max(0, Number(c.ms) || 0) / 1000).toFixed(1) + 's',
+      ];
+      if (c.ttftMs) parts.push('首字 ' + (Number(c.ttftMs) / 1000).toFixed(1) + 's');
+      const tok = (v) => (v === null || v === undefined ? '—' : v);
+      parts.push('↑' + tok(c.inputTokens) + ' ↓' + tok(c.outputTokens));
+      if (c.switches) parts.push('换号 ' + c.switches);
+      return parts.join(' · ');
+    }
+
+    function callClass(c) {
+      if (Number(c.status) >= 400) return 'error';
+      return c.switches ? 'warn' : '';
+    }
+
+    async function loadLogs() {
+      try {
+        const r = await invoke('ui.logs');
+        logs.value = r.logs || [];
+        calls.value = r.calls || [];
+      } catch (e) {
+        toast(e.message || '日志读取失败');
+      }
+    }
+
+    async function clearLogs() {
+      try {
+        const kind = logTab.value === 'request' ? 'request' : 'system';
+        await invoke('ui.clear_logs', { kind });
+        if (kind === 'request') calls.value = [];
+        else logs.value = [];
+      } catch (e) {
+        toast(e.message || '清空失败');
+      }
+    }
+
+    onMounted(() => {
+      refreshAll();
+      loadModels();
+    });
+
+    return {
+      tab, state, accounts, models, logs, calls, logTab, logTabs, strategy, portText, lanAccess, autoCheckin, pasteOpen, cookieText,
+      loginBusy, loginHint, checkinBusy, removeOpen, orderSheetOpen, orderIndex, moving,
+      strategyOptions, totalCredit, checkedInToday, removeName, baseUrlText, runningText,
+      fmt, time, ago, sessionText, callText, callClass, start, stop, toggleKey, copyKey, copyUrl, webLogin, pasteLogin, toggle, checkinOne, checkinAll,
+      refreshAllPoints, askRemove, removeConfirmed, saveConfig, loadModels, loadLogs, clearLogs,
+      openOrder, moveAccount, removeFromSheet,
+    };
+  },
+}).use(AicodeUI).mount('#app');
+</script>
+</body>
+</html>

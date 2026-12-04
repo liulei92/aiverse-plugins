@@ -1,0 +1,98 @@
+# aiverse-plugins
+
+个人开发的 AiVerse 插件源码合集。每个插件一个子目录，安装包通过本仓库的 GitHub Release 发布。
+
+## 插件
+
+| 插件 | 目录 | 插件 ID | 说明 |
+|---|---|---|---|
+| 百度搭子网关 | [`dumate-gateway/`](dumate-gateway/) | `liulei92.dumate-gateway` | 把百度搭子账号的模型积分接成本地 OpenAI 兼容网关 |
+
+## 安装
+
+1. 到 [Releases](https://github.com/liulei92/aiverse-plugins/releases) 找插件的最新版本；
+2. 下载资产 `{插件ID}_{版本}.zip`，例如 `liulei92.dumate-gateway_1.0.16.zip`；
+3. 在 AiVerse 插件页导入该 zip 安装；
+4. 覆盖升级保留插件 ID，账号与配置不丢。
+
+## dumate-gateway（百度搭子网关）
+
+把百度搭子（DuMate）账号的个人模型积分接成本地 OpenAI 兼容网关，供 AiVerse 聊天直接调用。
+
+| 项 | 值 |
+|---|---|
+| 插件 ID | `liulei92.dumate-gateway` |
+| 默认地址 | `http://127.0.0.1:8937/v1` |
+| 提供商格式 | OpenAI 兼容 |
+| 访问密钥 | 默认关闭；开启后校验 `Authorization: Bearer` |
+| 内置模型 | 22 个渠道声明模型（上下文 / 输出 / 工具 / 推理 / 识图标记） |
+
+功能：
+
+- 多账号池：积分优先（默认）/ 轮转 / 顺序三种调度，401 自动标失效并换号，429 冷却 10 分钟、5xx 与网络错误冷却 60 秒；
+- 网页登录取 Cookie，登录页不可用时用粘贴 Cookie 兜底，入库只保留四项关键 Cookie；
+- 每日签到与积分查询，按北京时间日去重，App 启动或聊天请求时自动触发；
+- 局域网访问开关：开启后监听 `0.0.0.0`，账号页网关卡片上下两行显示本机 / 局域网地址并各自可复制；
+- 请求日志：模型、账号尾号、流式、状态码、耗时、首字、tokens、换号次数，不记请求体与回复正文，日志自动脱敏。
+
+上手：
+
+1. 插件页「添加账号」：网页登录，或粘贴 `console.bce.baidu.com` 请求头里的 Cookie；
+2. 宿主提供商选「百度搭子（插件内置）」，API Key 必须非空；插件默认不校验，填任意值即可，想加锁就到插件设置里生成访问密钥并填同一个；
+3. 拉取模型列表。模型清单是渠道声明值，账号实际能调哪些以调用结果为准。
+
+已知限制：
+
+- 登录会话无法本地续期，过期只能重新登录；
+- 同一个登录 WebView 里多账号会互相挤下线，被挤的会标红；
+- 上游接口或客户端版本变化可能导致失效，插件直接透传上游错误，不做伪造；
+- 不记录用量明细（上游没有明细接口），只有请求元数据。
+
+协议核心移植自 [R227BOUT/magpie-dumate](https://github.com/R227BOUT/magpie-dumate)（MIT），许可与来源声明见 [`dumate-gateway/LICENSE`](dumate-gateway/LICENSE)。
+
+## 开发
+
+插件在 `~/.aiverse/plugin-dev/<目录>/` 开发（宿主监听该目录，改动会自动重打包），完成后同步到本仓库：
+
+```bash
+python3 scripts/sync-dev.py dumate-gateway
+```
+
+同步只覆盖对应插件目录，仓库根的文件不会被改动。
+
+## 发布
+
+1. 改插件目录下 `plugin.json` 的 `version`（每次改动都升版本）；
+2. 同步并跑自测：
+
+```bash
+python3 scripts/sync-dev.py dumate-gateway
+node dumate-gateway/test/harness.mjs
+```
+
+3. 提交并打 tag，格式为 `<目录>-v<版本>`：
+
+```bash
+git add -A
+git commit -m "feat(dumate-gateway): 改动说明（1.0.16）"
+git tag dumate-gateway-v1.0.16
+git push
+git push --tags
+```
+
+4. tag 推送后 `release` workflow 自动打包并创建 Release，资产名固定为 `{插件ID}_{版本}.zip`；
+   `verify` workflow 只跑改动过的插件，改 `scripts/`、`.github/` 或根 README 时跑全量；
+5. 上架商店：向 [jieapi/AiCode-Plugins-Store](https://github.com/jieapi/AiCode-Plugins-Store) 提交 `index.json` 的 PR，一次一个插件，`author` 与包内 `publisher` 一致。
+
+## 免责声明
+
+- 本仓库是个人开发的第三方工具，与百度、AiVerse 官方及其关联公司无关，未获得其授权、认可或支持。
+- 插件依赖第三方服务的非公开接口，接口、鉴权与风控随时可能变化，插件可能失效或表现异常；不承诺可用性、连续性或兼容性。
+- 使用插件需要你在本机保存平台账号凭据（Cookie、访问密钥等）。凭据只保存在本机插件数据目录，不会上传到本仓库或作者；账号安全、会话失效、限流、封禁等风险由使用者自行评估和承担。
+- 插件按「现状」提供，不附带任何明示或暗示的担保。因使用或无法使用插件造成的直接或间接损失，作者不承担责任。
+- 请遵守你所在地区的法律法规与相关平台的服务条款，不要将插件用于商业转售、批量注册、绕过付费或其他违规用途。
+- 各插件目录内的 `LICENSE`、来源声明优先于本节；插件名称与商标归各自所有者。
+
+## 许可
+
+除各插件目录另有声明外，本仓库内容采用 MIT 许可，见 [LICENSE](LICENSE)。

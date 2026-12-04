@@ -1,0 +1,1112 @@
+// 离线冒烟：不联网、不消耗积分。用法：node test/harness.mjs
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dumate-harness-'));
+process.env.AICODE_DATA_DIR = tmp;
+
+const dumate = require('../lib/dumate.js');
+const sse = require('../lib/sse.js');
+const gateway = require('../lib/gateway.js');
+const checkinLib = require('../lib/checkin.js');
+const accountsLib = require('../lib/accounts.js');
+const calllog = require('../lib/logs.js');
+const { MODELS, AS_OF } = require('../lib/models.js');
+
+let passed = 0;
+let failed = 0;
+const failures = [];
+
+function assert(cond, message) {
+  if (!cond) throw new Error(message || '断言失败');
+}
+
+function eq(actual, expected, message) {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a !== b) throw new Error(`${message || '不相等'}\n  实际: ${a}\n  期望: ${b}`);
+}
+
+async function test(name, fn) {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`PASS ${name}`);
+  } catch (e) {
+    failed += 1;
+    failures.push({ name, error: e });
+    console.log(`FAIL ${name}: ${e.message}`);
+  }
+}
+
+// ── fetch 替身 ────────────────────────────────────────────────
+
+const realFetch = global.fetch;
+
+function jsonResponse(obj, status = 200) {
+  const text = JSON.stringify(obj);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => 'application/json; charset=utf-8' },
+    text: async () => text,
+    body: null,
+  };
+}
+
+function sseResponse(frames, status = 200) {
+  const encoder = new TextEncoder();
+  const payload = frames.map((f) => `data: ${f}\n\n`).join('');
+  let sent = false;
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => 'text/event-stream' },
+    text: async () => payload,
+    body: {
+      getReader() {
+        return {
+          read: async () => {
+            if (sent) return { done: true, value: undefined };
+            sent = true;
+            return { done: false, value: encoder.encode(payload) };
+          },
+          releaseLock() {},
+        };
+      },
+    },
+  };
+}
+
+/** 按 URL 分派的 fetch 替身；routes 里每个键可以是「响应对象」或「响应工厂」。 */
+function mockFetch(routes) {
+  const calls = [];
+  global.fetch = async (url, init) => {
+    const u = String(url);
+    calls.push({ url: u, init });
+    const key = Object.keys(routes).find((k) => u.includes(k));
+    if (!key) throw new Error(`未预期的请求：${u}`);
+    const route = routes[key];
+    const list = Array.isArray(route) ? route : [route];
+    const index = calls.filter((c) => c.url.includes(key)).length - 1;
+    const pick = list[Math.min(index, list.length - 1)];
+    return typeof pick === 'function' ? pick(url, init) : pick;
+  };
+  return calls;
+}
+
+function restoreFetch() {
+  global.fetch = realFetch;
+}
+
+// ── Cookie ────────────────────────────────────────────────────
+
+await test('cookie：解析粘贴串并剥引号', () => {
+  const list = dumate.parseCookieString('BDUSS=abc; STOKEN="x y"; bce-sessionid=s1; bad');
+  eq(list.map((c) => c.name), ['BDUSS', 'STOKEN', 'bce-sessionid']);
+  eq(list[1].value, 'x y');
+  assert(list.every((c) => c.domain === '.baidu.com'), '粘贴串应统一记 .baidu.com');
+});
+
+await test('cookie：无 domain 视为匹配所有目标域', () => {
+  const list = [{ name: 'a', value: '1' }, { name: 'b', value: '2' }];
+  eq(dumate.buildCookieHeader(list, 'console.bce.baidu.com'), 'a=1; b=2');
+  eq(dumate.buildCookieHeader(list, 'dumate-svc.baidu.com'), 'a=1; b=2');
+});
+
+await test('cookie：按域名过滤 + 特殊字符加引号', () => {
+  const list = [
+    { name: 'keep', value: 'v', domain: '.baidu.com' },
+    { name: 'drop', value: 'v', domain: '.example.com' },
+    { name: 'quoted', value: 'a=b;c', domain: 'console.bce.baidu.com' },
+  ];
+  const header = dumate.buildCookieHeader(list, 'console.bce.baidu.com');
+  assert(header.includes('keep=v'), '应包含 baidu 域 cookie');
+  assert(!header.includes('drop='), '不应包含无关域 cookie');
+  eq(header, 'keep=v; quoted="a=b;c"');
+});
+
+await test('cookie：csrftoken 取 bce-user-info', () => {
+  const list = dumate.parseCookieString('bce-user-info="tok123"; bce-sessionid=s1');
+  eq(dumate.extractCsrfToken(list, 'console.bce.baidu.com'), 'tok123');
+  eq(dumate.extractCsrfToken(list, 'dumate-svc.baidu.com'), 'tok123');
+  eq(dumate.extractCsrfToken(list, 'example.com'), '');
+});
+
+// ── 请求体整形 ────────────────────────────────────────────────
+
+await test('reasoning：none 关思考并删档位', () => {
+  const body = dumate.normalizeReasoningBody(JSON.stringify({ model: 'deepseek-v41-flash', reasoning_effort: 'none' }));
+  const parsed = JSON.parse(body);
+  assert(!('reasoning_effort' in parsed), 'none 应删除 reasoning_effort');
+  eq(parsed.thinking, { type: 'disabled' });
+  eq(parsed.enable_thinking, false);
+});
+
+await test('reasoning：low 归一为 high，high 保留', () => {
+  const low = JSON.parse(dumate.normalizeReasoningBody(JSON.stringify({ model: 'deepseek-v41-flash', reasoning_effort: 'low' })));
+  eq(low.reasoning_effort, 'high');
+  eq(low.thinking, { type: 'enabled' });
+  const high = JSON.parse(dumate.normalizeReasoningBody(JSON.stringify({ model: 'deepseek-v41-flash', reasoning_effort: 'high' })));
+  eq(high.reasoning_effort, 'high');
+});
+
+await test('reasoning：其它模型不动', () => {
+  const input = JSON.stringify({ model: 'kimi-k3', reasoning_effort: 'low' });
+  eq(dumate.normalizeReasoningBody(input), input);
+});
+
+await test('body：默认透传 stream_options 且强流式', () => {
+  const body = JSON.parse(dumate.prepareChatBody({ model: 'kimi-k3', stream: false, stream_options: { include_usage: true }, messages: [] }));
+  eq(body.stream, true);
+  eq(body.stream_options, { include_usage: true });
+  const noOpts = JSON.parse(dumate.prepareChatBody({ model: 'kimi-k3', messages: [] }));
+  eq(noOpts.stream_options, { include_usage: true }, '宿主没带也要补上，否则上游不回 usage');
+  eq(noOpts.model, 'kimi-k3');
+});
+
+// ── 模型清单 ──────────────────────────────────────────────────
+
+await test('models：22 条且字段映射到宿主可解析形状', () => {
+  eq(MODELS.length, 22);
+  assert(MODELS.every((m) => m.id && m.context > 0 && m.output > 0), '所有模型应有上下文与输出上限');
+  const flash = MODELS.find((m) => m.id === 'deepseek-v41-flash');
+  eq(flash.reasoning, true, 'deepseek-v41-flash 应标推理能力');
+  eq(AS_OF, '2026-11-13');
+});
+
+await test('models：/v1/models 载荷含 context_length / max_output_tokens / tool_call', () => {
+  const payload = gateway.modelPayload();
+  eq(payload.length, 22);
+  const first = payload[0];
+  eq(typeof first.context_length, 'number');
+  eq(typeof first.max_output_tokens, 'number');
+  eq(typeof first.tool_call, 'boolean');
+  eq(typeof first.supports_vision, 'boolean');
+  assert(first.context_length === first.context_window, 'context_length 与 context_window 应一致');
+});
+
+// ── SSE ───────────────────────────────────────────────────────
+
+await test('sse：翻译改名并透传，[DONE] 收尾', () => {
+  const tr = sse.createTranslator({ model: 'my-model' });
+  const frames = tr.translate(`data: ${JSON.stringify({ id: 'x', choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: null }] })}`);
+  eq(frames.length, 1);
+  eq(JSON.parse(frames[0]).model, 'my-model');
+  eq(tr.translate('data: [DONE]'), ['[DONE]']);
+});
+
+await test('sse：流内 error 帧转成错误对象', () => {
+  const tr = sse.createTranslator({ model: 'm' });
+  const frames = tr.translate(`data: ${JSON.stringify({ error: { message: 'boom', code: 500 } })}`);
+  const parsed = JSON.parse(frames[0]);
+  eq(parsed.error.message, 'boom');
+});
+
+await test('sse：聚合正文、工具调用与 usage', () => {
+  const agg = sse.createAggregator('m');
+  const tr = sse.createTranslator({ model: 'm' });
+  const feed = (obj) => agg.push(tr.translate(`data: ${JSON.stringify(obj)}`));
+  feed({ id: '1', choices: [{ index: 0, delta: { role: 'assistant', content: '你' } }] });
+  feed({ id: '1', choices: [{ index: 0, delta: { content: '好' } }] });
+  feed({ id: '1', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: 'get_', arguments: '{"a"' } }] } }] });
+  feed({ id: '1', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: 'time', arguments: ':1}' } }] } }] });
+  feed({ id: '1', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } });
+  const out = agg.result();
+  eq(out.choices[0].message.content, '你好');
+  eq(out.choices[0].message.tool_calls[0].function.name, 'get_time');
+  eq(out.choices[0].message.tool_calls[0].function.arguments, '{"a":1}');
+  eq(out.choices[0].finish_reason, 'tool_calls');
+  eq(out.usage.total_tokens, 5);
+});
+
+await test('sse：空流判空', () => {
+  const agg = sse.createAggregator('m');
+  assert(agg.isEmpty(), '没有内容时应为空');
+});
+
+// ── token 单飞 ────────────────────────────────────────────────
+
+await test('token：并发去重，缓存命中不再请求', async () => {
+  const calls = mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk-1', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+  });
+  try {
+    const cookies = dumate.parseCookieString('bce-sessionid=single');
+    const [a, b] = await Promise.all([dumate.gatewayToken(cookies), dumate.gatewayToken(cookies)]);
+    eq(a.token, 'tk-1');
+    eq(b.token, 'tk-1');
+    await dumate.gatewayToken(cookies);
+    eq(calls.length, 1, '单飞 + 缓存应只打一次 token 接口');
+  } finally {
+    restoreFetch();
+  }
+});
+
+// ── console 接口判定 ──────────────────────────────────────────
+
+await test('console：HTML 登录页判登录失效', async () => {
+  mockFetch({
+    'loginBonusInfo': {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'text/html' },
+      text: async () => '<!DOCTYPE html><html>请登录</html>',
+      body: null,
+    },
+  });
+  try {
+    let err = null;
+    try {
+      await dumate.consoleRequest('GET', '/api/dumate/points/loginBonusInfo', dumate.parseCookieString('bce-sessionid=x'));
+    } catch (e) {
+      err = e;
+    }
+    assert(err && err.signIn === 'expired', '应映射为登录失效');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('console：3xx 判登录失效而不是网络错误', async () => {
+  mockFetch({
+    'user/info': { ok: false, status: 302, headers: { get: () => 'text/html' }, text: async () => '', body: null },
+  });
+  try {
+    let err = null;
+    try {
+      await dumate.fetchUserInfo(dumate.parseCookieString('bce-sessionid=x'));
+    } catch (e) {
+      err = e;
+    }
+    assert(err && err.signIn === 'expired', '3xx 应判登录失效');
+  } finally {
+    restoreFetch();
+  }
+});
+
+// ── 签到五分支 ────────────────────────────────────────────────
+
+await test('签到：今日已签（done）', async () => {
+  mockFetch({ 'loginBonusInfo': jsonResponse({ code: 0, result: { hasIssued: true, totalTimes: 7 } }) });
+  try {
+    const r = await dumate.checkin(dumate.parseCookieString('bce-sessionid=done'));
+    eq(r.outcome, 'done');
+    assert(r.message.includes('7'), '消息应带累计天数');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('签到：本次领取（claimed）按差额报积分', async () => {
+  mockFetch({
+    'loginBonusInfo': [
+      jsonResponse({ code: 0, result: { hasIssued: false, totalPoints: '100' } }),
+      jsonResponse({ code: 0, result: { hasIssued: true, totalPoints: '150', totalTimes: 3 } }),
+    ],
+    'points/loginBonus': jsonResponse({ code: 0, result: {} }),
+  });
+  try {
+    const r = await dumate.checkin(dumate.parseCookieString('bce-sessionid=claim'));
+    eq(r.outcome, 'claimed');
+    eq(r.delta, 50);
+    assert(r.message.includes('+50'), '消息应带实际到账积分');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('签到：POST 成功但未到账（inactive，不谎报）', async () => {
+  mockFetch({
+    'loginBonusInfo': jsonResponse({ code: 0, result: { hasIssued: false, totalPoints: '100' } }),
+    'points/loginBonus': jsonResponse({ code: 0, result: {} }),
+  });
+  try {
+    const r = await dumate.checkin(dumate.parseCookieString('bce-sessionid=inactive'));
+    eq(r.outcome, 'inactive');
+    assert(!r.message.includes('成功'), '未到账不能报成功');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('签到：接口报登录凭证错误（failed + signIn）', async () => {
+  mockFetch({
+    'loginBonusInfo': jsonResponse({ code: 401, message: '登录凭证已过期' }),
+  });
+  try {
+    const r = await dumate.checkin(dumate.parseCookieString('bce-sessionid=expired-checkin')).then(
+      (ok) => ({ ok }),
+      (e) => ({ err: e }),
+    );
+    assert(r.err && r.err.signIn === 'expired', '过期应抛 signIn 错误');
+  } finally {
+    restoreFetch();
+  }
+});
+
+// ── 对话与 401 自愈 ───────────────────────────────────────────
+
+await test('openChat：上游 400 不认 stream_options 时剥掉重试并记住', async () => {
+  dumate.__resetUsageSupport();
+  const calls = mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': [
+      {
+        ok: false,
+        status: 400,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify({ error: { message: 'unknown parameter: stream_options' } }),
+        body: null,
+      },
+      sseResponse([JSON.stringify({ choices: [{ index: 0, delta: { content: 'ok' } }] }), '[DONE]']),
+    ],
+  });
+  try {
+    const body = dumate.prepareChatBody({ model: 'kimi-k3', messages: [] });
+    const r = await dumate.openChat(dumate.parseCookieString('bce-sessionid=usage-fallback'), body, () => {});
+    eq(r.status, 200);
+    eq(r.usageFellBack, true);
+    const chats = calls.filter((c) => c.url.includes('chat/completions'));
+    eq(chats.length, 2, '应只重试一次');
+    assert('stream_options' in JSON.parse(chats[0].init.body), '首次应带 stream_options');
+    assert(!('stream_options' in JSON.parse(chats[1].init.body)), '重试应剥掉 stream_options');
+    eq(dumate.__usageSupport(), 'unsupported');
+    assert(!('stream_options' in JSON.parse(dumate.prepareChatBody({ model: 'm' }))), '降级后后续请求不再带');
+  } finally {
+    restoreFetch();
+    dumate.__resetUsageSupport();
+  }
+});
+
+await test('openChat：400 与 stream_options 无关时不降级、原样报错', async () => {
+  dumate.__resetUsageSupport();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': {
+      ok: false,
+      status: 400,
+      headers: { get: () => 'application/json' },
+      text: async () => JSON.stringify({ error: { message: 'messages must not be empty' } }),
+      body: null,
+    },
+  });
+  try {
+    const body = dumate.prepareChatBody({ model: 'kimi-k3', messages: [] });
+    const r = await dumate.openChat(dumate.parseCookieString('bce-sessionid=usage-400'), body, () => {});
+    eq(r.status, 400);
+    eq(r.usageFellBack, undefined);
+    eq(dumate.__usageSupport(), 'unknown');
+  } finally {
+    restoreFetch();
+    dumate.__resetUsageSupport();
+  }
+});
+
+await test('openChat：token 重取后仍 401 返回登录失效', async () => {
+  const calls = mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': { ok: false, status: 401, headers: { get: () => 'application/json' }, text: async () => '{"error":{"message":"expired"}}', body: null },
+  });
+  try {
+    const r = await dumate.openChat(dumate.parseCookieString('bce-sessionid=chat401'), '{}', () => {});
+    eq(r.status, 401);
+    eq(r.signIn, true);
+    eq(calls.filter((c) => c.url.includes('token/get')).length, 2, '应重取一次 token');
+    eq(calls.filter((c) => c.url.includes('chat/completions')).length, 2, '应重试一次对话');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('openChat：流式帧逐行回传', async () => {
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': sseResponse([JSON.stringify({ choices: [{ index: 0, delta: { content: 'hi' } }] }), '[DONE]']),
+  });
+  try {
+    const lines = [];
+    const r = await dumate.openChat(dumate.parseCookieString('bce-sessionid=chatok'), '{}', (line) => lines.push(line));
+    eq(r.status, 200);
+    assert(lines.some((l) => l.includes('"content":"hi"')), '应收到正文帧');
+    assert(lines.some((l) => l.trim() === 'data: [DONE]'), '应收到结束帧');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('openChat：补上账号标识三头，账号 id 非法时回落 global', async () => {
+  const calls = mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': sseResponse(['[DONE]']),
+  });
+  try {
+    await dumate.openChat(dumate.parseCookieString('bce-sessionid=hdr1'), '{}', () => {}, { accountId: 'abc123def' });
+    const first = calls.find((c) => c.url.includes('chat/completions')).init.headers;
+    eq(first['X-Dumate-Client-Type'], 'web');
+    eq(first['X-Dumate-Prd-Source'], 'personal');
+    eq(first['X-Dumate-Account-Id'], 'abc123def');
+    assert(!('X-Dumate-Device-Id' in first), '没有真实设备 id 就不发');
+    await dumate.openChat(dumate.parseCookieString('bce-sessionid=hdr2'), '{}', () => {}, { accountId: 'bad id!' });
+    const second = calls.filter((c) => c.url.includes('chat/completions'))[1].init.headers;
+    eq(second['X-Dumate-Account-Id'], 'global', '非法 id 回落 global');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('openChat：上游请求带 Bearer token，且不带 cookie', async () => {
+  const calls = mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk-abc', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': sseResponse(['[DONE]']),
+  });
+  try {
+    await dumate.openChat(dumate.parseCookieString('bce-sessionid=chatheaders'), '{"model":"m"}', () => {});
+    const chat = calls.find((c) => c.url.includes('chat/completions'));
+    eq(chat.init.headers.Authorization, 'Bearer tk-abc');
+    assert(!('Cookie' in chat.init.headers), '对话请求不应带 cookie');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('cookie：白名单只留 DuMate 需要的四项', () => {
+  const raw = dumate.parseCookieString('bce-sessionid=s1; bce-user-info=u1; BDUSS=b1; STOKEN=t1; BAIDUID=x; PSTM=y; pan_token=z');
+  const kept = dumate.filterCookies(raw);
+  eq(kept.map((c) => c.name), ['bce-sessionid', 'bce-user-info', 'BDUSS', 'STOKEN']);
+  assert(dumate.COOKIE_WHITELIST.includes('bce-sessionid'), '会话 Cookie 必须在白名单');
+});
+
+await test('账号字段：新建带 lastLoginAt，invalidAt 默认 0 且对外可见', () => {
+  const acc = accountsLib.makeAccount({ uid: 'u-1', name: 'n', cookies: [{ name: 'bce-sessionid', value: 'x' }] });
+  assert(acc.lastLoginAt > 0, '新建账号应记入库时间');
+  eq(acc.invalidAt, 0);
+  const view = accountsLib.publicView(acc);
+  eq(view.lastLoginAt, acc.lastLoginAt);
+  eq(view.invalidAt, 0);
+});
+
+await test('账号状态：markInvalid 记失效时间，backfillTimes 回填老数据', () => {
+  const list = [
+    { uid: 'a', valid: 'ok', addedAt: 1000, lastLoginAt: 0 },
+    { uid: 'b', valid: 'invalid', addedAt: 2000, checkedAt: 3000, invalidAt: 0 },
+  ];
+  assert(accountsLib.backfillTimes(list), '应有改动');
+  eq(list[0].lastLoginAt, 1000, '缺 lastLoginAt 用 addedAt');
+  eq(list[1].invalidAt, 3000, '缺 invalidAt 用 checkedAt');
+  assert(!accountsLib.backfillTimes(list), '再跑一次不应有改动');
+  eq(accountsLib.markInvalid(list, 'a', 5000), true);
+  eq(list[0].valid, 'invalid');
+  eq(list[0].invalidAt, 5000);
+  eq(accountsLib.markInvalid(list, 'zz', 5000), false);
+});
+
+await test('账号顺序：top/up/down 生效且端点不越界', () => {
+  const list = [{ uid: 'a' }, { uid: 'b' }, { uid: 'c' }];
+  eq(accountsLib.move(list, 'b', 'up'), { ok: true, moved: true });
+  eq(list.map((x) => x.uid), ['b', 'a', 'c']);
+  eq(accountsLib.move(list, 'b', 'up'), { ok: true, moved: false }, '已在首位不越界');
+  eq(accountsLib.move(list, 'c', 'down'), { ok: true, moved: false }, '已在末位不越界');
+  eq(accountsLib.move(list, 'c', 'top'), { ok: true, moved: true });
+  eq(list.map((x) => x.uid), ['c', 'b', 'a']);
+  eq(accountsLib.move(list, 'zz', 'up'), { ok: false, reason: 'not_found' });
+  eq(accountsLib.move(list, 'c', 'sideways'), { ok: false, reason: 'bad_direction' });
+});
+
+await test('批量预算：超预算的账号标 skipped 而不是拖超时', async () => {
+  let ran = 0;
+  const items = [{ uid: 'a' }, { uid: 'b' }, { uid: 'c' }];
+  const results = await checkinLib.runWithBudget(
+    items,
+    async (item) => {
+      ran += 1;
+      await new Promise((r) => setTimeout(r, 15));
+      return { uid: item.uid, ok: true };
+    },
+    20,
+  );
+  eq(ran, 2, '预算内只跑两个');
+  eq(results.length, 3);
+  eq(results[2].outcome, 'skipped');
+  assert(results[2].message.includes('稍后'), '跳过要说明会重试');
+});
+
+// ── 签到日键 ──────────────────────────────────────────────────
+
+await test('签到日键：北京时间跨日', () => {
+  const utcEvening = Date.UTC(2026, 11, 2, 16, 30, 0); // 北京时间 12-03 00:30
+  eq(checkinLib.beijingDateKey(utcEvening), '2026-12-03');
+  const utcMorning = Date.UTC(2026, 11, 2, 1, 0, 0); // 北京时间 12-02 09:00
+  eq(checkinLib.beijingDateKey(utcMorning), '2026-12-02');
+});
+
+await test('sse：finish_reason 不等于结束，[DONE] 才算', () => {
+  const tr = sse.createTranslator({ model: 'm' });
+  tr.translate(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'x' }, finish_reason: 'stop' }] })}`);
+  eq(tr.sawFinishReason(), true);
+  eq(tr.sawDone(), false, '没收到 [DONE] 不能算结束');
+  tr.translate('data: [DONE]');
+  eq(tr.sawDone(), true);
+  eq(tr.translate(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'y' } }] })}`), [], '[DONE] 之后不再转发');
+});
+
+await test('sse：聚合能区分截断与流内错误', () => {
+  const agg = sse.createAggregator('m');
+  const tr = sse.createTranslator({ model: 'm' });
+  agg.push(tr.translate(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: '半' } }] })}`));
+  eq(agg.complete(), false, '没有 finish/[DONE] 应判截断');
+  const agg2 = sse.createAggregator('m');
+  const tr2 = sse.createTranslator({ model: 'm' });
+  agg2.push(tr2.translate(`data: ${JSON.stringify({ error: { message: 'quota exhausted', code: 400 } })}`));
+  eq(agg2.error().message, 'quota exhausted');
+  eq(agg2.complete(), true);
+});
+
+await test('openChat：上游回 JSON 也能被翻译器接住', async () => {
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': jsonResponse({
+      id: 'json-1',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'JSON 正文' }, finish_reason: 'stop' }],
+    }),
+  });
+  try {
+    const lines = [];
+    const r = await dumate.openChat(dumate.parseCookieString('bce-sessionid=json-up'), '{}', (l) => lines.push(l));
+    eq(r.status, 200);
+    const tr = sse.createTranslator({ model: 'm' });
+    const frames = lines.flatMap((l) => tr.translate(l));
+    const objs = frames.filter((f) => f !== '[DONE]').map((f) => JSON.parse(f));
+    eq(objs[0].choices[0].delta.content, 'JSON 正文');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('openChat：token 失效转成 401 而不是抛异常', async () => {
+  mockFetch({ 'token/get': jsonResponse({ code: 401, message: '登录凭证已过期' }) });
+  try {
+    const r = await dumate.openChat(dumate.parseCookieString('bce-sessionid=dead-token'), '{}', () => {});
+    eq(r.status, 401);
+    eq(r.signIn, true);
+  } finally {
+    restoreFetch();
+  }
+});
+
+// ── 网关集成：真 HTTP + 上游替身 ────────────────────────────
+
+function httpPost(port, bodyText, key) {
+  return new Promise((resolve, reject) => {
+    const http = require('node:http');
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/v1/chat/completions',
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${key}`,
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(bodyText),
+        },
+      },
+      (res) => {
+        let text = '';
+        res.on('data', (c) => (text += c.toString('utf8')));
+        res.on('end', () => resolve({ status: res.statusCode, text }));
+      },
+    );
+    req.on('error', reject);
+    req.end(bodyText);
+  });
+}
+
+function httpGet(port, pathText) {
+  return new Promise((resolve, reject) => {
+    const http = require('node:http');
+    const req = http.request({ host: '127.0.0.1', port, path: pathText, method: 'GET' }, (res) => {
+      let text = '';
+      res.on('data', (c) => (text += c.toString('utf8')));
+      res.on('end', () => resolve({ status: res.statusCode, text }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+let seedSeq = 0;
+
+function seedAccount(key) {
+  seedSeq += 1;
+  const suffix = String(seedSeq);
+  const file = path.join(process.env.AICODE_DATA_DIR, 'accounts.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify([
+      {
+        uid: 'test-uid-' + suffix,
+        name: '测试账号',
+        // 每个用例用不同 cookie：token 缓存按 cookie 串分键，不隔离会命中上一个用例的缓存
+        cookies: [{ name: 'bce-sessionid', value: 's-' + suffix }],
+        enabled: true,
+        valid: 'ok',
+        cooldownUntil: 0,
+        credit: 10,
+        creditAt: Date.now(),
+      },
+    ]),
+  );
+  const cfgFile = path.join(process.env.AICODE_DATA_DIR, 'config.json');
+  fs.writeFileSync(
+    cfgFile,
+    JSON.stringify({ port: 18937, apiKeys: key === undefined ? ['test-key'] : key, autoStart: true, autoCheckin: false, strategy: 'credit' }),
+  );
+}
+
+await test('网关集成：流式对话透传并改写模型名', async () => {
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': sseResponse([
+      JSON.stringify({ id: 'up-1', choices: [{ index: 0, delta: { role: 'assistant', content: '你好' }, finish_reason: null }] }),
+      JSON.stringify({ id: 'up-1', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }),
+      '[DONE]',
+    ]),
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', stream: true, messages: [{ role: 'user', content: 'hi' }] }), 'test-key');
+    eq(r.status, 200);
+    assert(r.text.includes('"model":"kimi-k3"'), 'SSE 帧应改写为请求的模型名');
+    assert(r.text.includes('你好'), '应透传正文');
+    assert(r.text.trim().endsWith('data: [DONE]'), '应以 [DONE] 收尾');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('网关集成：非流式聚合为单个 completion', async () => {
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': sseResponse([
+      JSON.stringify({ id: 'up-2', choices: [{ index: 0, delta: { content: '聚' } }] }),
+      JSON.stringify({ id: 'up-2', choices: [{ index: 0, delta: { content: '合' }, finish_reason: 'stop' }] }),
+      '[DONE]',
+    ]),
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [{ role: 'user', content: 'hi' }] }), 'test-key');
+    eq(r.status, 200);
+    const obj = JSON.parse(r.text);
+    eq(obj.object, 'chat.completion');
+    eq(obj.choices[0].message.content, '聚合');
+    eq(obj.model, 'kimi-k3');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('网关集成：未设密钥时放行（回环自用）', async () => {
+  seedAccount([]);
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': sseResponse([JSON.stringify({ choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: 'stop' }] }), '[DONE]']),
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', stream: true, messages: [] }), '');
+    eq(r.status, 200);
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('网关集成：上游不发 [DONE] 时由网关补上', async () => {
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': sseResponse([
+      JSON.stringify({ choices: [{ index: 0, delta: { content: '完整' } }] }),
+      JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }),
+    ]),
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', stream: true, messages: [] }), 'test-key');
+    eq(r.status, 200);
+    assert(r.text.trim().endsWith('data: [DONE]'), '没收到 [DONE] 也要补发');
+    eq(r.text.split('data: [DONE]').length - 1, 1, '[DONE] 只发一次');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('网关集成：零帧流返回 502 而不是假成功', async () => {
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': sseResponse(['[DONE]']),
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', stream: true, messages: [] }), 'test-key');
+    eq(r.status, 502);
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('网关集成：非流式截断返回 502，不伪装成 stop', async () => {
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': sseResponse([JSON.stringify({ choices: [{ index: 0, delta: { content: '半截' } }] })]),
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
+    eq(r.status, 502);
+    assert(r.text.includes('截断'), '应说明是截断');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('网关集成：上游 JSON 回复也能正常聚合', async () => {
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': jsonResponse({
+      id: 'j1',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'JSON 回复' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 },
+    }),
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
+    eq(r.status, 200);
+    const obj = JSON.parse(r.text);
+    eq(obj.choices[0].message.content, 'JSON 回复');
+    eq(obj.usage.total_tokens, 7);
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('网关集成：token 失效→401 且账号标 invalid', async () => {
+  seedAccount();
+  mockFetch({ 'token/get': jsonResponse({ code: 401, message: '登录凭证已过期' }) });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
+    eq(r.status, 401);
+    const acc = JSON.parse(fs.readFileSync(path.join(process.env.AICODE_DATA_DIR, 'accounts.json'), 'utf8'))[0];
+    eq(acc.valid, 'invalid');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('网关集成：5xx 给账号 60s 冷却', async () => {
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': { ok: false, status: 500, headers: { get: () => 'application/json' }, text: async () => '{"error":"boom"}', body: null },
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
+    eq(r.status, 500);
+    const acc = JSON.parse(fs.readFileSync(path.join(process.env.AICODE_DATA_DIR, 'accounts.json'), 'utf8'))[0];
+    assert(acc.cooldownUntil > Date.now(), '应写入冷却时间');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('调用日志：环形缓冲只留最近 200 条', async () => {
+  await calllog.clear();
+  for (let i = 0; i < 205; i += 1) calllog.push({ model: 'm' + i, status: 200 });
+  const list = calllog.list();
+  eq(list.length, 200);
+  eq(list[0].model, 'm5', '最旧的 5 条应被挤掉');
+  eq(list[199].model, 'm204');
+  await calllog.flush();
+  await calllog.clear();
+});
+
+await test('调用日志：落盘 0600，重启后回填', async () => {
+  await calllog.clear();
+  calllog.push({ model: 'a', status: 200 });
+  calllog.push({ model: 'b', status: 500 });
+  await calllog.flush();
+  const lines = fs.readFileSync(calllog.file(), 'utf8').trim().split('\n');
+  eq(lines.length, 2);
+  eq(fs.statSync(calllog.file()).mode & 0o777, 0o600, '日志文件应 0600');
+  calllog.__resetRing();
+  eq(calllog.load(), 2, '重启后应回填两条');
+  eq(calllog.list().map((e) => e.model), ['a', 'b']);
+  await calllog.clear();
+  eq(fs.readFileSync(calllog.file(), 'utf8'), '', '清空要连文件一起清');
+});
+
+await test('调用日志：文件超行裁剪，内存只留最近 200 条', async () => {
+  const lines = [];
+  for (let i = 0; i < 1200; i += 1) lines.push(JSON.stringify({ t: i, model: 'm' + i, status: 200 }));
+  fs.writeFileSync(calllog.file(), lines.join('\n') + '\n');
+  calllog.__resetRing();
+  calllog.load();
+  eq(calllog.list().length, 200);
+  eq(calllog.list()[199].model, 'm1199');
+  eq(fs.readFileSync(calllog.file(), 'utf8').trim().split('\n').length, 1000, '文件应裁到 1000 行');
+  await calllog.clear();
+});
+
+await test('调用日志：超过 256KB 触发裁剪，文件不会无限长', async () => {
+  const model = 'm'.repeat(120);
+  const lines = [];
+  for (let i = 0; i < 1700; i += 1) lines.push(JSON.stringify({ t: i, model, status: 200 }));
+  fs.writeFileSync(calllog.file(), lines.join('\n') + '\n');
+  const before = fs.statSync(calllog.file()).size;
+  assert(before > calllog.MAX_BYTES, '构造的文件应超过上限');
+  calllog.__resetRing();
+  calllog.push({ model: 'after', status: 200 });
+  await calllog.flush();
+  const kept = fs.readFileSync(calllog.file(), 'utf8').trim().split('\n');
+  eq(kept.length, calllog.MAX_LINES, '裁剪后只留 MAX_LINES 行');
+  const after = fs.statSync(calllog.file()).size;
+  assert(after < before, '文件应变小');
+  assert(after < calllog.MAX_BYTES, '裁剪后应回到上限以内');
+  await calllog.clear();
+});
+
+await test('调用日志：无账号 404 与坏 JSON 400 也各记一条', async () => {
+  await calllog.clear();
+  fs.writeFileSync(path.join(process.env.AICODE_DATA_DIR, 'accounts.json'), '[]');
+  fs.writeFileSync(path.join(process.env.AICODE_DATA_DIR, 'config.json'), JSON.stringify({ port: 18937, apiKeys: [], autoStart: false, autoCheckin: false, strategy: 'credit' }));
+  try {
+    await gateway.start(18937);
+    const r1 = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), '');
+    eq(r1.status, 404);
+    const r2 = await httpPost(18937, 'not-json', '');
+    eq(r2.status, 400);
+    const list = calllog.list();
+    eq(list.length, 2, '两类异常请求都要留痕');
+    eq(list[0].status, 404);
+    eq(list[0].model, 'kimi-k3');
+    eq(list[1].status, 400);
+  } finally {
+    await gateway.stop();
+    await calllog.clear();
+  }
+});
+
+await test('调用日志：写盘途中清空，旧日志不会被写回', async () => {
+  await calllog.clear();
+  for (let i = 0; i < 10; i += 1) calllog.push({ model: 'm' + i, status: 200 });
+  await calllog.clear();
+  eq(fs.readFileSync(calllog.file(), 'utf8'), '', '清空后文件应为空');
+  eq(calllog.list().length, 0);
+});
+
+await test('调用日志：超长模型名落盘前截断到 64 字符', () => {
+  calllog.__resetRing();
+  calllog.push({ model: 'x'.repeat(5000), status: 200 });
+  eq(calllog.list().pop().model.length, 64);
+  calllog.__resetRing();
+});
+
+await test('调用日志：key 不对的 401 也留一条', async () => {
+  await calllog.clear();
+  seedAccount();
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'wrong-key');
+    eq(r.status, 401);
+    const entry = calllog.list().pop();
+    eq(entry.status, 401);
+  } finally {
+    await gateway.stop();
+    calllog.clear();
+  }
+});
+
+await test('调用日志：上游流内 error 记成 502，不记成 200', async () => {
+  await calllog.clear();
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': sseResponse([
+      JSON.stringify({ choices: [{ index: 0, delta: { content: '半' } }] }),
+      JSON.stringify({ error: { message: 'quota exhausted', code: 400 } }),
+    ]),
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', stream: true, messages: [] }), 'test-key');
+    eq(r.status, 200, 'SSE 已经开始，HTTP 层仍是 200');
+    eq(calllog.list().pop().status, 502, '日志要按失败记');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+    await calllog.clear();
+  }
+});
+
+await test('调用日志：上游没给 usage 时 tokens 记 null 而不是 0', async () => {
+  await calllog.clear();
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': sseResponse([
+      JSON.stringify({ choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: 'stop' }] }),
+      '[DONE]',
+    ]),
+  });
+  try {
+    await gateway.start(18937);
+    await httpPost(18937, JSON.stringify({ model: 'kimi-k3', stream: true, messages: [] }), 'test-key');
+    const entry = calllog.list().pop();
+    eq(entry.inputTokens, null);
+    eq(entry.outputTokens, null);
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+    await calllog.clear();
+  }
+});
+
+await test('调用日志：超大文件只读尾部，不会把整文件读进内存', async () => {
+  const lines = [];
+  const model = 'm'.repeat(200);
+  for (let i = 0; i < 20000; i += 1) lines.push(JSON.stringify({ t: i, model, status: 200 }));
+  fs.writeFileSync(calllog.file(), lines.join('\n') + '\n');
+  const big = fs.statSync(calllog.file()).size;
+  assert(big > calllog.MAX_BYTES * 2, '构造文件应超过两倍上限');
+  calllog.__resetRing();
+  calllog.load();
+  eq(calllog.list().length, 200);
+  eq(calllog.list()[199].model, model, '尾部最后一条应在环里');
+  const kept = fs.readFileSync(calllog.file(), 'utf8').trim().split('\n').length;
+  eq(kept, 1000, '加载时裁到 1000 行');
+  await calllog.clear();
+});
+
+await test('调用日志：成功流式请求记下状态/耗时/首字/tokens', async () => {
+  await calllog.clear();
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': sseResponse([
+      JSON.stringify({ choices: [{ index: 0, delta: { content: 'hi' } }] }),
+      JSON.stringify({ choices: [], usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 } }),
+      '[DONE]',
+    ]),
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', stream: true, messages: [] }), 'test-key');
+    eq(r.status, 200);
+    const entry = calllog.list().pop();
+    eq(entry.status, 200);
+    eq(entry.stream, true);
+    eq(entry.model, 'kimi-k3');
+    eq(entry.inputTokens, 7);
+    eq(entry.outputTokens, 3);
+    eq(entry.account.length, 4, '账号只记尾号');
+    assert(entry.ms >= 0, '应记录耗时');
+    assert(entry.ttftMs >= 0 && entry.ttftMs <= entry.ms, '首字耗时应落在 0..总耗时 之间');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+    await calllog.clear();
+  }
+});
+
+await test('调用日志：失败请求也落一条（状态码可见）', async () => {
+  await calllog.clear();
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': { ok: false, status: 500, headers: { get: () => 'application/json' }, text: async () => '{"error":"boom"}', body: null },
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
+    eq(r.status, 500);
+    const entry = calllog.list().pop();
+    eq(entry.status, 500);
+    eq(entry.stream, false);
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+    await calllog.clear();
+  }
+});
+
+await test('网关集成：缺 key 返回 401', async () => {
+  seedAccount();
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'wrong-key');
+    eq(r.status, 401);
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('网关：局域网地址只列回环之外的 IPv4', async () => {
+  const list = gateway.lanAddresses();
+  assert(Array.isArray(list), '应返回数组');
+  for (const item of list) {
+    assert(typeof item.iface === 'string' && item.iface.length > 0, 'iface 应非空');
+    assert(/^\d{1,3}(\.\d{1,3}){3}$/.test(item.address), 'address 应为 IPv4');
+    assert(!/^127\./.test(item.address), '不应含回环地址');
+    assert(!/^169\.254\./.test(item.address), '不应含链路本地地址');
+    assert(!/^198\.(18|19)\./.test(item.address), '不应含基准测试网段地址');
+    assert(!/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(item.address), '不应含 CGNAT 网段地址');
+  }
+});
+
+await test('网关集成：局域网模式监听 0.0.0.0，回环仍可访问', async () => {
+  seedAccount();
+  try {
+    const r = await gateway.start(18937, true);
+    eq(r.host, '0.0.0.0');
+    eq(gateway.bindHost(), '0.0.0.0');
+    const health = await httpGet(18937, '/health');
+    eq(health.status, 200);
+    assert(health.text.includes('dumate-gateway'), '/health 应返回服务名');
+  } finally {
+    await gateway.stop();
+    eq(gateway.bindHost(), '127.0.0.1');
+  }
+});
+
+// ── 汇总 ──────────────────────────────────────────────────────
+
+fs.rmSync(tmp, { recursive: true, force: true });
+
+console.log(`\n${passed} passed, ${failed} failed`);
+if (failed > 0) {
+  for (const f of failures) console.log(`\n[${f.name}]\n${f.error && f.error.stack}`);
+  process.exit(1);
+}
