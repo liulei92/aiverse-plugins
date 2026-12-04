@@ -1,0 +1,124 @@
+{
+  "$schema": "../../AiVerse/plugins/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "id": "liulei92.gpt-gateway",
+  "name": {
+    "default": "GPT Gateway",
+    "zh-CN": "GPT 网关"
+  },
+  "version": "1.0.4",
+  "publisher": "liulei92",
+  "repository": "https://github.com/liulei92/aiverse-plugins",
+  "description": {
+    "default": "Local OpenAI-compatible gateway: begamob v3 reverse proxy (gpt-5-mini / gemini-2.5-pro) + goatchat image generation. Protocol translated from the AI reverse proxy gateway APK and the Chat-AI-APP-2api research.",
+    "zh-CN": "本地 OpenAI 兼容网关：begamob v3 反代（gpt-5-mini / gemini-2.5-pro）+ goatchat 文生图。协议自 AI 反代网关 APK 与 Chat-AI-APP-2api 研究成果移植。"
+  },
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": {
+    "pluginApi": "^1.0.0"
+  },
+  "runtime": {
+    "type": "javascript",
+    "entry": "dist/main.js",
+    "resident": true
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "aigateway-local",
+        "name": {
+          "default": "GPT Gateway (Plugin)",
+          "zh-CN": "GPT 网关（插件内置）"
+        },
+        "description": {
+          "default": "Gateway served by this plugin on 127.0.0.1. Configure and start it from the plugin page.",
+          "zh-CN": "由本插件自身提供的网关，监听本机回环地址。在插件页面配置并启动。"
+        },
+        "format": "openai",
+        "baseUrl": "http://127.0.0.1:8917/v1"
+      }
+    ],
+    "tools": [
+      {
+        "id": "status",
+        "title": {
+          "default": "Gateway status",
+          "zh-CN": "网关状态"
+        },
+        "description": {
+          "default": "Report gateway state, listen port and available models.",
+          "zh-CN": "查看网关运行状态、监听端口与可用模型。"
+        },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.status"
+      },
+      {
+        "id": "start",
+        "title": {
+          "default": "Start gateway",
+          "zh-CN": "启动网关"
+        },
+        "description": {
+          "default": "Start the local HTTP gateway.",
+          "zh-CN": "启动本地 HTTP 网关。"
+        },
+        "inputSchema": "schemas/start.input.json",
+        "handler": "tools.start"
+      },
+      {
+        "id": "stop",
+        "title": {
+          "default": "Stop gateway",
+          "zh-CN": "停止网关"
+        },
+        "description": {
+          "default": "Stop the local HTTP gateway.",
+          "zh-CN": "停止本地 HTTP 网关。"
+        },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.stop"
+      },
+      {
+        "id": "gptTextImage",
+        "title": {
+          "default": "GPT text-to-image",
+          "zh-CN": "GPT 文生图"
+        },
+        "description": {
+          "default": "Generate images from a text prompt through the GPT Gateway (goatchat Journey AI), independent of the host image-model setting. Returns a proxy image URL, a markdown snippet and saved file paths. IMPORTANT: after calling this tool you MUST display the result - paste the returned markdown into your reply so the chat renders the image, or call sendFile with the returned file path. Do not end the turn without showing the image. ONE call generates exactly ONE batch: if the result is unsatisfactory, only analyze the differences and propose improvements, and wait for explicit user consent before generating again. Never retry on your own.",
+          "zh-CN": "用 GPT 网关直连 goatchat 文生图，不依赖宿主首图模型设置。返回可直接贴进回复的 markdown 图链和落盘路径，n 建议取 1。调用后必须把图片展示给用户：把返回的 markdown 字段原文贴进回复（聊天区会渲染），或用 sendFile 发送返回的 path，不要只报成功就结束。一次调用只生成一次，效果不满意时只做差异分析并给出改进建议，等用户明确同意后再生成，禁止自行二次调用。"
+        },
+        "inputSchema": "schemas/gptTextImage.input.json",
+        "handler": "tools.gptTextImage"
+      }
+    ],
+    "hooks": [
+      {
+        "id": "app_boot",
+        "event": "app.started",
+        "handler": "hooks.app_started",
+        "mode": "observe"
+      },
+      {
+        "id": "req_boot",
+        "event": "agent.request.started",
+        "handler": "hooks.request_started",
+        "mode": "observe"
+      }
+    ],
+    "uiEntries": [
+      {
+        "id": "console",
+        "title": {
+          "default": "GPT Gateway",
+          "zh-CN": "GPT 网关"
+        },
+        "slot": "settings.ai",
+        "page": "pages/config.html",
+        "icon": "zap"
+      }
+    ],
+    "configPage": "pages/config.html"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "prompt": {
+      "type": "string",
+      "description": "图片内容的详细描述（主体、风格、构图、色调、氛围等）。"
+    },
+    "n": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4,
+      "description": "生成张数，默认 1。每张约 10~60s，n>2 有宿主 120s 工具超时风险，建议 n=1。"
+    },
+    "save": {
+      "type": "boolean",
+      "description": "是否把图片落盘到 ~/.aiverse/generated-images/gpt-gateway/，默认 true。"
+    }
+  },
+  "required": ["prompt"],
+  "additionalProperties": false
+}

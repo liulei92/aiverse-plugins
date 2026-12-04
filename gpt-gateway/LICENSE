@@ -1,0 +1,37 @@
+MIT License
+
+Copyright (c) 2026 liulei92
+Copyright (c) 一束挽风 (pojia-gateway / pojia2-android)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+────────────────────────────────────────────────────────────────────────
+
+来源说明（Source attribution）：
+
+本插件为 liulei92.gpt-gateway，部分代码 fork 自 liulei92.pojia-gateway
+（MIT，一束挽风.pojia-gateway 的 AiVerse 适配版，上游为 pojia2api-android），
+涉及文件：lib/http.js、lib/config.js、lib/errors.js、lib/gateway.js（部分）、
+dist/main.js（骨架）。
+
+begamob v3 反代协议与 goatchat 生图协议移植自公开逆向研究：
+- lza6/Chat-AI-APP-2api（goatchat 生图）
+- lza6/Begamob-app-2api（同家族协议与模型矩阵）
+
+仅供研究与个人使用，请勿商用滥用；使用产生的上游风控风险自行承担。

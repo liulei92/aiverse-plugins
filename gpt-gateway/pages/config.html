@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GPT 网关</title>
+<link rel="stylesheet" href="/__aicode/theme.css">
+<link rel="stylesheet" href="/__aicode/ui.css">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    background: var(--aiverse-page-bg, #f2f1f6);
+    color: var(--aiverse-on-surface, #1b1b1f);
+    font-family: var(--aiverse-font-sans, system-ui, -apple-system, sans-serif);
+    font-size: calc(15px * var(--aiverse-font-scale, 1));
+    padding: 16px 14px 44px;
+  }
+  h1 { font-size: 1.35em; margin: 0 0 3px; font-weight: 700; }
+  .sub { color: var(--aiverse-on-surface-variant, #666); font-size: .8em; margin-bottom: 14px; }
+
+  .card {
+    background: var(--aiverse-surface, #fff); border-radius: 16px; padding: 14px 16px;
+    margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.06);
+  }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .grow { flex: 1; min-width: 0; }
+  .title { font-weight: 600; }
+  .meta { color: var(--aiverse-on-surface-variant, #666); font-size: .78em; margin-top: 3px; line-height: 1.5; }
+  .section-title { font-size: .82em; font-weight: 700; color: var(--aiverse-on-surface-variant, #666); margin: 2px 0 10px; letter-spacing: .04em; }
+
+  button {
+    font-family: inherit; font-size: .82em; border: none; border-radius: 10px;
+    padding: 8px 14px; background: var(--aiverse-primary, #3b6cf6); color: var(--aiverse-on-primary, #fff);
+    font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  button:disabled { opacity: .45; }
+  button.ghost { background: var(--aiverse-primary-soft, #eef1f8); color: var(--aiverse-primary, #3b6cf6); }
+  button.danger { background: var(--aiverse-error-soft, #fdecec); color: var(--aiverse-error, #d2453d); }
+  button.sm { font-size: .74em; padding: 6px 11px; }
+  button.wide { width: 100%; padding: 12px; font-size: .9em; }
+
+  .status-line { display: flex; align-items: center; gap: 8px; font-size: .8em; color: var(--aiverse-on-surface-variant, #666); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #c4c4cc; flex: none; }
+  .dot.on { background: var(--aiverse-success, #2fbf6b); box-shadow: 0 0 0 3px var(--aiverse-success-soft, rgba(47,191,107,.15)); }
+
+  .switch { position: relative; width: 40px; height: 22px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch .track {
+    position: absolute; inset: 0; border-radius: 11px;
+    background: var(--aiverse-switch-track, #d4d4dc); transition: background .18s;
+  }
+  .switch .track::after {
+    content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
+    border-radius: 50%; background: var(--aiverse-switch-thumb, #fff);
+    box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .18s;
+  }
+  .switch input:checked + .track { background: var(--aiverse-primary, #3b6cf6); }
+  .switch input:checked + .track::after { transform: translateX(18px); }
+  .switch input:disabled + .track { opacity: .5; }
+
+  .switch-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--aiverse-subtle-border, #f2f2f6); }
+  .switch-row:first-of-type { border-top: 0; }
+  .switch-label { flex: 1; min-width: 0; font-size: .86em; }
+  .switch-label .meta { margin-top: 1px; }
+
+  input[type="text"], input[type="number"], textarea {
+    width: 100%; font-family: inherit; font-size: .86em; color: inherit;
+    background: var(--aiverse-surface-variant, #f6f6fa); border: 1px solid var(--aiverse-outline-soft, #e4e4ec);
+    border-radius: 10px; padding: 9px 11px; outline: none;
+  }
+  input:focus, textarea:focus { border-color: var(--aiverse-primary, #3b6cf6); }
+  textarea { resize: vertical; min-height: 74px; line-height: 1.5; }
+  label.field { display: block; font-size: .78em; color: var(--aiverse-on-surface-variant, #666); margin: 10px 0 5px; }
+
+  .preview { margin-top: 10px; text-align: center; display: none; }
+  .preview img { max-width: 100%; border-radius: 12px; }
+  .preview .meta { margin-top: 4px; }
+
+  .foot { color: var(--aiverse-on-surface-variant, #888); font-size: .72em; line-height: 1.6; margin: 14px 4px 0; }
+  .foot b { color: var(--aiverse-on-surface-variant, #666); }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) translateY(16px);
+    background: #333; color: #fff; font-size: .8em; padding: 9px 16px; border-radius: 10px;
+    opacity: 0; pointer-events: none; transition: all .22s; z-index: 99; max-width: 86vw;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<h1>GPT 网关</h1>
+<div class="sub">begamob v3 反代 + goatchat 生图 · OpenAI 兼容本地网关</div>
+
+<div class="card">
+  <div class="row">
+    <div class="grow">
+      <div class="title">网关服务</div>
+      <div class="status-line" style="margin-top:4px">
+        <span class="dot" id="dot"></span>
+        <span id="stateText">加载中…</span>
+      </div>
+      <div class="meta" id="baseUrlText"></div>
+    </div>
+    <button class="ghost" id="btnStart">启动</button>
+    <button class="danger" id="btnStop">停止</button>
+  </div>
+  <div class="switch-row" style="margin-top:10px">
+    <div class="switch-label">
+      随宿主启用自动启动
+      <div class="meta">插件启用即提供服务，无需手动点启动</div>
+    </div>
+    <label class="switch"><input type="checkbox" id="tgAutoStart"><span class="track"></span></label>
+  </div>
+</div>
+
+<div class="card">
+  <div class="section-title">反代（begamob v3）</div>
+  <div class="switch-row">
+    <div class="switch-label">
+      反拒绝重试
+      <div class="meta">首轮输出命中拒绝话术时，追加一条提示后静默重发一次</div>
+    </div>
+    <label class="switch"><input type="checkbox" id="tgNudge"><span class="track"></span></label>
+  </div>
+  <label class="field" for="nudgeText">重发提示（nudge）</label>
+  <textarea id="nudgeText" rows="4"></textarea>
+  <div class="row" style="margin-top:8px">
+    <button class="ghost sm" id="btnRestoreNudge">恢复默认</button>
+  </div>
+  <div class="switch-row" style="margin-top:10px">
+    <div class="switch-label">
+      随机身份
+      <div class="meta" id="identityText">userId 前 8 位：—</div>
+    </div>
+    <button class="ghost sm" id="btnResetIdentity">重置</button>
+  </div>
+  <div class="meta" style="margin-top:10px">
+    模型：<b>gpt-5 / gpt-5-mini / gpt-4o / gpt-4o-mini / gemini-2.5-pro</b>（begamob 实测可用）+ <b>goatchat-image</b>（生图）；其他名字剥 <code>onesearch-</code> 前缀透传，上游对未知名兜底到默认模型且不报错。
+  </div>
+</div>
+
+<div class="card">
+  <div class="section-title">生图测试（goatchat · Journey AI）</div>
+  <div class="row">
+    <input type="text" id="imgPrompt" placeholder="输入生图提示词" class="grow">
+    <button id="btnImage">生成</button>
+  </div>
+  <div class="preview" id="preview">
+    <img id="previewImg" alt="生图预览">
+    <div class="meta" id="previewMeta"></div>
+    <button class="ghost sm" id="btnClearPreview" style="margin-top:8px">清除</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="section-title">网络设置</div>
+  <label class="field" for="port">监听端口（默认 8917，与网关管家 7864 并存）</label>
+  <input type="number" id="port" min="1" max="65535">
+  <label class="field" for="apiKeys">访问令牌（一行一个；留空 = 本机回环免鉴权）</label>
+  <textarea id="apiKeys" rows="2" placeholder="留空则本机免鉴权"></textarea>
+  <div class="switch-row">
+    <div class="switch-label">
+      局域网模式
+      <div class="meta">监听 0.0.0.0，同局网设备可连；必须设置访问令牌</div>
+    </div>
+    <label class="switch"><input type="checkbox" id="tgLan"><span class="track"></span></label>
+  </div>
+  <button class="wide" id="btnSave" style="margin-top:12px">保存并重启网关</button>
+</div>
+
+<div class="foot">
+  <b>注意：</b>设置访问令牌后，须到宿主「设置 → 提供商 → GPT 网关」把 Key 改成该令牌，否则宿主携带占位 Key（plugin）会被 401。<br>
+  该提供商不要开启 Responses API（v1/responses），网关只实现 chat/completions。
+</div>
+
+<div id="toast"></div>
+
+<script src="/__aicode/aicode.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+async function invoke(h, a) {
+  try {
+    return await aicode.invoke(h, a || {});
+  } catch (e) {
+    throw new Error((e && e.message) || String(e));
+  }
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+async function refreshState() {
+  const st = await invoke('ui.state');
+  $('dot').classList.toggle('on', st.running);
+  $('stateText').textContent = st.running ? `运行中 · ${st.host}:${st.port}` : '已停止';
+  $('baseUrlText').textContent = `接口地址 ${st.baseUrl} · 模型 ${st.models.length} 个（${st.models.join(' / ')}）`;
+  $('btnStart').disabled = st.running;
+  $('btnStop').disabled = !st.running;
+  $('tgAutoStart').checked = st.autoStart;
+  $('tgNudge').checked = st.nudgeEnabled;
+  $('identityText').textContent = `userId 前 8 位：${st.identityPrefix || '—'}`;
+  return st;
+}
+
+async function loadConfig() {
+  const cfg = await invoke('ui.get_config');
+  $('port').value = cfg.port;
+  $('apiKeys').value = cfg.apiKeys;
+  $('tgLan').checked = cfg.lanMode;
+  $('tgAutoStart').checked = cfg.autoStart;
+  $('tgNudge').checked = cfg.nudgeEnabled;
+  $('nudgeText').value = cfg.nudgeText;
+  $('nudgeText').dataset.default = cfg.defaultNudgeText;
+}
+
+async function saveConfig() {
+  const btn = $('btnSave');
+  btn.disabled = true;
+  try {
+    const r = await invoke('ui.save_config', {
+      port: Number($('port').value) || undefined,
+      apiKeys: $('apiKeys').value,
+      lanMode: $('tgLan').checked,
+      autoStart: $('tgAutoStart').checked,
+      nudgeEnabled: $('tgNudge').checked,
+      nudgeText: $('nudgeText').value,
+    });
+    toast(`已保存，网关重启于 ${r.host}:${r.port}`);
+    await refreshState();
+  } catch (e) {
+    toast('保存失败：' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function startGateway() {
+  try {
+    await invoke('tools.start', {});
+    toast('网关已启动');
+    await refreshState();
+  } catch (e) {
+    toast('启动失败：' + e.message);
+  }
+}
+
+async function stopGateway() {
+  try {
+    await invoke('tools.stop', {});
+    toast('网关已停止');
+    await refreshState();
+  } catch (e) {
+    toast('停止失败：' + e.message);
+  }
+}
+
+async function resetIdentity() {
+  try {
+    const r = await invoke('ui.reset_identity', {});
+    $('identityText').textContent = `userId 前 8 位：${r.identityPrefix}`;
+    toast('随机身份已重置');
+  } catch (e) {
+    toast('重置失败：' + e.message);
+  }
+}
+
+async function testImage() {
+  const prompt = $('imgPrompt').value.trim();
+  if (!prompt) {
+    toast('先输入提示词');
+    return;
+  }
+  const btn = $('btnImage');
+  btn.disabled = true;
+  btn.textContent = '生成中…';
+  $('preview').style.display = 'none';
+  try {
+    const r = await invoke('ui.test_image', { prompt });
+    $('previewImg').src = `data:${r.mime};base64,${r.b64}`;
+    $('previewMeta').textContent = `${r.width || '?'} × ${r.height || '?'}`;
+    $('preview').style.display = 'block';
+    toast('生成成功');
+  } catch (e) {
+    toast('生成失败：' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '生成';
+  }
+}
+
+$('btnStart').addEventListener('click', startGateway);
+$('btnStop').addEventListener('click', stopGateway);
+$('btnSave').addEventListener('click', saveConfig);
+$('btnResetIdentity').addEventListener('click', resetIdentity);
+$('btnRestoreNudge').addEventListener('click', () => {
+  $('nudgeText').value = $('nudgeText').dataset.default || '';
+  toast('已恢复默认，点「保存并重启网关」生效');
+});
+$('btnImage').addEventListener('click', testImage);
+$('btnClearPreview').addEventListener('click', () => {
+  $('preview').style.display = 'none';
+  $('previewImg').src = '';
+});
+
+(async () => {
+  try {
+    await Promise.all([refreshState(), loadConfig()]);
+  } catch (e) {
+    toast('加载失败：' + e.message);
+  }
+})();
+</script>
+</body>
+</html>

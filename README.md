@@ -8,6 +8,7 @@
 |---|---|---|---|
 | 百度搭子网关 | [`dumate-gateway/`](dumate-gateway/) | `liulei92.dumate-gateway` | 把百度搭子账号的模型积分接成本地 OpenAI 兼容网关 |
 | 剪贴板助手 | [`clip/`](clip/) | `liulei92.clip` | 写入或读取系统剪贴板，生成文本后主动复制并弹提示条 |
+| GPT 网关 | [`gpt-gateway/`](gpt-gateway/) | `liulei92.gpt-gateway` | 把 begamob 反代模型与 goatchat 生图接成本地 OpenAI 兼容网关 |
 
 ## 安装
 
@@ -71,6 +72,39 @@
 
 - Android 限制后台读取剪贴板，App 不在前台时 `read` 返回空文本并附提示；
 - 插件不落盘、不记日志，读写内容不写入插件数据目录。
+
+## gpt-gateway（GPT 网关）
+
+把 begamob 反代的对话模型与 goatchat 文生图接成本地 OpenAI 兼容网关，不需要官方 API Key。
+
+| 项 | 值 |
+|---|---|
+| 插件 ID | `liulei92.gpt-gateway` |
+| 默认地址 | `http://127.0.0.1:8917/v1` |
+| 提供商格式 | OpenAI 兼容 |
+| 访问密钥 | 默认关闭；开启后校验 `Authorization: Bearer` / `x-api-key` |
+| 内置模型 | `gpt-5` / `gpt-5-mini` / `gpt-4o` / `gpt-4o-mini` / `gemini-2.5-pro`，外加 `goatchat-image` 生图 |
+| 工具 | `status` / `start` / `stop` / `gptTextImage` |
+
+功能：
+
+- 宿主启动和每轮请求前自动看护网关（`app.started` / `agent.request.started` 钩子），手动 `stop` 后不再自动拉起；
+- 流式对话翻译成 OpenAI chunk，支持 TOOL_CALL 双向桥接与限频退避、反拒绍 nudge；
+- `gptTextImage` 直连 goatchat 文生图，返回 markdown 图链并落盘，一次调用只生成一次；
+- 图片统一走 `/proxy/image` 代理（assets.goatchat.ai 证书过期）；
+- 端口被占用时报错附带换端口建议。
+
+上手：
+
+1. 插件页启动网关（默认 8917），需要时改端口；
+2. 提供商填 `http://127.0.0.1:8917/v1`，密钥按插件页设置；
+3. 生图工具不读宿主生图模型设置，直接调 `gptTextImage`。
+
+已知限制：
+
+- 上游对无效模型名也返回 200 兜底，模型列表只收实测自称一致的几个；
+- 免费上游有 CF 限流与模型路由漂移，失败时插件退避重试；
+- 局域网模式与访问鉴权未真机验证。
 
 ## 开发
 
