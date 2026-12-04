@@ -116,6 +116,12 @@ python3 scripts/sync-dev.py dumate-gateway
 
 同步只覆盖对应插件目录，仓库根的文件不会被改动。
 
+开发目录丢失或换机时，从本仓库恢复到 `~/.aiverse/plugin-dev/`（目标已存在会拒绝，加 `--force` 覆盖）：
+
+```bash
+python3 scripts/restore-dev.py dumate-gateway
+```
+
 ## 发布
 
 1. 改插件目录下 `plugin.json` 的 `version`（每次改动都升版本）；
