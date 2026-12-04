@@ -1,0 +1,99 @@
+{
+  "$schema": "../../AiVerse/plugins/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "id": "liulei92.teleai-gateway",
+  "name": {
+    "default": "TeleAI Image Gateway",
+    "zh-CN": "星辰文生图网关"
+  },
+  "version": "1.0.1",
+  "publisher": "liulei92",
+  "repository": "https://github.com/liulei92/aiverse-plugins",
+  "description": {
+    "default": "Local OpenAI-compatible gateway for the TeleAI MaaS Xing-Image2.0 text-to-image API. Async submit + poll + signed-URL download translated into OpenAI images/chat format.",
+    "zh-CN": "本地 OpenAI 兼容网关：把星辰 MaaS 的 Xing-Image2.0 文生图（异步提交 + 回查轮询 + 签名下载）翻译成 OpenAI images/chat 格式，供宿主内置生图与对话生图使用。"
+  },
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": {
+    "pluginApi": "^1.0.0"
+  },
+  "runtime": {
+    "type": "javascript",
+    "entry": "dist/main.js",
+    "resident": true
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "teleai-local",
+        "name": {
+          "default": "TeleAI Gateway (Plugin)",
+          "zh-CN": "星辰网关（插件内置）"
+        },
+        "description": {
+          "default": "Gateway served by this plugin on 127.0.0.1. Configure and start it from the plugin page.",
+          "zh-CN": "由本插件自身提供的网关，监听本机回环地址。在插件页面配置并启动。"
+        },
+        "format": "openai",
+        "baseUrl": "http://127.0.0.1:8927/v1"
+      }
+    ],
+    "tools": [
+      {
+        "id": "status",
+        "title": {
+          "default": "Gateway status",
+          "zh-CN": "网关状态"
+        },
+        "description": {
+          "default": "Report gateway state, listen port and available models.",
+          "zh-CN": "查看网关运行状态、监听端口与可用模型。"
+        },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.status"
+      },
+      {
+        "id": "start",
+        "title": {
+          "default": "Start gateway",
+          "zh-CN": "启动网关"
+        },
+        "description": {
+          "default": "Start the local HTTP gateway.",
+          "zh-CN": "启动本地 HTTP 网关。"
+        },
+        "inputSchema": "schemas/start.input.json",
+        "handler": "tools.start"
+      },
+      {
+        "id": "stop",
+        "title": {
+          "default": "Stop gateway",
+          "zh-CN": "停止网关"
+        },
+        "description": {
+          "default": "Stop the local HTTP gateway.",
+          "zh-CN": "停止本地 HTTP 网关。"
+        },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.stop"
+      }
+    ],
+    "hooks": [
+      {
+        "id": "app_boot",
+        "event": "app.started",
+        "handler": "hooks.app_started",
+        "mode": "observe"
+      },
+      {
+        "id": "req_boot",
+        "event": "agent.request.started",
+        "handler": "hooks.request_started",
+        "mode": "observe"
+      }
+    ],
+    "configPage": "pages/config.html"
+  }
+}

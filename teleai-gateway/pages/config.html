@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>星辰文生图网关</title>
+
+<link rel="stylesheet" href="/__aicode/theme.css">
+<link rel="stylesheet" href="/__aicode/ui.css">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; min-height: 100%; background: var(--aicode-page-bg); }
+  body {
+    color: var(--aicode-on-surface);
+    font-family: var(--aicode-font-sans, system-ui, -apple-system, sans-serif);
+    font-size: calc(14px * var(--aicode-font-scale, 1));
+  }
+  #app { min-height: 100%; padding: 0 14px 40px; }
+
+  /* ── 紧凑密度（handoff 第 6 节实测值） ── */
+  .aicode-page-header { min-height: 50px; padding: 0; }
+  .aicode-page-title { font-size: calc(17px * var(--aicode-font-scale, 1)); font-weight: 600; }
+  .aicode-group { margin: 8px 0; }
+  .aicode-group-header { padding: 10px 13px 4px; font-size: calc(12px * var(--aicode-font-scale, 1)); }
+  .aicode-card {
+    border-radius: 12px;
+    border: 1px solid var(--aicode-subtle-border);
+  }
+  .aicode-row { padding: 9px 13px; }
+  .aicode-row-title { font-size: calc(14px * var(--aicode-font-scale, 1)); }
+  .aicode-row-subtitle { font-size: calc(11px * var(--aicode-font-scale, 1)); }
+  .aicode-divider { margin: 0 13px; }
+  .aicode-info-row { padding: 9px 13px; font-size: calc(13px * var(--aicode-font-scale, 1)); }
+  .aicode-field { padding: 6px 13px; gap: 4px; font-size: calc(12px * var(--aicode-font-scale, 1)); }
+  .aicode-outlined-field { margin: 8px 13px; }
+  .aicode-field-label { font-size: calc(14px * var(--aicode-font-scale, 1)); }
+  .aicode-input, .aicode-select, .aicode-textarea {
+    min-height: 40px;
+    padding: 10px 12px;
+    border-radius: var(--aicode-radius-sm, 8px);
+    font-size: calc(14px * var(--aicode-font-scale, 1));
+    line-height: calc(19px * var(--aicode-font-scale, 1));
+  }
+  .aicode-textarea { min-height: 64px; }
+  .aicode-input::placeholder { font-size: calc(13px * var(--aicode-font-scale, 1)); }
+  .aicode-button { min-height: 34px; padding: 0 12px; font-size: calc(13px * var(--aicode-font-scale, 1)); border-radius: 8px; }
+  .aicode-button-danger {
+    border-color: transparent;
+    background: var(--aicode-error-soft, #fdecec);
+    color: var(--aicode-error, #d2453d);
+  }
+  .aicode-switch { transform: scale(.92); transform-origin: right center; }
+  .aicode-segmented { height: 34px; border-radius: var(--aicode-radius-sm, 8px); }
+  .aicode-actions { gap: 6px; }
+
+  /* ── 页面局部 ── */
+  .actions-row { display: flex; gap: 8px; padding: 12px 13px; }
+  .actions-row .aicode-button { flex: 1; }
+  .switch-row { display: flex; align-items: center; gap: 10px; padding: 9px 13px; }
+  .switch-row .sw-main { flex: 1; min-width: 0; }
+  .switch-row .sw-title { font-size: calc(14px * var(--aicode-font-scale, 1)); line-height: 1.4; }
+  .switch-row .sw-sub { margin-top: 1px; font-size: calc(11px * var(--aicode-font-scale, 1)); line-height: 1.4; color: var(--aicode-on-surface-variant); }
+  .hint {
+    margin: 0;
+    padding: 0 13px;
+    color: var(--aicode-on-surface-variant);
+    font-size: calc(12px * var(--aicode-font-scale, 1));
+    line-height: 1.55;
+  }
+  .preview { padding: 10px 13px 14px; text-align: center; }
+  .preview img { max-width: 100%; border-radius: 10px; }
+  .preview .hint { padding: 4px 0 0; }
+  .log-box {
+    margin: 8px 13px 0;
+    padding: 10px 12px;
+    background: var(--aicode-surface-variant);
+    border-radius: 8px;
+    font-family: var(--aicode-font-mono, ui-monospace, monospace);
+    font-size: calc(11px * var(--aicode-font-scale, 1));
+    line-height: 1.55;
+    color: var(--aicode-on-surface-variant);
+    max-height: 240px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) translateY(16px);
+    background: #333; color: #fff; font-size: calc(13px * var(--aicode-font-scale, 1));
+    padding: 8px 14px; border-radius: 10px; opacity: 0; pointer-events: none;
+    transition: all .22s; z-index: 99; max-width: 86vw;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+
+<div id="app" class="aicode-page">
+  <div class="aicode-page-header">
+    <h1 class="aicode-page-title">星辰文生图网关</h1>
+
+  </div>
+
+  <!-- 网关服务 -->
+  <aicode-group title="网关服务">
+    <aicode-row
+      title="运行状态"
+      :subtitle="state.host + ':' + state.port"
+      :badge="state.running ? '运行中' : '已停止'"
+      :badge-kind="state.running ? 'enabled' : ''"
+      :chevron="false"></aicode-row>
+    <aicode-divider></aicode-divider>
+    <aicode-info-row label="接口地址" :value="state.baseUrl || '—'"></aicode-info-row>
+    <aicode-info-row label="模型" :value="(state.models || []).join(' / ') || '—'"></aicode-info-row>
+    <aicode-divider></aicode-divider>
+    <div class="switch-row">
+      <div class="sw-main">
+        <div class="sw-title">随宿主启用自动启动</div>
+        <div class="sw-sub">插件启用即提供服务，无需手动点启动</div>
+      </div>
+      <aicode-switch v-model="cfg.autoStart"></aicode-switch>
+    </div>
+    <aicode-divider></aicode-divider>
+    <div class="actions-row">
+      <aicode-button variant="primary" :disabled="state.running" @click="startGateway">启动</aicode-button>
+      <aicode-button variant="danger" :disabled="!state.running" @click="askStop">停止</aicode-button>
+    </div>
+  </aicode-group>
+
+  <!-- 星辰平台凭证 -->
+  <aicode-group title="星辰平台凭证">
+    <aicode-field label="API Key（Bearer）">
+      <aicode-input v-model="cfg.apiKey" type="password" placeholder="星辰平台 API Key"></aicode-input>
+    </aicode-field>
+    <aicode-field label="AppID（X-APP-ID）">
+      <aicode-input v-model="cfg.appId" placeholder="星辰平台 AppID"></aicode-input>
+    </aicode-field>
+    <aicode-field label="Device-Uuid（可选）">
+      <aicode-input v-model="cfg.deviceUuid" placeholder="不填也可提交，缺省空串"></aicode-input>
+    </aicode-field>
+  </aicode-group>
+
+  <!-- 生图测试 -->
+  <aicode-group title="生图测试（Xing-Image2.0）">
+    <aicode-field label="提示词">
+      <aicode-textarea v-model="testPrompt" placeholder="描述画面内容、风格、构图，可多行"></aicode-textarea>
+    </aicode-field>
+    <aicode-field label="质量">
+      <aicode-segmented v-model="quality" :options="qualityOptions"></aicode-segmented>
+    </aicode-field>
+    <div class="actions-row">
+      <aicode-button variant="primary" :disabled="testing" @click="testImage">{{ testing ? '生成中…' : '生成' }}</aicode-button>
+      <aicode-button :disabled="testing || (!previewSrc && !tested)" @click="clearResult">清除</aicode-button>
+    </div>
+    <div class="preview" v-if="previewSrc">
+      <img :src="previewSrc" alt="生图预览">
+      <div class="hint">{{ previewMeta }}</div>
+    </div>
+    <aicode-empty v-else-if="tested" :text="testError || '暂无结果'"></aicode-empty>
+  </aicode-group>
+
+  <!-- 网络设置 -->
+  <aicode-group title="网络设置">
+    <aicode-field label="端口">
+      <aicode-input v-model.number="cfg.port" type="number" min="1" max="65535"></aicode-input>
+    </aicode-field>
+    <div class="hint" style="padding-bottom:6px">默认 8927，与 GPT 网关 8917 并存</div>
+    <aicode-divider></aicode-divider>
+    <div class="switch-row">
+      <div class="sw-main">
+        <div class="sw-title">局域网模式</div>
+        <div class="sw-sub">监听 0.0.0.0，同局网设备可连；复用 API Key 作访问令牌</div>
+      </div>
+      <aicode-switch v-model="cfg.lanMode"></aicode-switch>
+    </div>
+    <aicode-divider></aicode-divider>
+    <div class="actions-row">
+      <aicode-button variant="primary" :disabled="saving" @click="saveConfig">{{ saving ? '保存中…' : '保存并重启网关' }}</aicode-button>
+    </div>
+  </aicode-group>
+
+  <!-- 日志 -->
+  <aicode-group title="日志">
+    <div class="log-box">{{ logText || '暂无日志' }}</div>
+    <div class="actions-row">
+      <aicode-button @click="loadLogs">刷新</aicode-button>
+      <aicode-button variant="danger" @click="clearLogs">清空</aicode-button>
+    </div>
+  </aicode-group>
+
+  <div class="hint" style="margin-top:12px">
+    宿主「设置 → 提供商 → 星辰文生图网关」的 Key 留空即可（本机回环免鉴权自用）。<br>
+    该提供商不要开启 Responses API（v1/responses），网关只实现 chat/completions 与 images/generations。
+  </div>
+
+  <aicode-dialog
+    v-model="showStop"
+    title="停止网关"
+    message="停止后对话生图与内置生图均不可用，需要时再启动。"
+    confirm-text="停止"
+    @confirm="stopGateway"></aicode-dialog>
+
+  <div id="toast" ref="toast"></div>
+</div>
+
+<script src="/__aicode/aicode.js"></script>
+<script src="/__aicode/vue.global.prod.js"></script>
+<script src="/__aicode/aicode-ui-vue.js"></script>
+<script>
+const { createApp, ref, reactive } = Vue;
+
+createApp({
+  setup() {
+    const state = reactive({ running: false, port: 8927, host: '127.0.0.1', baseUrl: '', models: [], autoStart: true, lanMode: false });
+    const cfg = reactive({ port: 8927, apiKey: '', appId: '', deviceUuid: '', quality: 'normal', autoStart: true, lanMode: false });
+    const testPrompt = ref('');
+    const quality = ref('normal');
+    const qualityOptions = [
+      { value: 'normal', label: 'normal' },
+      { value: 'midres', label: 'midres' },
+      { value: 'highres', label: 'highres' },
+    ];
+    const testing = ref(false);
+    const tested = ref(false);
+    const testError = ref('');
+    const previewSrc = ref('');
+    const previewMeta = ref('');
+    const saving = ref(false);
+    const showStop = ref(false);
+    const toastEl = ref(null);
+    const logText = ref('');
+
+    function toast(msg) {
+      const el = toastEl.value;
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove('show'), 2800);
+    }
+
+    async function invoke(h, a) {
+      try {
+        return await aicode.invoke(h, a || {});
+      } catch (e) {
+        throw new Error((e && e.message) || String(e));
+      }
+    }
+
+    async function refreshState() {
+      const st = await invoke('ui.state');
+      Object.assign(state, st);
+      cfg.autoStart = st.autoStart;
+      cfg.lanMode = st.lanMode;
+    }
+
+    async function loadConfig() {
+      const c = await invoke('ui.get_config');
+      Object.assign(cfg, c);
+      quality.value = ['normal', 'midres', 'highres'].includes(c.quality) ? c.quality : 'normal';
+    }
+
+    function clearResult() {
+      previewSrc.value = '';
+      previewMeta.value = '';
+      testError.value = '';
+      tested.value = false;
+    }
+
+    async function loadLogs() {
+      try {
+        const r = await invoke('ui.get_logs');
+        logText.value = (r && r.text) || '';
+      } catch (e) {
+        logText.value = '';
+      }
+    }
+
+    async function clearLogs() {
+      try {
+        await invoke('ui.clear_logs');
+        logText.value = '';
+        toast('日志已清空');
+      } catch (e) {
+        toast('清空失败：' + e.message);
+      }
+    }
+
+    async function startGateway() {
+      try {
+        await invoke('tools.start', {});
+        toast('网关已启动');
+        await refreshState();
+      } catch (e) {
+        toast('启动失败：' + e.message);
+      }
+    }
+
+    async function stopGateway() {
+      try {
+        await invoke('tools.stop', {});
+        toast('网关已停止');
+        await refreshState();
+      } catch (e) {
+        toast('停止失败：' + e.message);
+      }
+    }
+
+    function askStop() {
+      showStop.value = true;
+    }
+
+    async function saveConfig() {
+      const port = Number(cfg.port);
+      if (!port || port < 1 || port > 65535) {
+        toast('端口必须在 1-65535 之间');
+        return;
+      }
+      if (!String(cfg.apiKey || '').trim()) {
+        toast('API Key 不能为空');
+        return;
+      }
+      if (!String(cfg.appId || '').trim()) {
+        toast('AppID 不能为空');
+        return;
+      }
+      saving.value = true;
+      try {
+        const r = await invoke('ui.save_config', {
+          port,
+          apiKey: cfg.apiKey,
+          appId: cfg.appId,
+          deviceUuid: cfg.deviceUuid,
+          quality: quality.value,
+          autoStart: cfg.autoStart,
+          lanMode: cfg.lanMode,
+        });
+        toast('已保存，网关重启于 ' + r.host + ':' + r.port);
+        await refreshState();
+      } catch (e) {
+        toast('保存失败：' + e.message);
+      } finally {
+        saving.value = false;
+      }
+    }
+
+    async function testImage() {
+      const prompt = String(testPrompt.value || '').trim();
+      if (!prompt) {
+        toast('先输入提示词');
+        return;
+      }
+      testing.value = true;
+      tested.value = false;
+      testError.value = '';
+      previewSrc.value = '';
+      try {
+        // 宿主 ui.invoke 超时 60s：提交与回查拆成短调用，页面每 3s 轮询一次
+        const started = await invoke('ui.test_image_start', { prompt, quality: quality.value });
+        const taskId = started.taskId;
+        for (let waited = 0; waited < 72; waited++) {
+          await new Promise((r) => setTimeout(r, 3000));
+          const r = await invoke('ui.test_poll', { taskId });
+          if (r.status === 'pending') continue;
+          if (r.status === 'done') {
+            previewSrc.value = 'data:' + r.mime + ';base64,' + r.b64;
+            previewMeta.value = (r.width || '?') + ' × ' + (r.height || '?');
+            tested.value = true;
+            toast('生成成功');
+            return;
+          }
+        }
+        testError.value = '生成失败：等待超时（约 3.5 分钟未出图）';
+        tested.value = true;
+        toast('等待超时');
+      } catch (e) {
+        testError.value = '生成失败：' + e.message;
+        tested.value = true;
+        toast('生成失败');
+      } finally {
+        testing.value = false;
+        loadLogs();
+      }
+    }
+
+    (async () => {
+      try {
+        await Promise.all([refreshState(), loadConfig(), loadLogs()]);
+      } catch (e) {
+        toast('加载失败：' + e.message);
+      }
+    })();
+
+    return {
+      state, cfg, testPrompt, quality, qualityOptions, testing, tested,
+      previewSrc, previewMeta, testError, saving, showStop, toastEl, logText,
+      clearResult, loadLogs, clearLogs,
+      startGateway, askStop, saveConfig, testImage, stopGateway,
+    };
+  },
+}).use(AicodeUI).mount('#app');
+</script>
+</body>
+</html>

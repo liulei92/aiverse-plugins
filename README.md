@@ -9,6 +9,7 @@
 | 百度搭子网关 | [`dumate-gateway/`](dumate-gateway/) | `liulei92.dumate-gateway` | 把百度搭子账号的模型积分接成本地 OpenAI 兼容网关 |
 | 剪贴板助手 | [`clip/`](clip/) | `liulei92.clip` | 写入或读取系统剪贴板，生成文本后主动复制并弹提示条 |
 | GPT 网关 | [`gpt-gateway/`](gpt-gateway/) | `liulei92.gpt-gateway` | 把 begamob 反代模型与 goatchat 生图接成本地 OpenAI 兼容网关 |
+| 星辰文生图网关 | [`teleai-gateway/`](teleai-gateway/) | `liulei92.teleai-gateway` | 把星辰 MaaS 的 Xing-Image2.0 文生图接成本地 OpenAI 兼容网关 |
 
 ## 安装
 
@@ -104,6 +105,40 @@
 
 - 上游对无效模型名也返回 200 兜底，模型列表只收实测自称一致的几个；
 - 免费上游有 CF 限流与模型路由漂移，失败时插件退避重试；
+- 局域网模式与访问鉴权未真机验证。
+
+## teleai-gateway（星辰文生图网关）
+
+把星辰 MaaS 的 Xing-Image2.0 文生图封装成本地 OpenAI 兼容网关，供宿主内置生图与对话生图使用。需要星辰平台 API Key + AppID。
+
+| 项 | 值 |
+|---|---|
+| 插件 ID | `liulei92.teleai-gateway` |
+| 默认地址 | `http://127.0.0.1:8927/v1` |
+| 提供商格式 | OpenAI 兼容 |
+| 访问密钥 | 默认关闭；局域网模式复用星辰 API Key |
+| 内置模型 | `xing-image` |
+| 工具 | `status` / `start` / `stop` |
+
+功能：
+
+- 异步生成链路：提交 `seq_id` → 回查轮询 → 签名 URL 下载，对宿主翻译成 OpenAI 格式；
+- `/v1/images/generations` 支持 `n`（1-4，单次 `batch_size`）、`size` 按宽高比映射七档 `resolution_ratio`、`url` / `b64_json`；
+- `/v1/chat/completions` 用 `xing-image` 出图，回 markdown 图链；
+- 图片统一走 `/proxy/image` 白名单代理（只允许星辰文件域名）；
+- 宿主启动与每轮请求前自动看护网关，手动 `stop` 后不再自动拉起；
+- 配置页含凭证、画质分段、生图测试（提交与轮询分两段）与日志查看。
+
+上手：
+
+1. 插件页填星辰 API Key 与 AppID；
+2. 启动网关（默认 8927）；
+3. 提供商填 `http://127.0.0.1:8927/v1`，模型选 `xing-image`。
+
+已知限制：
+
+- 只做文生图，不支持参考图输入；
+- 星辰异步接口通常约 30 秒出图，请求超时需放宽；
 - 局域网模式与访问鉴权未真机验证。
 
 ## 开发
