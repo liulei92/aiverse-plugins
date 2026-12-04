@@ -82,9 +82,9 @@ git push --tags
 
 4. tag 推送后 `release` workflow 自动打包并创建 Release，资产名固定为 `{插件ID}_{版本}.zip`；
    `verify` workflow 只跑改动过的插件，改 `scripts/`、`.github/` 或根 README 时跑全量；
-5. 上架商店：向 [yhdmgf/aiverseRules](https://github.com/yhdmgf/aiverseRules) 提 PR——
-   `sources/liulei92.dumate-gateway/` 放源码，`packages/` 放 `{id}_{version}.zip`，
-   `index.json` 的 `plugins` 加一条（`package_url` 指向 `packages/`）；审核要求单文件 ≤ 2 MiB、解压后 ≤ 16 MiB。
+5. 上架商店：在 AiVerse 插件管理页上传打包好的 zip，进审核队列；通过后商店自动把源码展开到
+   `sources/`、包放进 `packages/`、更新 `index.json`。审核要求单文件 ≤ 2 MiB、解压后 ≤ 16 MiB。
+   也可以走 [yhdmgf/aiverseRules](https://github.com/yhdmgf/aiverseRules) 的 PR 流程，二选一。
 
 ## 免责声明
 
