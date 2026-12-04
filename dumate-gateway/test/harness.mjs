@@ -609,6 +609,8 @@ function httpPost(port, bodyText, key) {
         port,
         path: '/v1/chat/completions',
         method: 'POST',
+        // 不复用连接：上一个用例 stop() 会销毁连接池，复用会 sockets hang up
+        agent: false,
         headers: {
           Authorization: `Bearer ${key}`,
           'Content-Type': 'application/json',
@@ -629,7 +631,7 @@ function httpPost(port, bodyText, key) {
 function httpGet(port, pathText) {
   return new Promise((resolve, reject) => {
     const http = require('node:http');
-    const req = http.request({ host: '127.0.0.1', port, path: pathText, method: 'GET' }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, path: pathText, method: 'GET', agent: false }, (res) => {
       let text = '';
       res.on('data', (c) => (text += c.toString('utf8')));
       res.on('end', () => resolve({ status: res.statusCode, text }));
