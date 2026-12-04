@@ -159,10 +159,16 @@ python3 scripts/restore-dev.py dumate-gateway
 
 ## 技能
 
-`skill/aiverse-plugin-release/` 是插件发布技能的母版（正文、脚本、workflow 镜像）。改完仓库后安装到宿主技能目录（目标已存在会拒绝，`--force` 覆盖）：
+`skill/aiverse-plugin-release/` 是插件发布技能的母版（正文、脚本、workflow 镜像）。仓库改完安装到宿主技能目录（目标已存在会拒绝，`--force` 覆盖）：
 
 ```bash
 python3 scripts/install-skill.py aiverse-plugin-release --force
+```
+
+直接改了 `~/.aiverse/skills/aiverse-plugin-release/` 时回写仓库（全量镜像，源里删掉的仓库也删）：
+
+```bash
+python3 scripts/sync-skill.py aiverse-plugin-release
 ```
 
 ## 发布
