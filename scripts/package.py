@@ -80,8 +80,8 @@ for name in ("dist", "lib", "pages", "schemas", "assets", "skills", "agents"):
 files = sorted(files)
 
 for path in files:
-    assert path.stat().st_size <= 4 * 1024 * 1024, f"单文件超过 4 MiB：{path}"
-assert sum(p.stat().st_size for p in files) <= 32 * 1024 * 1024, "解压后总大小超过 32 MiB"
+    assert path.stat().st_size <= 2 * 1024 * 1024, f"单文件超过 2 MiB：{path}"
+assert sum(p.stat().st_size for p in files) <= 16 * 1024 * 1024, "解压后总大小超过 16 MiB"
 
 for js in sorted(p for p in files if p.suffix == ".js"):
     subprocess.run(["node", "--check", str(js)], check=True)
