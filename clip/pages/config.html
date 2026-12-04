@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>剪贴板助手</title>
+<link rel="stylesheet" href="/__aicode/theme.css">
+<script src="/__aicode/aicode.js"></script>
+<style>
+  :root { color-scheme: light dark; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: var(--aiverse-font-sans, system-ui, sans-serif);
+    background: var(--aiverse-page-bg, var(--aiverse-bg, #0f1115));
+    color: var(--aiverse-on-surface, #e6e6e6);
+    padding: var(--aiverse-space-lg, 16px);
+    font-size: calc(14px * var(--aiverse-font-scale, 1));
+    line-height: 1.5;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .card {
+    background: var(--aiverse-card-surface, var(--aiverse-surface, #171a21));
+    border: 1px solid var(--aiverse-subtle-border, rgba(128,128,128,.18));
+    border-radius: var(--aiverse-radius-lg, 14px);
+    padding: var(--aiverse-space-md, 12px);
+  }
+  .head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin: 0 2px var(--aiverse-space-sm, 8px);
+  }
+  .title { font-weight: 600; font-size: calc(15px * var(--aiverse-font-scale, 1)); }
+  #count { color: var(--aiverse-subtle-text, #8a929e); font-size: calc(12px * var(--aiverse-font-scale, 1)); }
+  textarea {
+    width: 100%; box-sizing: border-box; min-height: 38vh; resize: vertical;
+    background: var(--aiverse-surface, transparent);
+    color: inherit; font: inherit;
+    border: 1px solid var(--aiverse-text-field-border, rgba(128,128,128,.35));
+    border-radius: var(--aiverse-radius-md, 10px);
+    padding: var(--aiverse-space-sm, 8px) var(--aiverse-space-md, 12px);
+    outline: none;
+  }
+  textarea:focus {
+    border-color: var(--aiverse-primary, #5b9dff);
+    background: var(--aiverse-text-field-focused-bg, transparent);
+  }
+  textarea::placeholder { color: var(--aiverse-subtle-text, #8a929e); }
+  .row { display: flex; gap: var(--aiverse-space-sm, 8px); margin-top: var(--aiverse-space-md, 12px); }
+  button {
+    flex: 1; min-height: var(--aiverse-touch-target, 44px);
+    border-radius: var(--aiverse-radius-md, 10px);
+    font: inherit; cursor: pointer;
+    border: 1px solid transparent;
+    transition: opacity .15s;
+  }
+  button:active { opacity: .7; }
+  button.primary { background: var(--aiverse-primary, #5b9dff); color: var(--aiverse-on-primary, #fff); }
+  button.secondary {
+    background: var(--aiverse-surface-variant, rgba(128,128,128,.14));
+    color: var(--aiverse-on-surface-variant, #c9ced6);
+    border-color: var(--aiverse-subtle-border, transparent);
+  }
+  .settings { margin-top: var(--aiverse-space-md, 12px); }
+  .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .switch-label { font-size: inherit; }
+  .switch-desc { color: var(--aiverse-subtle-text, #8a929e); font-size: calc(12px * var(--aiverse-font-scale, 1)); margin-top: 2px; }
+  .switch { position: relative; width: 46px; height: 28px; flex: none; }
+  .switch input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
+  .track {
+    position: absolute; inset: 0; border-radius: 999px;
+    background: var(--aiverse-switch-track, #334155);
+    transition: background .15s; pointer-events: none;
+  }
+  .thumb {
+    position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
+    border-radius: 50%; background: var(--aiverse-switch-thumb, #fff);
+    transition: transform .15s; pointer-events: none;
+  }
+  .switch input:checked ~ .track { background: var(--aiverse-primary, #5b9dff); }
+  .switch input:checked ~ .thumb { transform: translateX(18px); }
+  #hint {
+    margin: var(--aiverse-space-md, 12px) 2px 0;
+    color: var(--aiverse-subtle-text, #8a929e);
+    font-size: calc(12px * var(--aiverse-font-scale, 1));
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="head">
+      <span class="title">剪贴板内容</span>
+      <span id="count">0 字符</span>
+    </div>
+    <textarea id="box" placeholder="输入或粘贴内容，然后点「复制到剪贴板」"></textarea>
+    <div class="row">
+      <button id="copy" class="primary">复制到剪贴板</button>
+      <button id="read" class="secondary">从剪贴板读入</button>
+    </div>
+  </div>
+
+  <div class="card settings">
+    <div class="switch-row">
+      <div>
+        <div class="switch-label">复制后显示提示</div>
+        <div class="switch-desc">模型调用「写入剪贴板」时，在对话里显示提示条；提示条不可用时改用系统通知。本页按钮复制不会触发。</div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="notify">
+        <span class="track"></span>
+        <span class="thumb"></span>
+      </label>
+    </div>
+  </div>
+
+  <div id="hint">剪贴板读取在 App 处于后台时受 Android 限制，可能读不到内容。</div>
+
+  <script>
+    (function () {
+      var box = document.getElementById('box');
+      var count = document.getElementById('count');
+      var notify = document.getElementById('notify');
+      var hint = document.getElementById('hint');
+      var api = window.aicode;
+      if (!api) {
+        hint.textContent = '宿主页面桥不可用：请打开 App 内的配置页（不要在浏览器中打开本文件）。';
+        return;
+      }
+
+      function sync() {
+        count.textContent = box.value.length + ' 字符';
+      }
+
+      function toast(message) {
+        try { api.toast(message); } catch (e) { hint.textContent = message; }
+      }
+
+      function errText(error) {
+        return (error && error.message) ? error.message : String(error);
+      }
+
+      box.addEventListener('input', sync);
+
+      // 开关初始值：新键 feedback.enabled 优先，缺失时回退旧键 notify.enabled；都缺失默认开启
+      function readSwitch() {
+        return api.secrets.get('feedback.enabled').then(function (result) {
+          var value = (result && typeof result.value === 'string') ? result.value : '';
+          if (value) return value !== '0';
+          return api.secrets.get('notify.enabled').then(function (legacy) {
+            var old = (legacy && typeof legacy.value === 'string') ? legacy.value : '';
+            return old !== '0';
+          }, function () { return true; });
+        }, function () { return true; });
+      }
+
+      readSwitch().then(function (on) { notify.checked = on; }, function () { notify.checked = true; });
+
+      notify.addEventListener('change', function () {
+        var on = notify.checked;
+        api.secrets.set('feedback.enabled', on ? '1' : '0').then(function () {
+          toast(on ? '已开启复制提示' : '已关闭复制提示');
+        }, function (error) {
+          toast('保存失败：' + errText(error));
+        });
+      });
+
+      document.getElementById('copy').addEventListener('click', function () {
+        var text = box.value;
+        if (!text.trim()) {
+          toast('先输入内容');
+          return;
+        }
+        Promise.resolve(api.clipboard.write(text)).then(function () {
+          toast('已写入剪贴板（' + text.length + ' 字）');
+        }, function (error) {
+          toast('写入失败：' + errText(error));
+        });
+      });
+
+      document.getElementById('read').addEventListener('click', function () {
+        Promise.resolve(api.clipboard.read()).then(function (result) {
+          var text = '';
+          if (result && typeof result.text === 'string') {
+            text = result.text;
+          } else if (typeof result === 'string') {
+            text = result;
+          }
+          if (!text) {
+            toast('剪贴板为空，或 App 不在前台');
+            return;
+          }
+          box.value = text;
+          sync();
+          toast('已读入（' + text.length + ' 字）');
+        }, function (error) {
+          toast('读取失败：' + errText(error));
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

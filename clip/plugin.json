@@ -1,0 +1,55 @@
+{
+  "manifestVersion": 1,
+  "id": "liulei92.clip",
+  "name": {
+    "default": "Clipboard Helper",
+    "zh-CN": "剪贴板助手"
+  },
+  "version": "1.0.3",
+  "publisher": "liulei92",
+  "repository": "https://github.com/liulei92/aiverse-plugins",
+  "description": {
+    "default": "Write text to the system clipboard and show a compact copy tip; read clipboard text for context. Includes a minimal config page.",
+    "zh-CN": "把文本写入系统剪贴板并弹出精简提示条；也能读取剪贴板内容喂给模型；附带一个极简配置页。"
+  },
+  "license": "MIT",
+  "engines": {
+    "pluginApi": "^1.0.0"
+  },
+  "runtime": {
+    "type": "javascript",
+    "entry": "dist/main.js",
+    "resident": true
+  },
+  "contributes": {
+    "configPage": "pages/config.html",
+    "tools": [
+      {
+        "id": "copy",
+        "title": {
+          "default": "Copy to clipboard",
+          "zh-CN": "写入剪贴板"
+        },
+        "description": {
+          "default": "Write a body of text into the system clipboard. Call this proactively right after generating long text the user will paste elsewhere (prompts, copy, code, descriptions); also call it when the user says copy / put it on the clipboard.",
+          "zh-CN": "把一段文本写入系统剪贴板。生成完用户要拿去别处粘贴的大段内容（提示词、文案、代码、描述）后主动调用；用户说复制/写到剪贴板时也调用。"
+        },
+        "inputSchema": "schemas/copy.input.json",
+        "handler": "tools.copy"
+      },
+      {
+        "id": "read",
+        "title": {
+          "default": "Read clipboard",
+          "zh-CN": "读取剪贴板"
+        },
+        "description": {
+          "default": "Read the current clipboard text for processing. Returns an empty text with a hint when the clipboard is empty or the app is in the background (Android restriction).",
+          "zh-CN": "读取系统剪贴板里的文本用于处理。剪贴板为空或 App 不在前台（Android 限制）时返回空文本并附提示。"
+        },
+        "inputSchema": "schemas/read.input.json",
+        "handler": "tools.read"
+      }
+    ]
+  }
+}

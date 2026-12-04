@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string",
+      "description": "要写入剪贴板的文本，最大 1 MB。"
+    }
+  },
+  "required": ["text"]
+}
