@@ -1,9 +1,12 @@
 // 模拟宿主，走完整的 NDJSON JSON-RPC 往返，验证两个工具、提示条格式与通知兜底。
-// 运行：node test/harness.mjs
+// 运行：node clip/test/harness.mjs（从仓库根或插件目录都能跑）
 import { spawn } from 'node:child_process';
 import { strict as assert } from 'node:assert';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const proc = spawn(process.execPath, ['dist/main.js'], { stdio: ['pipe', 'pipe', 'inherit'] });
+const entry = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'main.js');
+const proc = spawn(process.execPath, [entry], { stdio: ['pipe', 'pipe', 'inherit'] });
 
 let buffer = '';
 const waiters = [];
