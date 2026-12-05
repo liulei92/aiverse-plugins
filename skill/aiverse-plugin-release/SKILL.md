@@ -1,6 +1,6 @@
 ---
 name: "aiverse-plugin-release"
-description: "AiVerse 插件从开发目录同步进 GitHub 仓库、打包、tag 发版、上架 yhdmgf/aiverseRules 商店的流程，版本以本地 plugin.json 为准，含可复制的常用提示词。用户说发布插件、发版、打 tag、上架商店、同步插件到仓库、release 没有、接入插件时使用。"
+description: "AiVerse 插件从开发目录同步进 GitHub 仓库、打包、tag 发版、维护自建 index.json 索引与上架 yhdmgf/aiverseRules 商店的流程，版本以本地 plugin.json 为准，含可复制的常用提示词。用户说发布插件、发版、打 tag、上架商店、同步插件到仓库、release 没有、接入插件、商店索引时使用。"
 ---
 # AiVerse 插件发布
 
@@ -11,7 +11,8 @@ description: "AiVerse 插件从开发目录同步进 GitHub 仓库、打包、ta
 1. `plugin.json` 的 `repository` 改成 `https://github.com/liulei92/aiverse-plugins`；
 2. `python3 scripts/sync-dev.py <目录>`，再 `python3 scripts/package.py <目录>`（打包前按宿主清单规则校验，报错按提示改）；
 3. 根 README 插件表加一行，加 `## <目录>（中文名）` 章节；
-4. 提交 `feat(<目录>): 接入插件仓库（<版本>）`。
+4. 根 `index.json` 的 `plugins` 加条目（字段见[索引](#索引indexjson)），`python3 scripts/validate_index.py` 通过；
+5. 提交 `feat(<目录>): 接入插件仓库（<版本>）`。
 
 ## 发版
 
@@ -27,12 +28,41 @@ git tag -l "<目录>-v$ver"
 有输出表示该版本已发布，先升清单版本再继续；
 
 2. `python3 scripts/sync-dev.py <目录>`，`node <目录>/test/harness.mjs` 全绿，`python3 scripts/package.py <目录>` 通过清单校验；
-3. `git add -A && git commit`，`git tag <目录>-v<版本>`，`git push && git push --tags`；
-4. `release.yml` 校验 tag 与清单版本一致后自动出包 `{id}_{version}.zip`。
+3. 根 `index.json` 里该插件的 `version` 改成同一版本（漏改时商店仍指旧版），`python3 scripts/validate_index.py` 通过；
+4. `git add -A && git commit`，`git tag <目录>-v<版本>`，`git push && git push --tags`；
+5. `release.yml` 校验 tag 与清单版本一致后自动出包 `{id}_{version}.zip`。
 
 ## 商店
 
 后台上传 zip（默认，通过后自动展开源码、更新索引）；需要控制索引字段时改走 PR。审核：单文件 ≤ 2 MiB、解压 ≤ 16 MiB、禁可执行/脚本、`publisher` 等于 id 首段。索引 `repository` 与包内一致。
+
+## 索引（index.json）
+
+仓库根 `index.json` 是自建商店来源，旁人添加来源时填：
+
+```
+https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/index.json
+```
+
+宿主只认 `{"schema_version": 1, "plugins": [...]}` 对象格式，旧式顶层数组直接判解析失败。index ≤ 2 MiB、条目 ≤ 5000、`id` 全表唯一。
+
+| 字段 | 约束 |
+| --- | --- |
+| `id` | `作者名.插件名`，各段 1–32 字符 |
+| `name` / `description` | 单一字符串或 `{"default": …, "zh-CN": …}` 语言映射，≤ 120 / 2000 字符且非空 |
+| `author` | 必须等于 `id` 第一段，允许中文 |
+| `repository` | https 且主机为 github.com，与包内清单一致 |
+| `version` | 语义化版本，不带 `v` 前缀 |
+| `tags` | ≤ 4 个不重复，取值 `provider` `tool` `skill` `agent` `mcp` `ui` `integration` `other` |
+| `logo` / `homepage` | 可选，必须 https；无图标就不写，商店回落内置图标 |
+| `min_app_version` | 可选，高于当前 App 版本时商店标「不兼容」 |
+| `package_url` | 可选直链；**不写时**按 release 资产名 `{id}_{version}.zip` 解析，tag 格式不限 |
+
+要点：
+
+- 条目与 `plugin.json` 同源，`id` / `version` / `author`(=publisher) / `repository` 不一致会在安装预览被判 `PREVIEW_FAILED`，`repository` 不符另有 `REPOSITORY_MISMATCH`；
+- `logo` 指向本仓库 `main` 分支的 `assets/icon.png` 时，该文件必须真实存在，否则商店列表裂图；
+- `scripts/validate_index.py` 做结构校验并交叉核对每个 `plugin.json`，漏条目、版本漂移都会报错；CI 的 `verify` 同样跑它。
 
 ## 要点
 
@@ -46,7 +76,7 @@ git tag -l "<目录>-v$ver"
 
 ## 验证
 
-harness 全绿、`package.py` 清单校验通过并输出正常、Actions `verify` 与 `release` 都成功、商店条目 `package_url` 可下载。
+harness 全绿、`package.py` 清单校验通过并输出正常、`python3 scripts/validate_index.py` 通过、Actions `verify` 与 `release` 都成功、App 里添加来源能拉到全部条目且安装预览不报 `PREVIEW_FAILED` / `REPOSITORY_MISMATCH`。
 
 ## 常用提示词
 
@@ -54,6 +84,7 @@ harness 全绿、`package.py` 清单校验通过并输出正常、Actions `verif
 - 发版：`发布 <目录>：版本用本地 plugin.json 的值，确认没发过，同步、跑测试、提交、打 tag、推送，并核对 release 资产。`
 - 只同步：`把 <目录> 同步到 aiverse-plugins 并提交。`
 - 状态核对：`检查 <目录> 的 release 与商店条目状态。`
+- 索引维护：`更新 aiverse-plugins 的 index.json：条目与各 plugin.json 对齐，跑 validate_index.py，提交。`
 - CI 修复：`CI 挂了，拉 verify 日志定位并修，修完回写 plugin-dev 再同步。`
 
 ## 技能自身

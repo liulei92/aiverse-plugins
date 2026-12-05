@@ -16,6 +16,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: 校验商店索引
+        run: python3 scripts/validate_index.py
+
       - name: 找出改动了哪些插件
         id: changed
         run: |
