@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "任务 ID（dl_xxx）；省略时列出最近的任务。"
+    }
+  },
+  "additionalProperties": false
+}

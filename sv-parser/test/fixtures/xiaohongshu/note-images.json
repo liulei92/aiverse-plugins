@@ -1,0 +1,20 @@
+{
+  "type": "normal",
+  "title": "",
+  "desc": "两张图集的合成样本",
+  "user": {
+    "nickName": "测试作者"
+  },
+  "imageList": [
+    {
+      "url": "http://sns-webpic-qc.xhscdn.com/a/1!h5_1080jpg",
+      "width": 1080,
+      "height": 1440
+    },
+    {
+      "url": "http://sns-webpic-qc.xhscdn.com/a/2!h5_1080webp",
+      "width": 1080,
+      "height": 1440
+    }
+  ]
+}

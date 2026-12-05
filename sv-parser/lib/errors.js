@@ -1,0 +1,25 @@
+'use strict';
+
+/** 错误码与计划书 §十三 一致；NOT_IMPLEMENTED 只用于 M1 骨架，M3/M4 接入后删除。 */
+const CODES = {
+  PARAM_INVALID: 'PARAM_INVALID',
+  LINK_UNSUPPORTED: 'LINK_UNSUPPORTED',
+  PARSE_FAILED: 'PARSE_FAILED',
+  PLATFORM_REJECTED: 'PLATFORM_REJECTED',
+  NEED_CREDENTIAL: 'NEED_CREDENTIAL',
+  RATE_LIMITED: 'RATE_LIMITED',
+  RESOURCE_EXPIRED: 'RESOURCE_EXPIRED',
+  JOB_NOT_FOUND: 'JOB_NOT_FOUND',
+  NO_ENGINE: 'NO_ENGINE',
+  NO_SPACE: 'NO_SPACE',
+  DOWNLOAD_FAILED: 'DOWNLOAD_FAILED',
+  NOT_IMPLEMENTED: 'NOT_IMPLEMENTED'
+};
+
+function fail(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+module.exports = { CODES, fail };

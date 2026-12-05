@@ -1,0 +1,100 @@
+{
+  "manifestVersion": 1,
+  "id": "liulei92.sv-parser",
+  "name": {
+    "default": "Jiying",
+    "zh-CN": "汲影"
+  },
+  "version": "1.0.7",
+  "publisher": "liulei92",
+  "repository": "https://github.com/liulei92/aiverse-plugins",
+  "description": {
+    "default": "Resolve short-video share links into downloadable resources and hand the download to the execution environment. Supports Douyin single posts, Xiaohongshu, Bilibili and Weibo.",
+    "zh-CN": "把短视频分享链接解析成可下载资源，下载交给执行环境。支持抖音单作品、小红书、哔哩哔哩、微博。"
+  },
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": {
+    "pluginApi": "^1.0.0"
+  },
+  "runtime": {
+    "type": "javascript",
+    "entry": "dist/main.js",
+    "resident": true
+  },
+  "contributes": {
+    "configPage": "pages/parse.html",
+    "skills": [
+      {
+        "id": "sv-parser",
+        "file": "skills/sv-parser/SKILL.md"
+      }
+    ],
+    "uiEntries": [
+      {
+        "id": "parse",
+        "title": {
+          "default": "Jiying",
+          "zh-CN": "汲影"
+        },
+        "slot": "settings.environment",
+        "page": "pages/parse.html",
+        "icon": "play"
+      }
+    ],
+    "tools": [
+      {
+        "id": "svp_status",
+        "title": {
+          "default": "Jiying status",
+          "zh-CN": "汲影状态"
+        },
+        "description": {
+          "default": "Report supported platforms, per-platform credential state, download directory and job counters for this plugin. Call it before parsing when you need to know whether the current execution environment and credentials allow a platform.",
+          "zh-CN": "查看支持平台、各平台凭据是否已配置、下载目录与任务计数。解析前想确认当前环境和凭据支持哪些平台时调用。"
+        },
+        "inputSchema": "schemas/svp_status.input.json",
+        "handler": "tools.svp_status"
+      },
+      {
+        "id": "svp_parse",
+        "title": {
+          "default": "Parse video link",
+          "zh-CN": "解析视频链接"
+        },
+        "description": {
+          "default": "Parse a whole share text or a link from Douyin, Xiaohongshu, Bilibili or Weibo into resources. Returns a resourceId plus display fields; never returns direct media URLs. Use svp_download with the resourceId to download.",
+          "zh-CN": "把抖音、小红书、哔哩哔哩、微博的整段分享文案或链接解析成资源，返回 resourceId 与展示字段，不回传直链。拿 resourceId 后调 svp_download 下载。"
+        },
+        "inputSchema": "schemas/svp_parse.input.json",
+        "handler": "tools.svp_parse"
+      },
+      {
+        "id": "svp_download",
+        "title": {
+          "default": "Download resource",
+          "zh-CN": "下载资源"
+        },
+        "description": {
+          "default": "Start downloading a parsed resource into the execution environment. Returns a jobId immediately; poll svp_jobs for progress. Omit index to download every media item of the resource.",
+          "zh-CN": "把已解析的资源下载到执行环境，立即返回 jobId，进度用 svp_jobs 查。省略 index 表示下载该资源的全部条目。"
+        },
+        "inputSchema": "schemas/svp_download.input.json",
+        "handler": "tools.svp_download"
+      },
+      {
+        "id": "svp_jobs",
+        "title": {
+          "default": "Download jobs",
+          "zh-CN": "下载任务"
+        },
+        "description": {
+          "default": "List recent download jobs, or report one job when id is given. Use it to follow up on a jobId returned by svp_download.",
+          "zh-CN": "列出最近的下载任务；给 id 时只查该任务。用于跟进 svp_download 返回的 jobId。"
+        },
+        "inputSchema": "schemas/svp_jobs.input.json",
+        "handler": "tools.svp_jobs"
+      }
+    ]
+  }
+}

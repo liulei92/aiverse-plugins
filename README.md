@@ -10,6 +10,7 @@
 | 剪贴板助手 | [`clip/`](clip/) | `liulei92.clip` | 写入或读取系统剪贴板，生成文本后主动复制并弹提示条 |
 | GPT 网关 | [`gpt-gateway/`](gpt-gateway/) | `liulei92.gpt-gateway` | 把 begamob 反代模型与 goatchat 生图接成本地 OpenAI 兼容网关 |
 | 星辰文生图网关 | [`teleai-gateway/`](teleai-gateway/) | `liulei92.teleai-gateway` | 把星辰 MaaS 的 Xing-Image2.0 文生图接成本地 OpenAI 兼容网关 |
+| 汲影 | [`sv-parser/`](sv-parser/) | `liulei92.sv-parser` | 解析抖音、小红书、哔哩哔哩、微博的分享链接并下载到执行环境 |
 
 ## 安装
 
@@ -140,6 +141,32 @@
 - 只做文生图，不支持参考图输入；
 - 星辰异步接口通常约 30 秒出图，请求超时需放宽；
 - 局域网模式与访问鉴权未真机验证。
+
+## sv-parser（汲影）
+
+把短视频与图文的分享链接解析成可下载资源，下载交给执行环境。
+
+| 项 | 值 |
+|---|---|
+| 插件 ID | `liulei92.sv-parser` |
+| 工具 | `svp_status`、`svp_parse`、`svp_download`、`svp_jobs` |
+| 入口 | 设置 → 运行环境 → 汲影（单页双 tab：解析 / 设置） |
+| 支持平台 | 抖音、小红书（视频/单图/多图）、哔哩哔哩；微博已接入但未验证 |
+| 下载位置 | 工作区 `download/`，可在设置里改；并发 3 |
+| 凭据 | 可选，存宿主加密存储（B 站 SESSDATA / 小红书 web_session / 微博 SUB） |
+
+要点：
+
+- 解析只回 `resourceId`，直链、请求头留在插件内存，10 分钟过期；
+- 每个媒体条目自带请求头，下载交给执行环境的 curl，完成判据用哨兵文件；
+- `svp_parse` 返回 `media[]` 清单（序号、类型、文件名、可选大小），可按序号只下某一条；
+- 页面与 AI 工具转调同一套业务函数，不会分叉。
+
+已知限制：
+
+- 画质不承诺原画：B 站未登录只有 720p mp4，小红书最高 720p，抖音图集是无水印压缩图；
+- 微博只验证了授权链，缺真实视频样本，`svp_status` 会返回 `verified: false`；
+- SSH 执行模式下的下载链路尚未实机验证（解析在手机、下载在远端）。
 
 ## 开发
 

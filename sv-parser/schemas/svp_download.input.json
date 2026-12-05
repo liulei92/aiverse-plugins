@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "resourceId": {
+      "type": "string",
+      "description": "svp_parse 返回的资源 ID，有效期 10 分钟。"
+    },
+    "index": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9999,
+      "description": "该资源内的条目序号；省略表示下载全部条目。"
+    },
+    "dir": {
+      "type": "string",
+      "description": "下载目录，缺省用设置里的下载目录（相对工作区根的 download）。"
+    }
+  },
+  "required": ["resourceId"],
+  "additionalProperties": false
+}

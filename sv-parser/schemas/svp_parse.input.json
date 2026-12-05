@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "properties": {
+    "link": {
+      "type": "string",
+      "description": "整段分享文案或链接，可带前后文字；插件自己提取其中的 URL。"
+    },
+    "platform": {
+      "type": "string",
+      "enum": ["auto", "douyin", "xiaohongshu", "bilibili", "weibo"],
+      "description": "强制指定平台；缺省 auto，按链接域名识别。"
+    },
+    "page": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000,
+      "description": "仅哔哩哔哩有效，分 P 序号；其他平台忽略并在返回里标注。"
+    }
+  },
+  "required": ["link"],
+  "additionalProperties": false
+}

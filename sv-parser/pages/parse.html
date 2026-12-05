@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- 小红书图床按 Referer 防盗链：带插件页地址会 403，不发送 Referer 才能加载。 -->
+<meta name="referrer" content="no-referrer">
+<title>汲影</title>
+<link rel="stylesheet" href="/__aicode/theme.css">
+<link rel="stylesheet" href="/__aicode/ui.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--aicode-page-bg);
+    color: var(--aicode-on-surface);
+    font-family: var(--aicode-font-sans);
+    font-size: calc(14px * var(--aicode-font-scale));
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+  }
+  [v-cloak] { display: none !important; }
+  .page-content {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 12px 16px 36px;
+  }
+
+  .tabs { display: flex; height: 42px; padding: 3px; border-radius: 12px; background: var(--aicode-surface-variant); }
+  .tab {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    border: none; border-radius: 9px; background: transparent; cursor: pointer;
+    color: var(--aicode-on-surface-variant);
+    font: inherit; font-size: calc(13px * var(--aicode-font-scale));
+  }
+  .tab.active { background: var(--aicode-card-surface); color: var(--aicode-on-surface); font-weight: 600; }
+
+  .block { padding: 12px 16px; }
+  .link-input {
+    width: 100%; min-height: 88px; padding: 10px 12px;
+    border: 1px solid var(--aicode-text-field-border); border-radius: 10px;
+    background: transparent; color: inherit; font: inherit;
+    font-size: calc(15px * var(--aicode-font-scale)); resize: vertical; outline: none;
+  }
+  .link-input:focus { border-color: var(--aicode-primary); }
+  .link-input::placeholder { color: var(--aicode-subtle-text); }
+
+  .segmented { display: flex; height: 42px; padding: 3px; border-radius: 12px; background: var(--aicode-surface-variant); margin-top: 12px; }
+  .segmented span {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    border-radius: 9px; color: var(--aicode-on-surface-variant);
+    font-size: calc(13px * var(--aicode-font-scale)); cursor: pointer;
+  }
+  .segmented span.on { background: var(--aicode-card-surface); color: var(--aicode-on-surface); font-weight: 600; }
+
+  .primary-button {
+    width: 100%; min-height: 44px; margin-top: 12px; border: none;
+    border-radius: 8px; background: var(--aicode-primary); color: var(--aicode-on-primary);
+    font: inherit; font-size: calc(15px * var(--aicode-font-scale)); font-weight: 500;
+  }
+  .primary-button:disabled { opacity: .5; }
+
+  .line { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 16px; min-height: 44px; }
+  .line + .line { border-top: 1px solid var(--aicode-subtle-border); }
+  .line-key { color: var(--aicode-on-surface-variant); }
+  .line-value { font-family: var(--aicode-font-mono); font-size: calc(13px * var(--aicode-font-scale)); }
+
+  .result-head { padding: 12px 16px 10px; }
+  .result-title { font-size: calc(16px * var(--aicode-font-scale)); font-weight: 600; }
+  .result-meta { color: var(--aicode-on-surface-variant); font-size: calc(13px * var(--aicode-font-scale)); margin-top: 2px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 11px 16px; }
+  .row + .row { border-top: 1px solid var(--aicode-subtle-border); }
+  .row-index { width: 20px; font-family: var(--aicode-font-mono); font-size: calc(13px * var(--aicode-font-scale)); color: var(--aicode-subtle-text); }
+  .thumb { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; flex: none; background: var(--aicode-surface-variant); }
+  .cover { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; flex: none; background: var(--aicode-surface-variant); }
+  .thumb-wrap, .cover-wrap { position: relative; flex: none; display: flex; align-items: center; justify-content: center; background: var(--aicode-surface-variant); overflow: hidden; }
+  .thumb-wrap { width: 40px; height: 40px; border-radius: 8px; }
+  .cover-wrap { width: 56px; height: 56px; border-radius: 10px; }
+  .thumb-glyph { font-size: calc(11px * var(--aicode-font-scale)); color: var(--aicode-on-surface-variant); }
+  .thumb-wrap > img, .cover-wrap > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .dialog-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+  .dialog-actions button { min-height: 44px; border-radius: 8px; border: none; font: inherit; }
+  .dialog-actions .danger { background: var(--aicode-error); color: #fff; }
+  .dialog-actions .ghost { background: var(--aicode-surface-variant); color: var(--aicode-on-surface); }
+  .text-button { border: none; background: transparent; color: var(--aicode-primary); font: inherit; font-size: calc(13px * var(--aicode-font-scale)); padding: 6px 4px; cursor: pointer; }
+  .row-main { flex: 1; min-width: 0; }
+  .row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row-sub { color: var(--aicode-on-surface-variant); font-size: calc(13px * var(--aicode-font-scale)); }
+  .icon-button {
+    min-width: 36px; height: 36px; border: none; border-radius: 8px;
+    background: var(--aicode-surface-variant); color: var(--aicode-primary);
+    font: inherit; cursor: pointer;
+  }
+  .icon-button:disabled { opacity: .4; }
+
+  .error { color: var(--aicode-error); padding: 12px 16px; }
+
+  .progress { height: 4px; border-radius: 2px; background: var(--aicode-surface-variant); overflow: hidden; margin-top: 7px; }
+  .progress > i { display: block; height: 100%; background: var(--aicode-primary); }
+  .progress.done > i { background: var(--aicode-success); }
+
+  .note { padding: 12px 16px; color: var(--aicode-on-surface-variant); }
+  .hint { margin: 2px 0 0; padding: 0 16px; color: var(--aicode-on-surface-variant); font-size: calc(13px * var(--aicode-font-scale)); }
+  .group-title { font-size: calc(13px * var(--aicode-font-scale)); font-weight: 500; color: var(--aicode-on-surface-variant); padding: 0 16px 6px; }
+  .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
+
+  .sw { width: 44px; height: 26px; border-radius: 13px; background: var(--aicode-surface-variant); position: relative; flex: none; }
+  /* 可点区域扩到 44px，视觉尺寸不变（宿主 touch-target 基准）。 */
+  .sw::before { content: ""; position: absolute; inset: -9px -6px; }
+  .sw::after { content: ""; position: absolute; width: 20px; height: 20px; border-radius: 10px; background: #fff; top: 3px; left: 3px; }
+  .sw.on { background: var(--aicode-primary); }
+  .sw.on::after { left: 21px; }
+
+  .sheet-mask { position: fixed; left: 0; right: 0; top: 0; bottom: 0; background: rgba(3, 7, 14, .55); display: flex; align-items: flex-end; }
+  .sheet { width: 100%; background: var(--aicode-card-surface); border-radius: 16px 16px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+  .sheet h2 { margin: 0 0 8px; font-size: calc(17px * var(--aicode-font-scale)); }
+  .sheet-input { width: 100%; height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--aicode-text-field-border); background: transparent; color: inherit; font: inherit; font-family: var(--aicode-font-mono); }
+  .sheet-actions { display: flex; gap: 8px; margin-top: 14px; }
+  .sheet-actions button { flex: 1; min-height: 44px; border-radius: 8px; border: none; font: inherit; }
+  .sheet-actions .ghost { background: var(--aicode-surface-variant); color: var(--aicode-on-surface); }
+  .sheet-actions .primary { background: var(--aicode-primary); color: var(--aicode-on-primary); }
+</style>
+</head>
+<body>
+<div id="app" class="aicode-page" v-cloak>
+  <header class="aicode-page-header" v-if="showHeader">
+    <button class="aicode-icon-button" aria-label="返回" @click="close">‹</button>
+    <h1 class="aicode-page-title">汲影</h1>
+  </header>
+
+  <main class="page-content">
+    <div class="tabs" role="tablist">
+      <button class="tab" :class="{ active: tab === 'parse' }" role="tab" @click="tab = 'parse'">解析</button>
+      <button class="tab" :class="{ active: tab === 'settings' }" role="tab" @click="tab = 'settings'">设置</button>
+    </div>
+
+    <!-- 解析 -->
+    <template v-if="tab === 'parse'">
+      <div class="aicode-card">
+        <div class="block">
+          <textarea class="link-input" v-model="link" placeholder="粘贴分享文案或链接"></textarea>
+          <div class="segmented">
+            <span v-for="option in platformOptions" :key="option.value"
+                  :class="{ on: platform === option.value }"
+                  @click="platform = option.value">{{ option.label }}</span>
+          </div>
+          <button class="primary-button" :disabled="!canParse" @click="parse">{{ parsing ? '解析中…' : '解析' }}</button>
+        </div>
+      </div>
+
+      <div class="aicode-card" v-if="error">
+        <div class="error">{{ error }}</div>
+      </div>
+
+      <div class="aicode-card" v-if="result">
+        <div class="result-head" style="display:flex;gap:12px;align-items:center">
+          <div class="cover-wrap" v-if="result.cover">
+            <span class="thumb-glyph">{{ kindGlyph(result.kind) }}</span>
+            <img v-if="!result.coverFailed" :src="result.cover" referrerpolicy="no-referrer" @error="onCoverError">
+          </div>
+          <div style="flex:1;min-width:0">
+            <div class="result-title">{{ result.title || '无标题' }}</div>
+            <div class="result-meta">
+              {{ result.author || '未知作者' }} · {{ result.media.length }} 项 · {{ result.quality === 'original' ? '原画' : '压缩' }}<span v-if="result.duration"> · {{ result.duration }}</span><span v-if="previewFailures"> · 预览失败 {{ previewFailures }}</span>
+            </div>
+          </div>
+        </div>
+        <div class="row" v-for="item in result.media" :key="item.index">
+          <span class="row-index">{{ String(item.index + 1).padStart(2, '0') }}</span>
+          <div class="thumb-wrap">
+            <span class="thumb-glyph">{{ roleGlyph(item.role) }}</span>
+            <img v-if="item.thumb && !item.thumbFailed" :src="item.thumb" referrerpolicy="no-referrer" @error="onThumbError(item)">
+          </div>
+          <div class="row-main">
+            <div class="row-title">{{ item.name }}</div>
+            <div class="row-sub">{{ roleLabel(item.role) }} · {{ item.mime || '未知格式' }}<span v-if="item.size"> · {{ item.size }}</span></div>
+          </div>
+          <button class="icon-button" :disabled="downloading" @click="download(item.index)">↓</button>
+        </div>
+        <div class="block">
+          <button class="primary-button" style="margin-top:0" :disabled="downloading" @click="download()">
+            {{ result.media.length > 1 ? '全部下载' : '下载' }}
+          </button>
+        </div>
+      </div>
+
+      <div class="aicode-card" v-if="jobs.length > 0">
+        <div class="result-head" style="display:flex;align-items:center;gap:8px">
+          <div class="result-title" style="flex:1;font-size:calc(15px * var(--aicode-font-scale))">任务</div>
+          <button class="text-button" v-if="hasFinished" @click="confirmClear">清空已完成</button>
+        </div>
+        <div class="row" v-for="job in jobs" :key="job.id">
+          <div class="row-main">
+            <div class="row-title">{{ job.title || job.id }}</div>
+            <div class="row-sub">{{ job.done }}/{{ job.total }} · {{ statusLabel(job.status) }}</div>
+            <div class="progress" :class="{ done: job.status === 'done' }">
+              <i :style="{ width: progressWidth(job) }"></i>
+            </div>
+          </div>
+          <button class="icon-button" v-if="isActive(job)" @click="cancel(job.id)">✕</button>
+          <button class="text-button" v-else @click="confirmRemove(job)">删除</button>
+        </div>
+      </div>
+
+      <div class="aicode-card" v-if="!result && !error">
+        <div class="note">粘贴一条分享链接开始解析。</div>
+      </div>
+    </template>
+
+    <!-- 设置 -->
+    <template v-else>
+      <section>
+        <div class="group-title">平台凭据</div>
+        <div class="aicode-card">
+          <div class="line" v-for="item in status.platforms" :key="item.id" @click="openCredential(item)">
+            <span>{{ item.name }}</span>
+            <span class="aicode-badge" v-if="item.cooldown">冷却 {{ item.cooldown }}s</span>
+            <span class="aicode-badge" v-else-if="item.verified === false">未验证</span>
+            <span class="aicode-badge" v-else>{{ item.credential === 'configured' ? '已配置' : '未配置' }}</span>
+          </div>
+        </div>
+        <p class="hint">点平台可录入 Cookie；凭据存宿主加密存储，页面不回显原文。</p>
+      </section>
+
+      <section>
+        <div class="group-title">下载</div>
+        <div class="aicode-card">
+          <div class="line">
+            <span class="line-key">下载目录</span>
+            <span class="line-value ellipsis">{{ status.download.dir || '—' }}</span>
+          </div>
+          <div class="line">
+            <span class="line-key">并发数</span>
+            <div class="segmented" style="width:170px;height:38px;margin-top:0">
+              <span v-for="n in 5" :key="n" :class="{ on: settings.concurrency === n }" @click="saveSettings({ concurrency: n })">{{ n }}</span>
+            </div>
+          </div>
+          <div class="line">
+            <div>
+              <div>完成后提示</div>
+              <div class="row-sub">优先聊天内提示，失败回退系统通知</div>
+            </div>
+            <span class="sw" :class="{ on: settings.tip }" @click="saveSettings({ tip: !settings.tip })"></span>
+          </div>
+          <div class="line">
+            <div>
+              <div>完成后分享到手机</div>
+              <div class="row-sub">单文件 ≤ 20 MiB，SSH 模式会整份回传</div>
+            </div>
+            <span class="sw" :class="{ on: settings.share }" @click="saveSettings({ share: !settings.share })"></span>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="group-title">解析</div>
+        <div class="aicode-card">
+          <div class="line">
+            <div>
+              <div>大小提示</div>
+              <div class="row-sub">开启后解析时多一次 HEAD</div>
+            </div>
+            <span class="sw" :class="{ on: settings.sizeHint }" @click="saveSettings({ sizeHint: !settings.sizeHint })"></span>
+          </div>
+          <div class="line">
+            <span class="line-key">默认画质</span>
+            <div class="segmented" style="width:190px;height:38px;margin-top:0">
+              <span v-for="option in qualityOptions" :key="option.value"
+                    :class="{ on: settings.quality === option.value }"
+                    @click="saveSettings({ quality: option.value })">{{ option.label }}</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="group-title">状态</div>
+        <div class="aicode-card">
+          <div class="line">
+            <span class="line-key">版本</span>
+            <span class="line-value">{{ status.plugin.version || '—' }}</span>
+          </div>
+          <div class="line">
+            <span class="line-key">运行模式</span>
+            <span class="line-value">{{ modeText }}</span>
+          </div>
+          <div class="line">
+            <span class="line-key">下载任务</span>
+            <span class="line-value">{{ status.jobs.running || 0 }} 进行中 / {{ status.jobs.total || 0 }} 总计</span>
+          </div>
+        </div>
+      </section>
+    </template>
+  </main>
+
+  <div class="sheet-mask" v-if="confirm.open" @click.self="confirm.open = false">
+    <div class="sheet">
+      <h2>{{ confirm.mode === 'clear' ? '清空已完成任务' : '删除任务' }}</h2>
+      <p class="hint" style="padding:0;margin:0">{{ confirm.text }}</p>
+      <div class="dialog-actions">
+        <button class="danger" @click="runConfirmed(true)">删记录并删除文件</button>
+        <button class="ghost" @click="runConfirmed(false)">仅删记录</button>
+        <button class="ghost" @click="confirm.open = false">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet-mask" v-if="sheet.open" @click.self="closeCredential">
+    <div class="sheet">
+      <h2>{{ sheet.name }} Cookie</h2>
+      <p class="hint" style="padding:0;margin:0 0 10px">{{ sheet.hint }}</p>
+      <input class="sheet-input" type="password" v-model="sheet.value" :placeholder="sheet.placeholder">
+      <div class="sheet-actions">
+        <button class="ghost" @click="clearCredential">清除</button>
+        <button class="primary" :disabled="sheet.saving" @click="saveCredential">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/__aicode/vue.global.prod.js"></script>
+<script src="/__aicode/aicode.js"></script>
+<script>
+  Vue.createApp({
+    data: function () {
+      return {
+        tab: 'parse',
+        showHeader: true,
+        link: '',
+        platform: 'auto',
+        parsing: false,
+        downloading: false,
+        error: '',
+        result: null,
+        jobs: [],
+        status: { plugin: {}, download: {}, jobs: {}, platforms: [] },
+        settings: { concurrency: 3, tip: true, share: false, sizeHint: false, quality: 'highest' },
+        qualityOptions: [
+          { value: 'highest', label: '最高' },
+          { value: '720p', label: '720p' },
+          { value: '480p', label: '480p' }
+        ],
+        sheet: { open: false, platform: '', name: '', hint: '', placeholder: '', value: '', saving: false },
+        confirm: { open: false, mode: 'remove', jobId: '', text: '' },
+        previewFailures: 0,
+        timer: null
+      };
+    },
+    computed: {
+      // 平台选项来自宿主返回的 status，加平台不用改页面。
+      platformOptions: function () {
+        var list = [{ value: 'auto', label: '自动' }];
+        (this.status.platforms || []).forEach(function (item) {
+          list.push({ value: item.id, label: item.shortName || item.name });
+        });
+        return list;
+      },
+      canParse: function () {
+        return !this.parsing && this.link.trim() !== '';
+      },
+      hasFinished: function () {
+        return (this.jobs || []).some(function (job) {
+          return job.status !== 'queued' && job.status !== 'downloading';
+        });
+      },
+      modeText: function () {
+        return { local: '本地容器', ssh: '远程 SSH', unknown: '未知' }[this.status.mode] || '—';
+      }
+    },
+    methods: {
+      close: function () {
+        if (window.aicode && aicode.ui && aicode.ui.close) aicode.ui.close().catch(function () {});
+      },
+      roleLabel: function (role) {
+        return { video: '视频', audio: '音频', image: '图片' }[role] || role;
+      },
+      roleGlyph: function (role) {
+        return { video: '视频', audio: '音频', image: '图片' }[role] || '文件';
+      },
+      kindGlyph: function (kind) {
+        return { video: '视频', images: '图片', live: '实况', audio: '音频' }[kind] || '文件';
+      },
+      logPreview: function (kind, url) {
+        try {
+          if (window.aicode && aicode.log && aicode.log.write) {
+            aicode.log.write('warn', '预览加载失败 ' + kind + '：' + String(url || '').slice(0, 100));
+          }
+        } catch (error) {
+          // 日志失败不影响页面
+        }
+      },
+      onThumbError: function (item) {
+        item.thumbFailed = true;
+        this.previewFailures += 1;
+        this.logPreview('thumb', item.thumb);
+      },
+      onCoverError: function () {
+        this.result.coverFailed = true;
+        this.previewFailures += 1;
+        this.logPreview('cover', this.result.cover);
+      },
+      statusLabel: function (status) {
+        return { queued: '排队中', downloading: '下载中', done: '已完成', failed: '失败', cancelled: '已取消' }[status] || status;
+      },
+      isActive: function (job) {
+        return job.status === 'queued' || job.status === 'downloading';
+      },
+      progressWidth: function (job) {
+        if (!job.total) return '0%';
+        if (job.status === 'done') return '100%';
+        return Math.round((job.done / job.total) * 100) + '%';
+      },
+      describeError: function (error) {
+        if (!error) return '未知错误';
+        var code = error.code || '';
+        var message = error.message || String(error);
+        return code ? code + '：' + message : message;
+      },
+      parse: async function () {
+        if (!this.canParse) return;
+        this.parsing = true;
+        this.error = '';
+        try {
+          this.result = await aicode.invoke('ui.parse', { link: this.link.trim(), platform: this.platform });
+          this.previewFailures = 0;
+        } catch (error) {
+          this.result = null;
+          this.error = this.describeError(error);
+        } finally {
+          this.parsing = false;
+        }
+      },
+      download: async function (index) {
+        if (!this.result || this.downloading) return;
+        this.downloading = true;
+        this.error = '';
+        try {
+          var args = { resourceId: this.result.resourceId };
+          if (index !== undefined) args.index = index;
+          await aicode.invoke('ui.download', args);
+          await this.refreshJobs();
+          this.startPolling();
+        } catch (error) {
+          this.error = this.describeError(error);
+        } finally {
+          this.downloading = false;
+        }
+      },
+      cancel: async function (jobId) {
+        try {
+          await aicode.invoke('ui.cancel', { jobId: jobId });
+          await this.refreshJobs();
+        } catch (error) {
+          this.error = this.describeError(error);
+        }
+      },
+      removeJob: async function (jobId, deleteFiles) {
+        try {
+          await aicode.invoke('ui.removeJob', { jobId: jobId, deleteFiles: deleteFiles === true });
+          await this.refreshJobs();
+        } catch (error) {
+          this.error = this.describeError(error);
+        }
+      },
+      clearJobs: async function (deleteFiles) {
+        try {
+          await aicode.invoke('ui.clearJobs', { deleteFiles: deleteFiles === true });
+          await this.refreshJobs();
+        } catch (error) {
+          this.error = this.describeError(error);
+        }
+      },
+      confirmRemove: function (job) {
+        this.confirm = {
+          open: true,
+          mode: 'remove',
+          jobId: job.id,
+          text: `${job.title || job.id} · ${job.done}/${job.total} 个文件已完成。删记录时可以一并删掉已下载的文件。`
+        };
+      },
+      confirmClear: function () {
+        var self = this;
+        var finished = (this.jobs || []).filter(function (job) { return !self.isActive(job); });
+        this.confirm = {
+          open: true,
+          mode: 'clear',
+          jobId: '',
+          text: `共 ${finished.length} 条已结束的任务。删记录时可以一并删掉已下载的文件。`
+        };
+      },
+      runConfirmed: async function (deleteFiles) {
+        var mode = this.confirm.mode;
+        var jobId = this.confirm.jobId;
+        this.confirm.open = false;
+        if (mode === 'clear') await this.clearJobs(deleteFiles);
+        else await this.removeJob(jobId, deleteFiles);
+      },
+      saveSettings: async function (patch) {
+        try {
+          var data = await aicode.invoke('ui.saveSettings', patch);
+          if (data && data.settings) this.settings = data.settings;
+          await this.loadStatus();
+        } catch (error) {
+          this.error = this.describeError(error);
+        }
+      },
+      openCredential: function (platform) {
+        this.sheet = {
+          open: true,
+          platform: platform.id,
+          name: platform.name,
+          hint: platform.credentialHint || '',
+          placeholder: platform.credentialKey || '',
+          value: '',
+          saving: false
+        };
+      },
+      closeCredential: function () {
+        this.sheet.open = false;
+      },
+      saveCredential: async function () {
+        var value = (this.sheet.value || '').trim();
+        if (!value) {
+          this.sheet.open = false;
+          return;
+        }
+        this.sheet.saving = true;
+        try {
+          await aicode.invoke('ui.setCredential', { platform: this.sheet.platform, value: value });
+          this.sheet.open = false;
+          await this.loadStatus();
+        } catch (error) {
+          this.error = this.describeError(error);
+        } finally {
+          this.sheet.saving = false;
+        }
+      },
+      clearCredential: async function () {
+        this.sheet.saving = true;
+        try {
+          await aicode.invoke('ui.clearCredential', { platform: this.sheet.platform });
+          this.sheet.open = false;
+          await this.loadStatus();
+        } catch (error) {
+          this.error = this.describeError(error);
+        } finally {
+          this.sheet.saving = false;
+        }
+      },
+      refreshJobs: async function () {
+        try {
+          var data = await aicode.invoke('ui.jobs', {});
+          this.jobs = (data && data.jobs) || [];
+          if (!this.jobs.some(this.isActive)) this.stopPolling();
+        } catch (error) {
+          this.jobs = [];
+        }
+      },
+      startPolling: function () {
+        if (this.timer) return;
+        var self = this;
+        this.timer = setInterval(function () { self.refreshJobs(); }, 2000);
+      },
+      stopPolling: function () {
+        if (!this.timer) return;
+        clearInterval(this.timer);
+        this.timer = null;
+      },
+      loadStatus: async function () {
+        try {
+          this.status = await aicode.invoke('ui.status', {});
+          if (this.status && this.status.settings) this.settings = this.status.settings;
+        } catch (error) {
+          // 状态读取失败不影响解析。
+        }
+      },
+      loadContext: async function () {
+        if (!window.aicode || !aicode.context) return;
+        try {
+          var context = await aicode.context();
+          // 从插件详情进配置页时，宿主设置页自己能返回，顶栏是重复的。
+          if (context && context.pageId === 'config') this.showHeader = false;
+        } catch (error) {
+          // 拿不到上下文就用默认值。
+        }
+      }
+    },
+    mounted: function () {
+      this.loadContext();
+      this.loadStatus();
+      this.refreshJobs();
+    },
+    beforeUnmount: function () {
+      this.stopPolling();
+    }
+  }).mount('#app');
+</script>
+</body>
+</html>

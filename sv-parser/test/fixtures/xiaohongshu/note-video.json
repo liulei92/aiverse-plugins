@@ -1,0 +1,46 @@
+{
+  "type": "video",
+  "title": "",
+  "desc": "有时灵光一闪而过～",
+  "user": {
+    "nickName": "蛋挞"
+  },
+  "imageList": [
+    {
+      "url": "http://sns-webpic-qc.xhscdn.com/202612050806/2d953870b4c3d5b83c1869a0eb428714/1040g2sg3287iqq8pmqh05oq06mj65g6alr4sjoo!h5_1080jpg",
+      "width": 1440,
+      "height": 1921
+    }
+  ],
+  "video": {
+    "capa": {
+      "duration": 11
+    },
+    "consumer": {
+      "originVideoKey": "pre_post/1040g2t03287iqq8l76l05oq06mj65g6a2vsnerg"
+    },
+    "media": {
+      "stream": {
+        "h264": [
+          {
+            "masterUrl": "http://sns-video-qc.xhscdn.com/stream/79/110/259/01eb0e3a3c338e8e01037003a22f9463bf_259.mp4?sign=286d3323042b00164ea32576d9cd775e&t=6b17f2b7",
+            "width": 720,
+            "height": 1280,
+            "videoBitrate": 1499543
+          }
+        ],
+        "h265": [
+          {
+            "masterUrl": "http://sns-video-qc.xhscdn.com/stream/79/110/537/01eb0e3a3c338e8e4f037001a22f95450d_537.mp4?sign=56e5725fbcc70806b521ef7056162a53&t=6b17f2b7",
+            "width": 720,
+            "height": 1280,
+            "videoBitrate": 1095436
+          }
+        ]
+      }
+    }
+  },
+  "cover": {
+    "fileId": "1040g2sg3287iqq8pmqh05oq06mj65g6alr4sjoo"
+  }
+}
