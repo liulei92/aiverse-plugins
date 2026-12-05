@@ -19,6 +19,25 @@
 3. 在 AiVerse 插件页导入该 zip 安装；
 4. 覆盖升级保留插件 ID，账号与配置不丢。
 
+## 插件商店
+
+仓库根的 `index.json` 是标准商店索引，可以直接作为来源加进 AiVerse：
+
+1. 设置 → 插件 → 商店 → 右上角「添加来源」；
+2. 填入：
+
+   ```
+   https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/index.json
+   ```
+
+3. 列表里出现本仓库全部插件，点安装即按 Release 资产 `{插件ID}_{版本}.zip` 下载。
+
+索引条目与各插件的 `plugin.json` 同源（`id` / `version` / `publisher` / `repository` 一致），发版时同步改 `version`；本地校验：
+
+```bash
+python3 scripts/validate_index.py
+```
+
 ## dumate-gateway（百度搭子网关）
 
 把百度搭子（DuMate）账号的个人模型积分接成本地 OpenAI 兼容网关，供 AiVerse 聊天直接调用。

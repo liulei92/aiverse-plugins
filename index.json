@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "plugins": [
+    {
+      "id": "liulei92.clip",
+      "name": {
+        "default": "Clipboard Helper",
+        "zh-CN": "剪贴板助手"
+      },
+      "description": {
+        "default": "Write text to the system clipboard and show a compact copy tip; read clipboard text for context. Includes a minimal config page.",
+        "zh-CN": "把文本写入系统剪贴板并弹出精简提示条；也能读取剪贴板内容喂给模型；附带一个极简配置页。"
+      },
+      "author": "liulei92",
+      "repository": "https://github.com/liulei92/aiverse-plugins",
+      "version": "1.0.3",
+      "license": "MIT",
+      "tags": [
+        "tool",
+        "ui"
+      ]
+    },
+    {
+      "id": "liulei92.dumate-gateway",
+      "name": {
+        "default": "DuMate Gateway",
+        "zh-CN": "百度搭子网关"
+      },
+      "description": {
+        "default": "Self-hosted OpenAI-compatible gateway for Baidu DuMate accounts: cookie login, account pool, daily check-in, points overview. Protocol ported from R227BOUT/magpie-dumate (MIT).",
+        "zh-CN": "把百度搭子（DuMate）账号的个人模型积分接成本地 OpenAI 兼容网关：账号池、每日签到、积分展示。协议移植自 R227BOUT/magpie-dumate（MIT）。"
+      },
+      "author": "liulei92",
+      "repository": "https://github.com/liulei92/aiverse-plugins",
+      "version": "1.0.16",
+      "license": "MIT",
+      "tags": [
+        "provider",
+        "tool"
+      ],
+      "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/dumate-gateway/assets/icon.png"
+    },
+    {
+      "id": "liulei92.gpt-gateway",
+      "name": {
+        "default": "GPT Gateway",
+        "zh-CN": "GPT 网关"
+      },
+      "description": {
+        "default": "Local OpenAI-compatible gateway: begamob v3 reverse proxy (gpt-5-mini / gemini-2.5-pro) + goatchat image generation. Protocol translated from the AI reverse proxy gateway APK and the Chat-AI-APP-2api research.",
+        "zh-CN": "本地 OpenAI 兼容网关：begamob v3 反代（gpt-5-mini / gemini-2.5-pro）+ goatchat 文生图。协议自 AI 反代网关 APK 与 Chat-AI-APP-2api 研究成果移植。"
+      },
+      "author": "liulei92",
+      "repository": "https://github.com/liulei92/aiverse-plugins",
+      "version": "1.0.5",
+      "license": "MIT",
+      "tags": [
+        "provider",
+        "tool"
+      ],
+      "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/gpt-gateway/assets/icon.png"
+    },
+    {
+      "id": "liulei92.teleai-gateway",
+      "name": {
+        "default": "TeleAI Image Gateway",
+        "zh-CN": "星辰文生图网关"
+      },
+      "description": {
+        "default": "Local OpenAI-compatible gateway for the TeleAI MaaS Xing-Image2.0 text-to-image API. Async submit + poll + signed-URL download translated into OpenAI images/chat format.",
+        "zh-CN": "本地 OpenAI 兼容网关：把星辰 MaaS 的 Xing-Image2.0 文生图（异步提交 + 回查轮询 + 签名下载）翻译成 OpenAI images/chat 格式，供宿主内置生图与对话生图使用。"
+      },
+      "author": "liulei92",
+      "repository": "https://github.com/liulei92/aiverse-plugins",
+      "version": "1.0.1",
+      "license": "MIT",
+      "tags": [
+        "provider",
+        "tool"
+      ],
+      "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/teleai-gateway/assets/icon.png"
+    },
+    {
+      "id": "liulei92.sv-parser",
+      "name": {
+        "default": "Jiying",
+        "zh-CN": "汲影"
+      },
+      "description": {
+        "default": "Resolve short-video share links into downloadable resources and hand the download to the execution environment. Supports Douyin single posts, Xiaohongshu, Bilibili and Weibo.",
+        "zh-CN": "把短视频分享链接解析成可下载资源，下载交给执行环境。支持抖音单作品、小红书、哔哩哔哩、微博。"
+      },
+      "author": "liulei92",
+      "repository": "https://github.com/liulei92/aiverse-plugins",
+      "version": "1.0.7",
+      "license": "MIT",
+      "tags": [
+        "tool",
+        "skill",
+        "integration"
+      ],
+      "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/sv-parser/assets/icon.png"
+    }
+  ]
+}
