@@ -5,7 +5,7 @@
     "default": "DuMate Gateway",
     "zh-CN": "百度搭子网关"
   },
-  "version": "1.0.16",
+  "version": "1.0.17",
   "publisher": "liulei92",
   "repository": "https://github.com/liulei92/aiverse-plugins",
   "description": {
@@ -129,6 +129,12 @@
         "id": "req_boot",
         "event": "agent.request.started",
         "handler": "hooks.request_started",
+        "mode": "observe"
+      },
+      {
+        "id": "enabled_boot",
+        "event": "plugin.enabled",
+        "handler": "hooks.app_started",
         "mode": "observe"
       }
     ]
