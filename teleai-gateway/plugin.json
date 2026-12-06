@@ -6,7 +6,7 @@
     "default": "TeleAI Image Gateway",
     "zh-CN": "星辰文生图网关"
   },
-  "version": "1.0.1",
+  "version": "1.0.2",
   "publisher": "liulei92",
   "repository": "https://github.com/liulei92/aiverse-plugins",
   "description": {
@@ -91,6 +91,12 @@
         "id": "req_boot",
         "event": "agent.request.started",
         "handler": "hooks.request_started",
+        "mode": "observe"
+      },
+      {
+        "id": "enabled_boot",
+        "event": "plugin.enabled",
+        "handler": "hooks.app_started",
         "mode": "observe"
       }
     ],
