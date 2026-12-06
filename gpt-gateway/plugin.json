@@ -6,7 +6,7 @@
     "default": "GPT Gateway",
     "zh-CN": "GPT 网关"
   },
-  "version": "1.0.5",
+  "version": "1.0.6",
   "publisher": "liulei92",
   "repository": "https://github.com/liulei92/aiverse-plugins",
   "description": {
@@ -104,6 +104,12 @@
         "id": "req_boot",
         "event": "agent.request.started",
         "handler": "hooks.request_started",
+        "mode": "observe"
+      },
+      {
+        "id": "enabled_boot",
+        "event": "plugin.enabled",
+        "handler": "hooks.app_started",
         "mode": "observe"
       }
     ],
