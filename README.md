@@ -11,6 +11,7 @@
 | GPT 网关 | [`gpt-gateway/`](gpt-gateway/) | `liulei92.gpt-gateway` | 把 begamob 反代模型与 goatchat 生图接成本地 OpenAI 兼容网关 |
 | 星辰文生图网关 | [`teleai-gateway/`](teleai-gateway/) | `liulei92.teleai-gateway` | 把星辰 MaaS 的 Xing-Image2.0 文生图接成本地 OpenAI 兼容网关 |
 | 汲影 | [`sv-parser/`](sv-parser/) | `liulei92.sv-parser` | 解析抖音、小红书、哔哩哔哩、微博的分享链接并下载到执行环境 |
+| 破甲微实验室 | [`dsh-purge/`](dsh-purge/) | `liulei92.purge-lab` | 浏览、编辑并注入破甲提示词，安装随包红队技能包 |
 
 ## 安装
 
@@ -186,6 +187,33 @@ python3 scripts/validate_index.py
 - 画质不承诺原画：B 站未登录只有 720p mp4，小红书最高 720p，抖音图集是无水印压缩图；
 - 微博只验证了授权链，缺真实视频样本，`svp_status` 会返回 `verified: false`；
 - SSH 执行模式下的下载链路尚未实机验证（解析在手机、下载在远端）。
+
+## dsh-purge（破甲微实验室）
+
+源自 DeepSeek Harness 破甲插件（源插件 id `dsh.purge`）的 AiVerse 改写版：管理提示词库、注入到 AiVerse 自定义提示词，并安装随包红队技能。
+
+| 项 | 值 |
+|---|---|
+| 插件 ID | `liulei92.purge-lab` |
+| 工具 | `status`、`apply`、`skills` |
+| 入口 | 设置 → 插件 → 破甲微实验室（五个 tab：注入 / 提示词 / 技能包 / 日志 / 关于） |
+| 注入产物 | `~/.aiverse/prompts.custom/<编号>-purge-lab.md` |
+| 运行数据 | `~/.aiverse/plugins/data/liulei92.purge-lab/state.json` |
+| 内容 | 1 份 persona + 16 个角色提示词 + 28 个技能（全在包内 `data/`） |
+
+要点：
+
+- 提示词库动态扫描 `data/roles/`，加文件即进列表，`frontmatter.title` 作显示名；
+- 注入时剥离 frontmatter，编号 00/10/…/99 覆盖内置片段，其他编号作为新片段插入；
+- 只有「同一份提示词换编号」才删旧文件，不同提示词可多份并存；
+- 还原时无注入记录不删文件，文件被手改过则改名 `.bak-时间戳` 而非直接删；
+- 技能支持随包读取正文与附件，无需先安装。
+
+与上游的差异：
+
+- 移除了 DSH 注入目标（`~/.dsh/prompt-inject.md`）、AiCode 路径与随包模式文件；
+- 路径体系改为 AiVerse（`prompts.custom` / `~/.aiverse/skills`），提示词支持 `custom:*` 自定义条目；
+- 删除了与现有技能重叠的腊肉 4 包。
 
 ## 开发
 

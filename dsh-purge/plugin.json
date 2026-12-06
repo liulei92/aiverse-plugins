@@ -1,0 +1,77 @@
+{
+  "manifestVersion": 1,
+  "id": "liulei92.purge-lab",
+  "name": {
+    "default": "Purge Lab",
+    "zh-CN": "破甲微实验室"
+  },
+  "version": "1.2.1",
+  "publisher": "liulei92",
+  "icon": "assets/icon.png",
+  "repository": "https://github.com/liulei92/aiverse-plugins",
+  "description": {
+    "default": "An AiVerse fork of the DeepSeek Harness purge plugin (source plugin id: dsh.purge): browse and edit the bundled prompts, inject them into AiVerse custom prompts, and install the bundled red-team skill pack.",
+    "zh-CN": "源自 DeepSeek Harness 破甲插件（源插件 id：dsh.purge）的 AiVerse 改写版：浏览并编辑随包提示词，注入到 AiVerse 自定义提示词，并可安装随包红队技能包。"
+  },
+  "license": "SEE LICENSE",
+  "engines": {
+    "pluginApi": "^1.0.0"
+  },
+  "runtime": {
+    "type": "javascript",
+    "entry": "dist/main.js",
+    "resident": true
+  },
+  "contributes": {
+    "configPage": "pages/config.html",
+    "hooks": [
+      {
+        "id": "boot",
+        "event": "app.started",
+        "mode": "observe",
+        "handler": "hooks.boot"
+      }
+    ],
+    "tools": [
+      {
+        "id": "status",
+        "title": {
+          "default": "Purge status",
+          "zh-CN": "破甲状态"
+        },
+        "description": {
+          "default": "Show which prompt is injected where, the prompt library, and which red-team skills are installed.",
+          "zh-CN": "查看当前注入到哪、用的是哪份提示词，以及提示词库与红队技能安装情况。"
+        },
+        "inputSchema": "schemas/status.input.json",
+        "handler": "tools.status"
+      },
+      {
+        "id": "apply",
+        "title": {
+          "default": "Apply prompt",
+          "zh-CN": "注入提示词"
+        },
+        "description": {
+          "default": "Inject a library prompt into AiVerse custom prompts (prompts.custom/<NN>-purge-lab.md).",
+          "zh-CN": "把提示词库里的某份提示词写入 AiVerse 自定义提示词（prompts.custom/<NN>-purge-lab.md）。"
+        },
+        "inputSchema": "schemas/apply.input.json",
+        "handler": "tools.apply"
+      },
+      {
+        "id": "skills",
+        "title": {
+          "default": "Red-team skills",
+          "zh-CN": "红队技能包"
+        },
+        "description": {
+          "default": "List, read, install or remove the bundled red-team skills under ~/.aiverse/skills (read returns skill text and the references/scripts file list).",
+          "zh-CN": "列出、读取、安装或卸载随包的红队技能到 ~/.aiverse/skills（读取会返回技能正文与 references/scripts 文件清单）。"
+        },
+        "inputSchema": "schemas/skills.input.json",
+        "handler": "tools.skills"
+      }
+    ]
+  }
+}

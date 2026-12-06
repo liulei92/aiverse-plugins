@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "提示词 id：persona、role:<角色名>（如 role:plan、role:破甲）或 custom:<自定义名>；缺省 persona"
+    },
+    "number": {
+      "type": "string",
+      "description": "两位编号 00–99，决定片段在自定义提示词中的位置与是否覆盖内置片段；缺省 05"
+    }
+  }
+}

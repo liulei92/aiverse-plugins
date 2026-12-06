@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "properties": {
+    "op": {
+      "type": "string",
+      "enum": ["list", "read", "install", "remove", "installAll", "removeAll"],
+      "description": "list 列出全部技能与安装状态；read 读取技能正文（含 references/scripts 文件清单）；install/remove 单个技能；installAll 全部安装（跳过已装）；removeAll 全部卸载（只卸随包技能）；缺省 list"
+    },
+    "id": {
+      "type": "string",
+      "description": "技能 id（不含 .md），op 为 read/install/remove 时必填"
+    },
+    "file": {
+      "type": "string",
+      "description": "op 为 read 时可选的文件相对路径（如 SKILL.md、references/example.md），缺省返回技能正文"
+    }
+  }
+}
