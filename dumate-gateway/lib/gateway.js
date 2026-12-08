@@ -22,7 +22,6 @@ const { MODELS, AS_OF } = require('./models');
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_SWITCHES = 2;
-const COOLDOWN_MS = 10 * 60 * 1000;
 // 5xx / 网络错误只冷却一小段：既不让同一账号被连续打爆，也不至于永久停用
 const NETWORK_COOLDOWN_MS = 60 * 1000;
 
@@ -97,22 +96,25 @@ function readBody(req) {
 
 // ── 账号调度 ──────────────────────────────────────────────────
 
-function isPickable(account, now) {
+function isPickable(account, now, model) {
   if (!account) return false;
   if (account.enabled === false) return false;
   if (account.valid === 'invalid') return false;
-  if (account.cooldownUntil && account.cooldownUntil > now) return false;
+  if (account.networkCooldownUntil && account.networkCooldownUntil > now) return false;
+  const cooldowns = account.modelCooldowns && typeof account.modelCooldowns === 'object' ? account.modelCooldowns : {};
+  const modelCooldownUntil = model && Object.prototype.hasOwnProperty.call(cooldowns, model) ? Number(cooldowns[model]) : 0;
+  if (modelCooldownUntil > now) return false;
   return Array.isArray(account.cookies) && account.cookies.length > 0;
 }
 
-function pickable() {
+function pickable(model) {
   const now = Date.now();
-  return accounts.listAll().filter((a) => isPickable(a, now));
+  return accounts.listAll().filter((a) => isPickable(a, now, model));
 }
 
 /** 策略：credit 积分最高优先 / roundrobin 轮转 / order 按添加顺序。 */
-function pickAccount(excluded) {
-  const list = pickable().filter((a) => !excluded.has(a.uid));
+function pickAccount(excluded, model) {
+  const list = pickable(model).filter((a) => !excluded.has(a.uid));
   if (list.length === 0) return null;
   const strategy = config.strategy();
   if (strategy === 'credit') {
@@ -129,7 +131,30 @@ function cooldown(uid, ms) {
   const list = accounts.listAll();
   const target = accounts.find(list, uid);
   if (!target) return;
-  target.cooldownUntil = Date.now() + ms;
+  target.networkCooldownUntil = Date.now() + ms;
+  accounts.saveAll(list);
+}
+
+function modelCooldown(uid, model, ms) {
+  const list = accounts.listAll();
+  const target = accounts.find(list, uid);
+  if (!target) return;
+  if (model.length > 128) return;
+  if (!target.modelCooldowns || typeof target.modelCooldowns !== 'object' || Array.isArray(target.modelCooldowns)) target.modelCooldowns = {};
+  const now = Date.now();
+  for (const [key, until] of Object.entries(target.modelCooldowns)) {
+    if (!Number.isFinite(Number(until)) || Number(until) <= now) delete target.modelCooldowns[key];
+  }
+  if (!Object.prototype.hasOwnProperty.call(target.modelCooldowns, model) && Object.keys(target.modelCooldowns).length >= 64) {
+    const oldest = Object.entries(target.modelCooldowns).sort((a, b) => Number(a[1]) - Number(b[1]))[0];
+    if (oldest) delete target.modelCooldowns[oldest[0]];
+  }
+  Object.defineProperty(target.modelCooldowns, model, {
+    value: now + ms,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
   accounts.saveAll(list);
 }
 
@@ -198,6 +223,7 @@ async function handleChat(req, res, rawBody) {
   // 调用日志：请求级统计，收尾时一次性写进内存环。
   // 注册在鉴权、解析与 404 判断之前，所以「key 不对」「无账号」「坏请求」都会留一条。
   let switched = 0;
+  const upstreamErrors = [];
   const requestStartedAt = Date.now();
   let firstFrameAt = 0;
   let usedAccount = '';
@@ -218,6 +244,7 @@ async function handleChat(req, res, rawBody) {
       ttftMs: firstFrameAt ? firstFrameAt - requestStartedAt : 0,
       switches: switched,
       account: usedAccount,
+      upstreamErrors,
       // null = 上游没给 usage（不伪造成 0）
       inputTokens: tokens ? (tokens.prompt_tokens || 0) : null,
       outputTokens: tokens ? (tokens.completion_tokens || 0) : null,
@@ -251,12 +278,15 @@ async function handleChat(req, res, rawBody) {
   const bodyText = dumate.prepareChatBody(Object.assign({}, payload, { model }));
 
   const all = accounts.listAll();
-  const usable = pickable();
+  const usable = pickable(model);
   if (usable.length === 0) {
+    const hasCookies = (a) => Array.isArray(a.cookies) && a.cookies.length > 0;
     let reason = '没有可用账号，请先在插件里登录百度账号';
     if (all.length > 0 && all.every((a) => a.enabled === false)) reason = '账号已停用，请在插件里重新启用';
     else if (all.length > 0 && all.every((a) => a.valid === 'invalid')) reason = '账号已失效，请在插件里重新登录';
-    else if (all.length > 0 && usable.length === 0) reason = '账号都在冷却中，稍后自动恢复';
+    // 429 是账号+模型级冷却，账号本身可能仍能服务其他模型，文案不能写成账号不可用
+    else if (all.length > 0 && all.every(hasCookies)) reason = '该模型正在限流冷却，稍后自动恢复；其他模型不受影响';
+    else if (all.length > 0) reason = '账号缺少可用 Cookie，请在插件里重新登录';
     return sendError(res, 404, `DuMate：${reason}`, 'model_not_found');
   }
 
@@ -275,7 +305,7 @@ async function handleChat(req, res, rawBody) {
   });
 
   for (;;) {
-    const account = pickAccount(excluded);
+    const account = pickAccount(excluded, model);
     if (!account) break;
     usedAccount = String(account.uid).slice(-4);
 
@@ -322,6 +352,15 @@ async function handleChat(req, res, rawBody) {
       if (result.usageFellBack) {
         accounts.log('info', '上游不认 stream_options，已关闭 usage 透传；用量与速度统计会缺失');
       }
+      if (result.status === 429) {
+        upstreamErrors.push({
+          account: String(account.uid).slice(-4),
+          status: 429,
+          message: result.upstreamError || '',
+          retryAfter: result.retryAfter || '',
+          requestId: result.upstreamRequestId || '',
+        });
+      }
 
       if (result.status === 401) {
         // token 重取后仍 401：凭证已死，标失效再换号
@@ -342,7 +381,7 @@ async function handleChat(req, res, rawBody) {
           message: result.errorText || `DuMate 返回 HTTP ${result.status}`,
         };
         // 冷却与能不能换号无关：单账号也要避免立刻被再次选中
-        if (result.status === 429) cooldown(account.uid, COOLDOWN_MS);
+        if (result.status === 429) modelCooldown(account.uid, model, config.rateLimitCooldownMinutes() * 60 * 1000);
         else if (result.status >= 500) cooldown(account.uid, NETWORK_COOLDOWN_MS);
         if (!headersSent && switchableStatus(result.status) && switched < maxSwitches) {
           excluded.add(account.uid);

@@ -45,6 +45,9 @@
   .row { display: flex; align-items: center; gap: 9px; padding: 9px 13px; border-top: 1px solid var(--aiverse-subtle-border, #f4f4f8); }
   .row:first-child { border-top: none; }
   .row.tight { padding: 7px 13px; }
+  .cooldown-panel { padding: 4px 13px 10px 24px; border-top: 1px solid var(--aiverse-subtle-border, #f4f4f8); background: var(--aiverse-page-bg, #f8f8fb); }
+  .cooldown-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--aiverse-subtle-border, #eeeef4); }
+  .cooldown-row:last-of-type { border-bottom: 0; }
   .grow { flex: 1; min-width: 0; }
   .t { font-size: .95em; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .s { margin-top: 2px; font-size: .76em; color: var(--aiverse-on-surface-variant, #7a7a84); line-height: 1.45; }
@@ -176,7 +179,7 @@
     </div>
 
     <div class="card">
-      <div class="card-h"><span class="grow">积分</span><button class="btn sm" @click="refreshAllPoints">刷新全部</button></div>
+      <div class="card-h"><span class="grow">积分</span><button class="btn sm" :disabled="pointsBusy" @click="refreshAllPoints()">{{ pointsBusy ? '刷新中…' : '刷新全部' }}</button></div>
       <div class="card-b">
         <div class="row tight">
           <div class="grow"><div class="t">{{ totalCredit }} 积分</div><div class="s">今日已签 {{ checkedInToday }} / {{ accounts.length }} 个账号</div></div>
@@ -188,7 +191,8 @@
       <div class="card-h"><span class="grow">账号</span></div>
       <div class="card-b">
         <div v-if="!accounts.length" class="empty">还没有账号，先在下面添加</div>
-        <div v-for="a in accounts" :key="a.uid" class="row">
+        <template v-for="a in accounts" :key="a.uid">
+        <div class="row">
           <div class="grow">
             <div class="t">
               {{ a.name || ('账号 ' + a.uidSuffix) }}
@@ -199,6 +203,9 @@
               {{ a.credit === null || a.credit === undefined ? '积分未刷新' : (a.credit + ' 积分') }}
               · {{ a.checkinToday ? '今日已签到' : '今日未签到' }}
               · {{ a.uidSuffix }}<template v-if="sessionText(a)"> · {{ sessionText(a) }}</template>
+              <button v-if="activeModelCooldowns(a).length" class="pill warn" style="border:0;cursor:pointer" @click="toggleCooldowns(a.uid)">
+                {{ activeModelCooldowns(a).length }} 个模型冷却中
+              </button>
             </div>
           </div>
           <div class="actions">
@@ -207,6 +214,16 @@
             <button class="btn ghost" aria-label="更多操作" @click="openOrder(a)">⋯</button>
           </div>
         </div>
+        <div v-if="cooldownOpenUid === a.uid && activeModelCooldowns(a).length" class="cooldown-panel">
+          <div v-for="c in activeModelCooldowns(a)" :key="c.model" class="cooldown-row">
+            <div class="grow"><div class="t">{{ c.model }}</div><div class="s">剩余 {{ cooldownRemaining(c.until) }}</div></div>
+            <button class="btn ghost" @click="resetModelCooldown(a, c.model)">重置</button>
+          </div>
+          <div class="pad" style="padding:8px 0 0">
+            <button class="btn danger" @click="resetModelCooldown(a, '')">重置该账号全部模型冷却</button>
+          </div>
+        </div>
+        </template>
         <div class="pad">
           <button class="btn ghost wide" :disabled="checkinBusy || !accounts.length" @click="checkinAll">
             {{ checkinBusy ? '签到中…' : '立即签到（全部）' }}
@@ -291,6 +308,10 @@
         <aicode-field label="端口">
           <aicode-input v-model="portText" type="number" placeholder="8937"></aicode-input>
         </aicode-field>
+        <aicode-field label="429 模型冷却时长（分钟）">
+          <aicode-input v-model="rateLimitCooldownText" type="number" min="1" max="1440" placeholder="10"></aicode-input>
+        </aicode-field>
+        <div class="hint" style="padding-top:0">只影响之后触发的 429；已存在的冷却按原到期时间结束。</div>
         <div class="row tight">
           <div class="grow"><div class="t">允许局域网访问</div><div class="s">监听 0.0.0.0，地址在「账号」页网关卡片顶部复制</div></div>
           <aicode-switch v-model="lanAccess"></aicode-switch>
@@ -366,7 +387,7 @@
 <script src="/__aicode/vue.global.prod.js"></script>
 <script src="/__aicode/aicode-ui-vue.js"></script>
 <script>
-const { createApp, ref, computed, onMounted } = Vue;
+const { createApp, ref, computed, onMounted, onUnmounted } = Vue;
 
 function toast(text) {
   const el = document.getElementById('toast');
@@ -395,6 +416,12 @@ createApp({
     ];
     const strategy = ref('credit');
     const portText = ref('8937');
+    const rateLimitCooldownText = ref('10');
+    const cooldownOpenUid = ref('');
+    const cooldownClock = ref(Date.now());
+    let cooldownTimer = null;
+    let offLifecycle = null;
+    let detachVisible = null;
     const lanAccess = ref(false);
     const autoCheckin = ref(true);
     const pasteOpen = ref(false);
@@ -402,6 +429,8 @@ createApp({
     const loginBusy = ref(false);
     const loginHint = ref('');
     const checkinBusy = ref(false);
+    const pointsBusy = ref(false);
+    let lastPointsRefreshAt = 0;
     const removeOpen = ref(false);
     const removeTarget = ref(null);
     const orderSheetOpen = ref(false);
@@ -469,6 +498,7 @@ createApp({
       state.value = await invoke('ui.state');
       strategy.value = state.value.strategy || 'credit';
       portText.value = String(state.value.port || 8937);
+      rateLimitCooldownText.value = String(state.value.rateLimitCooldownMinutes || 10);
       lanAccess.value = state.value.lan === true;
       autoCheckin.value = state.value.autoCheckin !== false;
     }
@@ -476,6 +506,32 @@ createApp({
     async function refreshAccounts() {
       const r = await invoke('ui.accounts');
       accounts.value = r.accounts || [];
+    }
+
+    function activeModelCooldowns(account) {
+      return (account && Array.isArray(account.modelCooldowns) ? account.modelCooldowns : [])
+        .filter((item) => Number(item.until) > cooldownClock.value)
+        .sort((a, b) => Number(a.until) - Number(b.until));
+    }
+
+    function cooldownRemaining(until) {
+      const seconds = Math.ceil(Math.max(0, Number(until) - cooldownClock.value) / 1000);
+      const minutes = Math.floor(seconds / 60);
+      return minutes ? `${minutes} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
+    }
+
+    function toggleCooldowns(uid) {
+      cooldownOpenUid.value = cooldownOpenUid.value === uid ? '' : uid;
+    }
+
+    async function resetModelCooldown(account, model) {
+      try {
+        await invoke('ui.reset_model_cooldown', { uid: account.uid, model });
+        await refreshAccounts();
+        toast(model ? '已重置该模型冷却' : '已重置该账号全部模型冷却');
+      } catch (e) {
+        toast(e.message || '重置冷却失败');
+      }
     }
 
     async function refreshAll() {
@@ -641,16 +697,28 @@ createApp({
       }
     }
 
-    async function refreshAllPoints() {
+    async function refreshAllPoints(silent) {
+      if (pointsBusy.value) return;
+      pointsBusy.value = true;
+      lastPointsRefreshAt = Date.now();
       try {
         const r = await invoke('ui.points', {});
         const list = r.results || [];
         const ok = list.filter((x) => x.ok).length;
-        toast(`已刷新 ${ok} / ${list.length} 个账号`);
+        if (!silent) toast(`已刷新 ${ok} / ${list.length} 个账号`);
         await refreshAccounts();
       } catch (e) {
-        toast(e.message || '刷新失败');
+        if (!silent) toast(e.message || '刷新失败');
+      } finally {
+        pointsBusy.value = false;
       }
+    }
+
+    // 页面可见时顺手刷一次积分（与手动刷新共用节流：5 分钟内不重复打上游）
+    function autoRefreshPoints() {
+      if (pointsBusy.value || !accounts.value.length) return;
+      if (Date.now() - lastPointsRefreshAt < 5 * 60 * 1000) return;
+      refreshAllPoints(true);
     }
 
     function askRemove(account) {
@@ -705,6 +773,7 @@ createApp({
           lan: lanAccess.value,
           strategy: strategy.value,
           autoCheckin: autoCheckin.value,
+          rateLimitCooldownMinutes: Number(rateLimitCooldownText.value),
         });
         toast(r && r.restarted ? '已保存并重启网关' : '已保存');
         await refreshState();
@@ -734,6 +803,11 @@ createApp({
       const tok = (v) => (v === null || v === undefined ? '—' : v);
       parts.push('↑' + tok(c.inputTokens) + ' ↓' + tok(c.outputTokens));
       if (c.switches) parts.push('换号 ' + c.switches);
+      for (const e of c.upstreamErrors || []) {
+        const detail = [e.message, e.retryAfter ? 'Retry-After ' + e.retryAfter : '', e.requestId ? '请求ID ' + e.requestId : '']
+          .filter(Boolean).join(' · ');
+        parts.push('上游429 账号' + (e.account || '-') + (detail ? '：' + detail : ''));
+      }
       return parts.join(' · ');
     }
 
@@ -764,16 +838,36 @@ createApp({
     }
 
     onMounted(() => {
-      refreshAll();
+      refreshAll().then(() => autoRefreshPoints());
       loadModels();
+      cooldownTimer = setInterval(() => { cooldownClock.value = Date.now(); }, 1000);
+      // 宿主 ui.lifecycle 在页面重新可见时推送，叠一层 visibilitychange 兼容；
+      // 只用事件驱动，不开定时器。刷新只重拉账号，不碰设置项里未保存的输入。
+      const onVisible = () => {
+        if (document.visibilityState !== 'visible') return;
+        refreshAccounts().catch(() => {});
+        autoRefreshPoints();
+      };
+      document.addEventListener('visibilitychange', onVisible);
+      detachVisible = () => document.removeEventListener('visibilitychange', onVisible);
+      if (window.aicode && aicode.events && typeof aicode.events.on === 'function') {
+        offLifecycle = aicode.events.on((event) => {
+          if (event && event.name === 'ui.lifecycle' && event.payload && event.payload.visible) onVisible();
+        });
+      }
+    });
+    onUnmounted(() => {
+      clearInterval(cooldownTimer);
+      if (offLifecycle) offLifecycle();
+      if (detachVisible) detachVisible();
     });
 
     return {
-      tab, state, accounts, models, logs, calls, logTab, logTabs, strategy, portText, lanAccess, autoCheckin, pasteOpen, cookieText,
+      tab, state, accounts, models, logs, calls, logTab, logTabs, strategy, portText, rateLimitCooldownText, lanAccess, autoCheckin, pasteOpen, cookieText,
       loginBusy, loginHint, checkinBusy, removeOpen, orderSheetOpen, orderIndex, moving,
       strategyOptions, totalCredit, checkedInToday, removeName, baseUrlText, runningText,
-      fmt, time, ago, sessionText, callText, callClass, start, stop, toggleKey, copyKey, copyUrl, webLogin, pasteLogin, toggle, checkinOne, checkinAll,
-      refreshAllPoints, askRemove, removeConfirmed, saveConfig, loadModels, loadLogs, clearLogs,
+      fmt, time, ago, sessionText, callText, callClass, activeModelCooldowns, cooldownRemaining, cooldownOpenUid, toggleCooldowns, resetModelCooldown, start, stop, toggleKey, copyKey, copyUrl, webLogin, pasteLogin, toggle, checkinOne, checkinAll,
+      refreshAllPoints, pointsBusy, askRemove, removeConfirmed, saveConfig, loadModels, loadLogs, clearLogs,
       openOrder, moveAccount, removeFromSheet,
     };
   },

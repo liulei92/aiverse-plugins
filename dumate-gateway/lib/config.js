@@ -24,6 +24,7 @@ const DEFAULTS = {
   autoCheckin: true,
   // credit=积分最高优先（个人积分制对症，默认）/ roundrobin=轮转 / order=按添加顺序
   strategy: 'credit',
+  rateLimitCooldownMinutes: 10,
 };
 
 const STRATEGIES = ['credit', 'roundrobin', 'order'];
@@ -93,6 +94,11 @@ function setStrategy(s) {
   return write(cfg);
 }
 
+function rateLimitCooldownMinutes() {
+  const value = Number(read().rateLimitCooldownMinutes);
+  return Number.isInteger(value) && value >= 1 && value <= 1440 ? value : DEFAULTS.rateLimitCooldownMinutes;
+}
+
 /**
  * 访问密钥。
  *
@@ -136,6 +142,7 @@ module.exports = {
   write,
   strategy,
   setStrategy,
+  rateLimitCooldownMinutes,
   apiKeys,
   generateApiKey,
   clearApiKeys,

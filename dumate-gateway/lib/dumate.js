@@ -54,6 +54,38 @@ function signInError(message) {
   return err;
 }
 
+function upstreamErrorSummary(text) {
+  let summary = String(text || '').trim();
+  try {
+    const body = JSON.parse(summary);
+    const error = body && body.error;
+    const fields = [
+      error && typeof error === 'object' ? error.code : null,
+      error && typeof error === 'object' ? error.type : null,
+      error && typeof error === 'object' ? error.message : error,
+      body && body.code,
+      body && body.message,
+    ].filter((value) => typeof value === 'string' || typeof value === 'number');
+    summary = fields.join(' | ');
+  } catch (e) {
+    summary = summary.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  return summary
+    .replace(/(authorization\s*[:=]\s*)(?:bearer\s+)?[^\s,;]+/gi, '$1[redacted]')
+    .replace(/(bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[redacted]')
+    .replace(/(["']?(?:cookie|set-cookie|token|access_token|refresh_token|api[_-]?key|secret|password|BDUSS|STOKEN|bce-sessionid|bce-user-info)["']?\s*[:=]\s*["']?)[^"'\s,;}]+/gi, '$1[redacted]')
+    .replace(/\b[A-Fa-f0-9]{32,}\b/g, '[redacted]')
+    .slice(0, 240);
+}
+
+function upstreamRequestId(headers) {
+  for (const name of ['x-request-id', 'request-id', 'x-bce-request-id']) {
+    const value = headers.get(name);
+    if (value && /^[A-Za-z0-9._:-]{1,128}$/.test(value)) return value;
+  }
+  return '';
+}
+
 /** 统一成 [{name, value, domain?}]；字符串按 `name=value; ...` 解析，`[...]` 原样规整。 */
 function normalizeCookies(raw) {
   if (Array.isArray(raw)) {
@@ -504,7 +536,14 @@ async function openChat(cookies, bodyText, onLine, opts) {
   }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    return { status: res.status, retried, errorText: text.slice(0, 300), usageFellBack };
+    const result = { status: res.status, retried, errorText: text.slice(0, 300), usageFellBack };
+    if (res.status === 429) {
+      result.upstreamError = upstreamErrorSummary(text);
+      const retryAfter = String(res.headers.get('retry-after') || '').trim();
+      result.retryAfter = /^\d{1,10}$/.test(retryAfter) ? retryAfter : '';
+      result.upstreamRequestId = upstreamRequestId(res.headers);
+    }
+    return result;
   }
 
   const contentType = String(res.headers.get('content-type') || '');
@@ -547,6 +586,7 @@ module.exports = {
   GATEWAY_BASE,
   CHAT_URL,
   UA,
+  upstreamErrorSummary,
   REQUIRED_COOKIES,
   COOKIE_WHITELIST,
   seatIdOf,

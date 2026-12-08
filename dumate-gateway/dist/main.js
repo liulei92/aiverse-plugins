@@ -206,7 +206,7 @@ async function saveAccountFromCookies(cookies) {
     existing.name = info.name || existing.name;
     existing.valid = 'ok';
     existing.checkedAt = Date.now();
-    existing.cooldownUntil = 0;
+    existing.networkCooldownUntil = 0;
     existing.lastLoginAt = Date.now();
     existing.invalidAt = 0;
     accounts.saveAll(all);
@@ -351,6 +351,7 @@ const handlers = {
       apiKey: config.apiKeys()[0] || '',
       apiKeyRequired: config.apiKeys().length > 0,
       strategy: config.strategy(),
+      rateLimitCooldownMinutes: config.rateLimitCooldownMinutes(),
       autoCheckin: cfg.autoCheckin !== false,
       autoStart: cfg.autoStart !== false,
       accounts: all.length,
@@ -364,6 +365,9 @@ const handlers = {
     return {
       accounts: list.map((a) => Object.assign(accounts.publicView(a), {
         checkinToday: a.lastCheckinDate === checkin.today(),
+        modelCooldowns: Object.entries(a.modelCooldowns && typeof a.modelCooldowns === 'object' && !Array.isArray(a.modelCooldowns) ? a.modelCooldowns : {})
+          .filter(([, until]) => Number(until) > Date.now())
+          .map(([model, until]) => ({ model, until: Number(until) })),
       })),
     };
   },
@@ -394,6 +398,11 @@ const handlers = {
       next.strategy = args.strategy;
     }
     if (args && args.autoCheckin !== undefined) next.autoCheckin = args.autoCheckin !== false;
+    if (args && args.rateLimitCooldownMinutes !== undefined) {
+      const minutes = Number(args.rateLimitCooldownMinutes);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) throw new Error('429 冷却时长必须在 1-1440 分钟之间');
+      next.rateLimitCooldownMinutes = minutes;
+    }
     config.write(next);
 
     // 监听地址与端口都只在 listen 时生效；网关在跑就顺手重启，别让页面挂着旧地址
@@ -411,6 +420,7 @@ const handlers = {
       port: next.port,
       lan: next.lan === true,
       strategy: next.strategy,
+      rateLimitCooldownMinutes: config.rateLimitCooldownMinutes(),
       autoCheckin: next.autoCheckin !== false,
       restarted,
     };
@@ -462,6 +472,19 @@ const handlers = {
     }
     if (result.moved) accounts.saveAll(list);
     return { ok: true, moved: result.moved };
+  },
+
+  'ui.reset_model_cooldown': async (args) => {
+    const uid = String((args && args.uid) || '');
+    const model = String((args && args.model) || '');
+    const list = accounts.listAll();
+    const target = accounts.find(list, uid);
+    if (!target) throw new Error('账号不存在');
+    if (!target.modelCooldowns || typeof target.modelCooldowns !== 'object' || Array.isArray(target.modelCooldowns)) target.modelCooldowns = {};
+    if (model) delete target.modelCooldowns[model];
+    else target.modelCooldowns = {};
+    accounts.saveAll(list);
+    return { ok: true, uid: String(uid).slice(-4), model, resetAll: !model };
   },
 
   'ui.remove_account': async (args) => {
@@ -532,6 +555,12 @@ function trimStoredCookies() {
   const list = accounts.listAll();
   let changed = false;
   for (const account of list) {
+    if (account.cooldownUntil) {
+      account.cooldownUntil = 0;
+      changed = true;
+    }
+  }
+  for (const account of list) {
     const before = Array.isArray(account.cookies) ? account.cookies.length : 0;
     const kept = dumate.filterCookies(account.cookies || []);
     if (kept.length !== before) {
@@ -541,7 +570,7 @@ function trimStoredCookies() {
   }
   if (changed) {
     accounts.saveAll(list);
-    accounts.log('info', '已按白名单裁剪已存账号的 Cookie');
+    accounts.log('info', '已清理旧版账号级冷却并裁剪账号 Cookie');
   }
 }
 

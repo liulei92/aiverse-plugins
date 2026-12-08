@@ -16,6 +16,7 @@ const checkinLib = require('../lib/checkin.js');
 const accountsLib = require('../lib/accounts.js');
 const calllog = require('../lib/logs.js');
 const { MODELS, AS_OF } = require('../lib/models.js');
+const configLib = require('../lib/config.js');
 
 let passed = 0;
 let failed = 0;
@@ -407,6 +408,30 @@ await test('openChat：400 与 stream_options 无关时不降级、原样报错'
   }
 });
 
+await test('openChat：429 提取错误摘要、Retry-After 和请求 ID 并脱敏', async () => {
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': {
+      ok: false,
+      status: 429,
+      headers: { get: (name) => ({ 'retry-after': '30', 'x-request-id': 'req-123' }[name] || 'application/json') },
+      text: async () => JSON.stringify({ error: { code: 'RATE_LIMIT', type: 'requests', message: 'too many requests; bearer abcdef0123456789abcdef0123456789' } }),
+      body: null,
+    },
+  });
+  try {
+    const r = await dumate.openChat(dumate.parseCookieString('bce-sessionid=rate-limit'), '{}', () => {});
+    eq(r.status, 429);
+    eq(r.upstreamError.includes('RATE_LIMIT'), true);
+    eq(r.upstreamError.includes('too many requests'), true);
+    eq(r.upstreamError.includes('abcdef0123456789'), false, '摘要不能保留 token 样式凭据');
+    eq(r.retryAfter, '30');
+    eq(r.upstreamRequestId, 'req-123');
+  } finally {
+    restoreFetch();
+  }
+});
+
 await test('openChat：token 重取后仍 401 返回登录失效', async () => {
   const calls = mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
@@ -479,6 +504,16 @@ await test('cookie：白名单只留 DuMate 需要的四项', () => {
   const kept = dumate.filterCookies(raw);
   eq(kept.map((c) => c.name), ['bce-sessionid', 'bce-user-info', 'BDUSS', 'STOKEN']);
   assert(dumate.COOKIE_WHITELIST.includes('bce-sessionid'), '会话 Cookie 必须在白名单');
+});
+
+await test('429 冷却配置：默认 10 分钟，合法范围 1-1440', () => {
+  eq(configLib.rateLimitCooldownMinutes(), 10);
+  const cfg = configLib.read();
+  configLib.write(Object.assign({}, cfg, { rateLimitCooldownMinutes: 37 }));
+  eq(configLib.rateLimitCooldownMinutes(), 37);
+  configLib.write(Object.assign({}, cfg, { rateLimitCooldownMinutes: 1441 }));
+  eq(configLib.rateLimitCooldownMinutes(), 10, '非法值回落默认值');
+  configLib.write(cfg);
 });
 
 await test('账号字段：新建带 lastLoginAt，invalidAt 默认 0 且对外可见', () => {
@@ -657,7 +692,7 @@ function seedAccount(key) {
         cookies: [{ name: 'bce-sessionid', value: 's-' + suffix }],
         enabled: true,
         valid: 'ok',
-        cooldownUntil: 0,
+        modelCooldowns: {},
         credit: 10,
         creditAt: Date.now(),
       },
@@ -825,6 +860,49 @@ await test('网关集成：token 失效→401 且账号标 invalid', async () =>
   }
 });
 
+await test('网关集成：429 只冷却账号的当前模型，其他模型仍可用', async () => {
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': [
+      { ok: false, status: 429, headers: { get: () => 'application/json' }, text: async () => '{"error":{"message":"limited"}}', body: null },
+      sseResponse([JSON.stringify({ choices: [{ index: 0, delta: { content: 'ok' } }] }), '[DONE]']),
+    ],
+  });
+  try {
+    await gateway.start(18937);
+    const first = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
+    eq(first.status, 429);
+    const stored = accountsLib.listAll()[0];
+    assert(stored.modelCooldowns['kimi-k3'] > Date.now(), '429 应设置当前模型冷却');
+    eq(stored.networkCooldownUntil, undefined, '429 不应设置账号级冷却');
+    const blocked = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
+    eq(blocked.status, 404, '同一模型冷却期间应不可选');
+    assert(blocked.text.includes('其他模型不受影响'), '冷却提示应说明其他模型不受影响');
+    const otherModel = await httpPost(18937, JSON.stringify({ model: 'qwen38-flash', messages: [] }), 'test-key');
+    eq(otherModel.status, 200, '同账号其他模型应继续可用');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('网关集成：账号缺 Cookie 时提示重新登录，不误报冷却', async () => {
+  seedAccount();
+  const file = path.join(process.env.AICODE_DATA_DIR, 'accounts.json');
+  const list = JSON.parse(fs.readFileSync(file, 'utf8'));
+  list[0].cookies = [];
+  fs.writeFileSync(file, JSON.stringify(list));
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
+    eq(r.status, 404);
+    assert(r.text.includes('重新登录'), '缺 Cookie 的提示应指向重新登录');
+  } finally {
+    await gateway.stop();
+  }
+});
+
 await test('网关集成：5xx 给账号 60s 冷却', async () => {
   seedAccount();
   mockFetch({
@@ -836,7 +914,7 @@ await test('网关集成：5xx 给账号 60s 冷却', async () => {
     const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
     eq(r.status, 500);
     const acc = JSON.parse(fs.readFileSync(path.join(process.env.AICODE_DATA_DIR, 'accounts.json'), 'utf8'))[0];
-    assert(acc.cooldownUntil > Date.now(), '应写入冷却时间');
+    assert(acc.networkCooldownUntil > Date.now(), '5xx 应写入账号级网络冷却');
   } finally {
     await gateway.stop();
     restoreFetch();
@@ -1035,6 +1113,38 @@ await test('调用日志：成功流式请求记下状态/耗时/首字/tokens',
     eq(entry.account.length, 4, '账号只记尾号');
     assert(entry.ms >= 0, '应记录耗时');
     assert(entry.ttftMs >= 0 && entry.ttftMs <= entry.ms, '首字耗时应落在 0..总耗时 之间');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+    await calllog.clear();
+  }
+});
+
+await test('调用日志：上游 429 诊断字段可见且脱敏', async () => {
+  await calllog.clear();
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': {
+      ok: false,
+      status: 429,
+      headers: { get: (name) => ({ 'retry-after': '45', 'x-request-id': 'req-429-test' }[name] || 'application/json') },
+      text: async () => JSON.stringify({ error: { code: 'RATE_LIMIT', message: 'quota exceeded; token=secret123' } }),
+      body: null,
+    },
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
+    eq(r.status, 429);
+    const entry = calllog.list().pop();
+    eq(entry.status, 429);
+    eq(entry.upstreamErrors.length, 1);
+    eq(entry.upstreamErrors[0].message.includes('RATE_LIMIT'), true);
+    eq(entry.upstreamErrors[0].message.includes('secret123'), false, '日志不能保留 token');
+    eq(entry.upstreamErrors[0].retryAfter, '45');
+    eq(entry.upstreamErrors[0].requestId, 'req-429-test');
+    eq(entry.upstreamErrors[0].account.length, 4);
   } finally {
     await gateway.stop();
     restoreFetch();
