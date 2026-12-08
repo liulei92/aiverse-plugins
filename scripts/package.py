@@ -39,7 +39,7 @@ CONTRIBUTES_KEYS = {
 TOOL_KEYS = {"id", "title", "description", "inputSchema", "handler"}
 HOOK_KEYS = {"id", "event", "handler", "mode"}
 PROVIDER_KEYS = {"id", "name", "description", "format", "baseUrl"}
-UI_ENTRY_KEYS = {"id", "slot", "title", "page", "handler", "confirm", "icon"}
+UI_ENTRY_KEYS = {"id", "slot", "title", "page", "handler", "confirm", "icon", "picker", "presentation", "sheet"}
 RUNTIME_KEYS = {"type", "entry", "command", "dependencies", "resident"}
 
 PLUGIN_ID = re.compile(r"^[^\W\d_][\w-]{0,31}\.[^\W\d_][\w-]{0,31}$")
@@ -338,8 +338,11 @@ if manifest_errors:
 pid, version = manifest["id"], manifest["version"]
 assert pid.split(".")[0] == manifest["publisher"], "插件 ID 前缀必须等于 publisher"
 
-entry = PLUGIN_DIR / manifest["runtime"]["entry"]
-assert entry.is_file(), f"运行时入口缺失：{entry}"
+# runtime 只在声明 tools / hooks / sessionSources 时才是必填，纯页面插件可以没有。
+runtime = manifest.get("runtime")
+if runtime:
+    entry = PLUGIN_DIR / runtime["entry"]
+    assert entry.is_file(), f"运行时入口缺失：{entry}"
 
 contributes = manifest.get("contributes") or {}
 page_rel = contributes.get("configPage")

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>预设提示词</title>
+<link rel="stylesheet" href="/__aicode/ui.css">
+<link rel="stylesheet" href="/__aicode/theme.css">
+<style>
+  /* 抽屉里标题栏由宿主渲染；全屏打开时靠这条说明提供上下文 */
+  /* 纵向手势明确交给页面滚动，避免被抽屉的拖拽关闭吞掉 */
+  body { touch-action: pan-y; }
+  main {
+    padding: 0 0 24px;
+    overscroll-behavior: contain;
+  }
+  .hint {
+    margin: 0;
+    padding: 4px 20px 2px;
+    font-size: calc(12px * var(--aicode-font-scale, 1));
+    line-height: calc(16px * var(--aicode-font-scale, 1));
+    color: var(--aiverse-subtle-text, #6b7280);
+  }
+  .preset-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 6px 8px 0;
+  }
+  .preset-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--aiverse-subtle-border, #e5e7eb);
+    border-radius: 14px;
+    background: var(--aicode-card-surface, #ffffff);
+    text-align: left;
+  }
+  .preset-card:active { background: var(--aiverse-surface-variant, rgba(0, 0, 0, .04)); }
+  .preset-main { min-width: 0; }
+  .preset-title {
+    font-size: calc(15px * var(--aicode-font-scale, 1));
+    line-height: calc(20px * var(--aicode-font-scale, 1));
+    color: var(--aiverse-on-surface, #111827);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .preset-text {
+    margin-top: 1px;
+    font-size: calc(12px * var(--aicode-font-scale, 1));
+    line-height: calc(16px * var(--aicode-font-scale, 1));
+    color: var(--aiverse-subtle-text, #6b7280);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+</style>
+</head>
+<body class="aicode-page">
+<div id="app">
+  <main>
+    <p class="hint">点一条插入到输入框光标处</p>
+    <aicode-empty v-if="!list.length" text="还没有预设，去插件配置里添加一条"></aicode-empty>
+
+    <div v-else class="preset-grid">
+      <div v-for="p in list" :key="p.id" class="preset-card" @click="insert(p)">
+        <div class="preset-main">
+          <div class="preset-title">{{ p.label }}</div>
+          <div class="preset-text">{{ p.text }}</div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="/__aicode/aicode.js"></script>
+<script src="/__aicode/vue.global.prod.js"></script>
+<script src="/__aicode/aicode-ui-vue.js"></script>
+<script>
+const DATA_PATH = 'data://presets.json';
+
+// 首次运行写入的出厂预设；之后以用户文件为准，插件升级不覆盖。
+const SEED_PRESETS = [
+  {
+    id: 'review',
+    label: '代码审查',
+    text: '请审查当前工作区未提交的改动：\n1. 按「会导致故障 / 逻辑错误 / 风格」分级列问题，每条给文件:行号\n2. 每条附最小修复方案，不要重写整个文件\n3. 只报真实问题，没问题就说没问题',
+    enabled: true
+  },
+  {
+    id: 'commit',
+    label: '写提交信息',
+    text: '根据当前 git diff 写一条提交信息：首行不超过 50 字概括改动，空一行后用列表说明关键变更点，不要写无关的客套话。',
+    enabled: true
+  }
+];
+
+Vue.createApp({
+  data() {
+    return { list: [] };
+  },
+  async mounted() {
+    // WebView 复用：页面关掉不销毁，再次打开不会重跑 mounted，靠宿主可见性事件重新读数据
+    aicode.events.on((event) => {
+      if (event && event.name === 'ui.lifecycle' && event.payload && event.payload.visible) {
+        this.load();
+      }
+    });
+    await this.load();
+  },
+  methods: {
+    async load() {
+      let raw = '';
+      try {
+        const res = await aicode.fs.read(DATA_PATH);
+        raw = res.content || '';
+      } catch (e) {
+        this.list = SEED_PRESETS.slice();
+        await aicode.fs.write(DATA_PATH, JSON.stringify(SEED_PRESETS, null, 2));
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (e) {
+        // 损坏的 JSON 不静默覆盖用户数据，留档后给空态
+        try { await aicode.fs.write('data://presets.broken-' + Date.now() + '.json', raw); } catch (_) {}
+        this.list = [];
+        return;
+      }
+      this.list = Array.isArray(parsed)
+        ? parsed.filter((item) => item && item.id && item.label && typeof item.text === 'string' && item.enabled !== false)
+        : [];
+    },
+    async insert(preset) {
+      try {
+        await aicode.chat.setDraft(preset.text, { at: 'cursor' });
+        await aicode.ui.close();
+      } catch (e) {
+        // 老版本不支持 at 参数时会插到末尾，不回退也不报错；其它错误给出提示
+        if (e && e.code && e.code !== 'PARAM_INVALID') {
+          aicode.toast(String(e.message || e.code));
+        }
+      }
+    }
+  }
+}).use(AicodeUI).mount('#app');
+</script>
+</body>
+</html>

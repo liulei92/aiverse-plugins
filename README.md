@@ -12,6 +12,7 @@
 | 星辰文生图网关 | [`teleai-gateway/`](teleai-gateway/) | `liulei92.teleai-gateway` | 把星辰 MaaS 的 Xing-Image2.0 文生图接成本地 OpenAI 兼容网关 |
 | 汲影 | [`sv-parser/`](sv-parser/) | `liulei92.sv-parser` | 解析抖音、小红书、哔哩哔哩、微博的分享链接并下载到执行环境 |
 | 破甲微实验室 | [`dsh-purge/`](dsh-purge/) | `liulei92.purge-lab` | 浏览、编辑并注入破甲提示词，安装随包红队技能包 |
+| 预设提示词 | [`prompt-presets/`](prompt-presets/) | `liulei92.prompt-presets` | 把常用提示词一键插入输入框光标处，支持开关、排序与增删改 |
 
 ## 安装
 
@@ -214,6 +215,25 @@ python3 scripts/validate_index.py
 - 移除了 DSH 注入目标（`~/.dsh/prompt-inject.md`）、AiCode 路径与随包模式文件；
 - 路径体系改为 AiVerse（`prompts.custom` / `~/.aiverse/skills`），提示词支持 `custom:*` 自定义条目；
 - 删除了与现有技能重叠的腊肉 4 包。
+
+## prompt-presets（预设提示词）
+
+把常用提示词存成预设，从聊天顶栏「更多」菜单打开底部抽屉，点一条插入到输入框光标处。
+
+| 项 | 值 |
+|---|---|
+| 插件 ID | `liulei92.prompt-presets` |
+| 入口 | 聊天页顶栏「更多」菜单 → 预设提示词（底部抽屉） |
+| 配置页 | 设置 → 插件 → 预设提示词（开关、排序、复制、增删改） |
+| 数据文件 | `~/.aiverse/plugins/data/liulei92.prompt-presets/presets.json` |
+
+要点：
+
+- 纯页面插件，没有 runtime 与 `dist/`，包内只有 `plugin.json` + `pages/` + `assets/`；
+- 抽屉用宿主 `presentation: "sheet"`，高度固定 0.6；
+- 列表是两列卡片网格，标题一行、正文摘要一行，超出省略；
+- 插入走 `aicode.chat.setDraft(text, { at: 'cursor' })`，落在当前光标处，有选区则替换选区；
+- 预设数据写在插件数据目录，插件升级不覆盖用户内容。
 
 ## 开发
 

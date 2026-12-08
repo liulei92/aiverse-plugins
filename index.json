@@ -120,6 +120,25 @@
         "ui"
       ],
       "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/dsh-purge/assets/icon.png"
+    },
+    {
+      "id": "liulei92.prompt-presets",
+      "name": {
+        "default": "Prompt Presets",
+        "zh-CN": "预设提示词"
+      },
+      "description": {
+        "default": "Insert saved prompt presets into the chat input at the cursor.",
+        "zh-CN": "把常用提示词一键插入输入框的光标处，支持开关、排序与增删改。"
+      },
+      "author": "liulei92",
+      "repository": "https://github.com/liulei92/aiverse-plugins",
+      "version": "0.1.11",
+      "license": "MIT",
+      "tags": [
+        "ui"
+      ],
+      "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/prompt-presets/assets/icon.png"
     }
   ]
 }

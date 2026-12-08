@@ -1,0 +1,43 @@
+{
+  "$schema": "../../schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "id": "liulei92.prompt-presets",
+  "name": {
+    "default": "Prompt Presets",
+    "zh-CN": "预设提示词"
+  },
+  "version": "0.1.11",
+  "publisher": "liulei92",
+  "repository": "https://github.com/liulei92/aiverse-plugins",
+  "description": {
+    "default": "Insert saved prompt presets into the chat input at the cursor.",
+    "zh-CN": "把常用提示词一键插入输入框的光标处，支持开关、排序与增删改。"
+  },
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": {
+    "pluginApi": "^1.0.0"
+  },
+  "configPage": "pages/edit.html",
+  "contributes": {
+    "uiEntries": [
+      {
+        "id": "presets",
+        "title": {
+          "default": "Prompt Presets",
+          "zh-CN": "预设提示词"
+        },
+        "slot": "chat.header.menu",
+        "page": "pages/picker.html",
+        "presentation": "sheet",
+        "sheet": {
+          "height": {
+            "mode": "fixed",
+            "initial": 0.6
+          }
+        },
+        "icon": "book"
+      }
+    ]
+  }
+}

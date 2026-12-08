@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>预设提示词</title>
+<link rel="stylesheet" href="/__aicode/ui.css">
+<link rel="stylesheet" href="/__aicode/theme.css">
+<style>
+  /* 密度对齐宿主 aicode-row；字号跟随宿主字号缩放变量 */
+  /* 顶栏：标题收小、左右内边距与按钮间距收紧 */
+  .aicode-page-header {
+    min-height: 56px;
+    padding: 0 4px;
+    gap: 0;
+  }
+  .aicode-page-title {
+    font-size: calc(19px * var(--aicode-font-scale, 1));
+    font-weight: 600;
+  }
+  .aicode-page-header .aicode-icon-button {
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+  }
+  main { padding-bottom: 32px; }
+  .preset-card {
+    margin: 8px 12px 0;
+    border-radius: 14px;
+    background: var(--aicode-card-surface, #ffffff);
+    overflow: hidden;
+  }
+  .preset-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 6px 0 16px;
+    min-height: 52px;
+  }
+  .preset-main { flex: 1; min-width: 0; padding: 8px 0; text-align: left; }
+  .preset-title {
+    font-size: calc(15px * var(--aicode-font-scale, 1));
+    line-height: calc(20px * var(--aicode-font-scale, 1));
+    color: var(--aiverse-on-surface, #111827);
+  }
+  .preset-text {
+    font-size: calc(12px * var(--aicode-font-scale, 1));
+    line-height: calc(16px * var(--aicode-font-scale, 1));
+    margin-top: 1px;
+    color: var(--aiverse-subtle-text, #6b7280);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .preset-row.off .preset-title,
+  .preset-row.off .preset-text { opacity: .45; }
+  .aicode-icon-button svg { width: 18px; height: 18px; }
+  .aicode-text-button {
+    padding: 8px 12px;
+    border: 0;
+    background: transparent;
+    font-size: calc(15px * var(--aicode-font-scale, 1));
+    color: var(--aiverse-primary, #2f6fed);
+  }
+  .aicode-text-button:disabled { color: #b3b8c2; }
+
+  /* 抽屉：内容固定 6 项，不需要滚动区 */
+  .aicode-sheet-body { padding: 0 0 10px; overflow: visible; }
+  .aicode-sheet-header { padding: 12px 16px 8px; }
+  .sheet-action {
+    display: block;
+    width: 100%;
+    padding: 13px 16px;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    font-size: calc(16px * var(--aicode-font-scale, 1));
+    color: var(--aiverse-on-surface, #111827);
+  }
+  .sheet-action + .sheet-action { border-top: 1px solid var(--aiverse-subtle-border, #e5e7eb); }
+  .sheet-action:disabled { opacity: .4; }
+  .sheet-action.danger { color: var(--aiverse-error, #dc2626); }
+
+  /* 编辑视图：整页表单，键盘弹起时页面自己滚动，不再被挤压 */
+  .editor { padding: 8px 16px 24px; }
+  .field { margin-bottom: 16px; }
+  .field-label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: calc(12px * var(--aicode-font-scale, 1));
+    color: var(--aiverse-subtle-text, #6b7280);
+  }
+  .editor .aicode-textarea { min-height: 140px; }   /* 约 5 行 */
+  .field-hint {
+    margin-top: 6px;
+    font-size: calc(12px * var(--aicode-font-scale, 1));
+    color: var(--aiverse-subtle-text, #6b7280);
+  }
+  .field-hint.over { color: var(--aiverse-error, #dc2626); }
+</style>
+</head>
+<body class="aicode-page">
+<div id="app">
+  <!-- 顶栏：列表 / 编辑两种形态 -->
+  <div class="aicode-page-header">
+    <aicode-icon-button v-if="view === 'edit'" label="返回" @click="backToList">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="19" y1="12" x2="5" y2="12"></line>
+        <polyline points="12 19 5 12 12 5"></polyline>
+      </svg>
+    </aicode-icon-button>
+    <span class="aicode-page-title">{{ view === 'edit' ? (editingIndex === null ? '新增预设' : '编辑预设') : '预设提示词' }}</span>
+    <aicode-icon-button v-if="view === 'list'" label="新增预设" @click="openCreate">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" aria-hidden="true">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+    </aicode-icon-button>
+    <button v-if="view === 'edit'" class="aicode-text-button" :disabled="!canSave" @click="saveDraft">保存</button>
+  </div>
+
+  <main v-if="view === 'list'">
+    <aicode-empty v-if="!list.length" text="还没有预设，点右上角 + 新增一条"></aicode-empty>
+
+    <div v-else class="preset-card">
+      <template v-for="(p, i) in list" :key="p.id">
+        <div v-if="i > 0" class="aicode-divider"></div>
+        <div class="preset-row" :class="{ off: p.enabled === false }">
+          <div class="preset-main" @click="openEdit(i)">
+            <div class="preset-title">{{ p.label }}</div>
+            <div class="preset-text">{{ p.text }}</div>
+          </div>
+          <aicode-switch :model-value="p.enabled !== false" @update:model-value="(v) => toggle(i, v)"></aicode-switch>
+          <aicode-icon-button label="更多" @click="openSheet(i)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" aria-hidden="true">
+              <circle cx="12" cy="5" r="1"></circle>
+              <circle cx="12" cy="12" r="1"></circle>
+              <circle cx="12" cy="19" r="1"></circle>
+            </svg>
+          </aicode-icon-button>
+        </div>
+      </template>
+    </div>
+  </main>
+
+  <main v-else class="editor">
+    <div class="field">
+      <label class="field-label">标题</label>
+      <aicode-input v-model="draft.label" placeholder="例如：代码审查" maxlength="60"></aicode-input>
+    </div>
+    <div class="field">
+      <label class="field-label">提示词内容</label>
+      <aicode-textarea v-model="draft.text" placeholder="这段文本会插入输入框的光标处"></aicode-textarea>
+      <div class="field-hint" :class="{ over: draft.text.length > MAX_TEXT }">{{ draft.text.length }} / {{ MAX_TEXT }} 字</div>
+    </div>
+  </main>
+
+  <aicode-bottom-sheet v-model="sheetOpen" :title="sheetTitle">
+    <button class="sheet-action" :disabled="sheetIndex === null || sheetIndex === 0" @click="moveTop">置顶</button>
+    <button class="sheet-action" :disabled="sheetIndex === null || sheetIndex === 0" @click="moveUp">上移</button>
+    <button class="sheet-action" :disabled="sheetIndex === null || sheetIndex >= list.length - 1" @click="moveDown">下移</button>
+    <button class="sheet-action" @click="duplicate">复制一条</button>
+    <button class="sheet-action" @click="sheetEdit">编辑</button>
+    <button class="sheet-action danger" @click="sheetDelete">删除</button>
+  </aicode-bottom-sheet>
+
+  <aicode-dialog
+    v-model="deleteOpen"
+    title="删除预设"
+    :message="deleteMessage"
+    confirm-text="删除"
+    @confirm="doDelete">
+  </aicode-dialog>
+
+  <aicode-dialog
+    v-model="discardOpen"
+    title="放弃修改"
+    message="当前编辑的内容还没保存，确定返回吗？"
+    confirm-text="放弃"
+    @confirm="discardAndBack">
+  </aicode-dialog>
+</div>
+
+<script src="/__aicode/aicode.js"></script>
+<script src="/__aicode/vue.global.prod.js"></script>
+<script src="/__aicode/aicode-ui-vue.js"></script>
+<script>
+const DATA_PATH = 'data://presets.json';
+const MAX_LABEL = 60;
+const MAX_TEXT = 1000;
+
+const SEED_PRESETS = [
+  {
+    id: 'review',
+    label: '代码审查',
+    text: '请审查当前工作区未提交的改动：\n1. 按「会导致故障 / 逻辑错误 / 风格」分级列问题，每条给文件:行号\n2. 每条附最小修复方案，不要重写整个文件\n3. 只报真实问题，没问题就说没问题',
+    enabled: true
+  },
+  {
+    id: 'commit',
+    label: '写提交信息',
+    text: '根据当前 git diff 写一条提交信息：首行不超过 50 字概括改动，空一行后用列表说明关键变更点，不要写无关的客套话。',
+    enabled: true
+  }
+];
+
+Vue.createApp({
+  data() {
+    return {
+      MAX_TEXT,
+      view: 'list',
+      list: [],
+      editingIndex: null,
+      draft: { label: '', text: '' },
+      origin: null,
+      deleteOpen: false,
+      deletingIndex: null,
+      discardOpen: false,
+      sheetOpen: false,
+      sheetIndex: null
+    };
+  },
+  computed: {
+    canSave() {
+      return this.draft.label.trim() !== ''
+        && this.draft.text.trim() !== ''
+        && this.draft.text.length <= MAX_TEXT;
+    },
+    dirty() {
+      if (!this.origin) return this.draft.label !== '' || this.draft.text !== '';
+      return this.draft.label !== this.origin.label
+        || this.draft.text !== this.origin.text;
+    },
+    sheetTitle() {
+      const target = this.sheetIndex === null ? null : this.list[this.sheetIndex];
+      return target ? target.label : '';
+    },
+    deleteMessage() {
+      const target = this.deletingIndex === null ? null : this.list[this.deletingIndex];
+      return target ? '确定删除「' + target.label + '」吗？删除后无法恢复。' : '';
+    }
+  },
+  async mounted() {
+    document.addEventListener('focusin', (event) => {
+      const el = event.target;
+      if (!el || el.tagName !== 'TEXTAREA') return;
+      setTimeout(() => {
+        try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
+      }, 300);
+    });
+    // WebView 复用：页面重新可见时重新读数据，避免展示旧列表
+    aicode.events.on((event) => {
+      if (event && event.name === 'ui.lifecycle' && event.payload && event.payload.visible && this.view === 'list') {
+        this.load();
+      }
+    });
+    // 返回键：编辑视图先回列表，不直接关插件页
+    aicode.ui.onBack(() => {
+      if (this.view !== 'edit') return false;
+      this.backToList();
+      return true;
+    });
+    await this.load();
+  },
+  methods: {
+    async load() {
+      let raw = '';
+      try {
+        const res = await aicode.fs.read(DATA_PATH);
+        raw = res.content || '';
+      } catch (e) {
+        this.list = SEED_PRESETS.slice();
+        await this.persist();
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (e) {
+        try { await aicode.fs.write('data://presets.broken-' + Date.now() + '.json', raw); } catch (_) {}
+        this.list = [];
+        return;
+      }
+      this.list = Array.isArray(parsed) ? parsed.filter(this.isValid) : [];
+    },
+    isValid(item) {
+      return !!item && typeof item === 'object' && !!item.id && !!item.label && typeof item.text === 'string';
+    },
+    async persist() {
+      await aicode.fs.write(DATA_PATH, JSON.stringify(this.list, null, 2));
+    },
+    async toggle(index, value) {
+      this.list[index].enabled = value;
+      await this.persist();
+    },
+    openSheet(index) {
+      this.sheetIndex = index;
+      this.sheetOpen = true;
+    },
+    async moveTop() {
+      const i = this.sheetIndex;
+      if (i === null || i <= 0) return;
+      const [item] = this.list.splice(i, 1);
+      this.list.unshift(item);
+      this.sheetIndex = 0;
+      await this.persist();
+      aicode.toast('已置顶');
+    },
+    async moveUp() {
+      const i = this.sheetIndex;
+      if (i === null || i <= 0) return;
+      const [item] = this.list.splice(i, 1);
+      this.list.splice(i - 1, 0, item);
+      this.sheetIndex = i - 1;
+      await this.persist();
+      aicode.toast('已上移');
+    },
+    async moveDown() {
+      const i = this.sheetIndex;
+      if (i === null || i >= this.list.length - 1) return;
+      const [item] = this.list.splice(i, 1);
+      this.list.splice(i + 1, 0, item);
+      this.sheetIndex = i + 1;
+      await this.persist();
+      aicode.toast('已下移');
+    },
+    async duplicate() {
+      const i = this.sheetIndex;
+      if (i === null) return;
+      const src = this.list[i];
+      this.list.splice(i + 1, 0, {
+        id: 'p' + Date.now().toString(36),
+        label: src.label,
+        text: src.text,
+        enabled: src.enabled !== false
+      });
+      this.sheetIndex = i + 1;
+      await this.persist();
+      aicode.toast('已复制');
+    },
+    sheetEdit() {
+      const i = this.sheetIndex;
+      this.sheetIndex = null;
+      this.sheetOpen = false;
+      this.openEdit(i);
+    },
+    sheetDelete() {
+      const i = this.sheetIndex;
+      this.sheetIndex = null;
+      this.sheetOpen = false;
+      this.askDelete(i);
+    },
+    openCreate() {
+      this.editingIndex = null;
+      this.origin = null;
+      this.draft = { label: '', text: '' };
+      this.view = 'edit';
+    },
+    openEdit(index) {
+      const item = this.list[index];
+      if (!item) return;
+      this.editingIndex = index;
+      this.origin = { label: item.label, text: item.text };
+      this.draft = { label: item.label, text: item.text };
+      this.view = 'edit';
+    },
+    backToList() {
+      if (this.dirty) {
+        this.discardOpen = true;
+        return;
+      }
+      this.view = 'list';
+    },
+    discardAndBack() {
+      this.draft = { label: '', text: '' };
+      this.origin = null;
+      this.editingIndex = null;
+      this.view = 'list';
+    },
+    async saveDraft() {
+      if (!this.canSave) return;
+      const label = this.draft.label.trim().slice(0, MAX_LABEL);
+      const text = this.draft.text.slice(0, MAX_TEXT);
+
+      if (this.editingIndex === null) {
+        this.list.push({
+          id: 'p' + Date.now().toString(36),
+          label: label,
+          text: text,
+          enabled: true
+        });
+      } else {
+        const item = this.list[this.editingIndex];
+        item.label = label;
+        item.text = text;
+      }
+      await this.persist();
+      this.editingIndex = null;
+      this.origin = null;
+      this.draft = { label: '', text: '' };
+      this.view = 'list';
+      aicode.toast('已保存');
+    },
+    askDelete(index) {
+      this.deletingIndex = index;
+      this.deleteOpen = true;
+    },
+    async doDelete() {
+      if (this.deletingIndex === null) return;
+      this.list.splice(this.deletingIndex, 1);
+      this.deletingIndex = null;
+      await this.persist();
+      aicode.toast('已删除');
+    }
+  }
+}).use(AicodeUI).mount('#app');
+</script>
+</body>
+</html>
