@@ -18,7 +18,7 @@ const accounts = require('./accounts');
 const dumate = require('./dumate');
 const sse = require('./sse');
 const calllog = require('./logs');
-const { MODELS, AS_OF } = require('./models');
+const { MODELS, AS_OF, upstreamIdOf, displayNameOf } = require('./models');
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_SWITCHES = 2;
@@ -172,11 +172,13 @@ function markInvalid(uid) {
 
 function modelPayload() {
   return MODELS.map((m) => ({
-    id: m.id,
+    // id 用暴露名：宿主拿它去 models.dev 目录匹配上下文/能力；真实上游 id 放 internal_id。
+    id: m.name || m.id,
     object: 'model',
     created: 0,
     owned_by: 'DuMate',
-    name: m.name,
+    name: m.name || m.id,
+    internal_id: m.id,
     context_length: m.context,
     context_window: m.context,
     max_context_tokens: m.context,
@@ -271,9 +273,12 @@ async function handleChat(req, res, rawBody) {
     return sendError(res, 400, '请求体不是 JSON 对象', 'invalid_request_error');
   }
 
-  const model = stripOwnerSuffix(payload.model) || MODELS[0].id;
+  const requested = stripOwnerSuffix(payload.model);
+  // 发上游用真实 id；回给客户端与日志用暴露名（宿主目录认后者）
+  const model = upstreamIdOf(requested);
+  const visibleModel = displayNameOf(model);
   const streaming = payload.stream === true;
-  logModel = model;
+  logModel = visibleModel;
   logStream = streaming;
   const bodyText = dumate.prepareChatBody(Object.assign({}, payload, { model }));
 
@@ -310,8 +315,8 @@ async function handleChat(req, res, rawBody) {
     usedAccount = String(account.uid).slice(-4);
 
     let headersSent = false;
-    const aggregator = streaming ? null : sse.createAggregator(model);
-    const translator = sse.createTranslator({ model });
+    const aggregator = streaming ? null : sse.createAggregator(visibleModel);
+    const translator = sse.createTranslator({ model: visibleModel });
     aggregatorRef = aggregator;
     translatorRef = translator;
     let emittedFrames = 0;

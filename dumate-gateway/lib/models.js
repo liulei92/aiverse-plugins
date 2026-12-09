@@ -6,6 +6,10 @@
  * 来源：R227BOUT/magpie-dumate 的 models.default.json（2026-11-13，RanceLee 共享的 DuMate 安装快照），
  * 字段已映射成宿主 /v1/models 可解析的形状：context_length / max_output_tokens / tool_call / supports_vision。
  * 渠道声明 ≠ 账号一定有调用权限；调用失败按上游错误透传。
+ *
+ * 名称映射：`id` 是搭子上游真实 id，`name` 是对外暴露的模型名（宿主模型目录按 models.dev id
+ * 匹配上下文/能力，所以能对上的条目改用标准名，聊天请求进来时再反查回 `id` 发上游）。
+ * 目录里没有对应条目的模型，`name` 保持与 `id` 相同。
  */
 
 const AS_OF = "2026-11-13";
@@ -31,7 +35,7 @@ const MODELS = [
   },
   {
     "id": "deepseek-v41-flash",
-    "name": "deepseek-v41-flash",
+    "name": "deepseek-v4.1-flash",
     "context": 1000000,
     "output": 384000,
     "toolCall": true,
@@ -112,7 +116,7 @@ const MODELS = [
   },
   {
     "id": "glm-53",
-    "name": "glm-53",
+    "name": "glm-5.3",
     "context": 1000000,
     "output": 128000,
     "toolCall": true,
@@ -121,7 +125,7 @@ const MODELS = [
   },
   {
     "id": "glm-53-flash",
-    "name": "glm-53-flash",
+    "name": "glm-5.3-flash",
     "context": 1000000,
     "output": 128000,
     "toolCall": true,
@@ -139,7 +143,7 @@ const MODELS = [
   },
   {
     "id": "kimi-k31",
-    "name": "kimi-k31",
+    "name": "kimi-k3.1-pro",
     "context": 1048576,
     "output": 1048576,
     "toolCall": true,
@@ -162,7 +166,7 @@ const MODELS = [
     "output": 32000,
     "toolCall": true,
     "reasoning": false,
-    "vision": false
+    "vision": true
   },
   {
     "id": "qwen3.5-27b",
@@ -202,7 +206,7 @@ const MODELS = [
   },
   {
     "id": "qwen38-flash",
-    "name": "qwen38-flash",
+    "name": "qwen3.8-flash",
     "context": 983000,
     "output": 128000,
     "toolCall": true,
@@ -211,4 +215,28 @@ const MODELS = [
   }
 ];
 
-module.exports = { AS_OF, MODELS };
+// 暴露名与上游 id 都可能出现在请求里（旧客户端缓存过原名）：大小写不敏感，双向可查。
+const BY_KEY = new Map();
+for (const model of MODELS) {
+  BY_KEY.set(model.id.toLowerCase(), model);
+  BY_KEY.set(String(model.name || model.id).toLowerCase(), model);
+}
+
+/** 按请求里的模型名（upstream id 或暴露名）查条目；查不到返回 null。 */
+function resolveModel(raw) {
+  return BY_KEY.get(String(raw || '').trim().toLowerCase()) || null;
+}
+
+/** 请求模型名 → 发给搭子上游的真实 id；查不到回落第一条（与旧行为一致）。 */
+function upstreamIdOf(raw, fallback = MODELS[0].id) {
+  const model = resolveModel(raw);
+  return model ? model.id : fallback;
+}
+
+/** 上游 id → 对外暴露名；查不到原样返回。 */
+function displayNameOf(id) {
+  const model = resolveModel(id);
+  return model ? (model.name || model.id) : String(id || '');
+}
+
+module.exports = { AS_OF, MODELS, resolveModel, upstreamIdOf, displayNameOf };

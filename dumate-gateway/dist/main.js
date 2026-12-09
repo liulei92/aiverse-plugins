@@ -15,7 +15,7 @@ const gateway = require('../lib/gateway');
 const dumate = require('../lib/dumate');
 const checkin = require('../lib/checkin');
 const calllog = require('../lib/logs');
-const { MODELS, AS_OF } = require('../lib/models');
+const { MODELS, AS_OF, displayNameOf, resolveModel } = require('../lib/models');
 
 // ── 宿主通道 ──────────────────────────────────────────────────
 
@@ -367,7 +367,7 @@ const handlers = {
         checkinToday: a.lastCheckinDate === checkin.today(),
         modelCooldowns: Object.entries(a.modelCooldowns && typeof a.modelCooldowns === 'object' && !Array.isArray(a.modelCooldowns) ? a.modelCooldowns : {})
           .filter(([, until]) => Number(until) > Date.now())
-          .map(([model, until]) => ({ model, until: Number(until) })),
+          .map(([model, until]) => ({ model, name: displayNameOf(model), until: Number(until) })),
       })),
     };
   },
@@ -476,7 +476,10 @@ const handlers = {
 
   'ui.reset_model_cooldown': async (args) => {
     const uid = String((args && args.uid) || '');
-    const model = String((args && args.model) || '');
+    const raw = String((args && args.model) || '');
+    // 冷却按上游 id 落盘；页面传回的是上游 id，也兼容用暴露名重置
+    const resolved = resolveModel(raw);
+    const model = resolved ? resolved.id : raw;
     const list = accounts.listAll();
     const target = accounts.find(list, uid);
     if (!target) throw new Error('账号不存在');

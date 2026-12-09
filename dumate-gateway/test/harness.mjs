@@ -15,7 +15,7 @@ const gateway = require('../lib/gateway.js');
 const checkinLib = require('../lib/checkin.js');
 const accountsLib = require('../lib/accounts.js');
 const calllog = require('../lib/logs.js');
-const { MODELS, AS_OF } = require('../lib/models.js');
+const { MODELS, AS_OF, upstreamIdOf, displayNameOf } = require('../lib/models.js');
 const configLib = require('../lib/config.js');
 
 let passed = 0;
@@ -180,6 +180,25 @@ await test('models：22 条且字段映射到宿主可解析形状', () => {
   eq(AS_OF, '2026-11-13');
 });
 
+await test('models：名称映射双向可查，未命中保持原名', () => {
+  const mapped = MODELS.filter((m) => m.name !== m.id);
+  eq(mapped.map((m) => `${m.id}=>${m.name}`).sort(), [
+    'deepseek-v41-flash=>deepseek-v4.1-flash',
+    'glm-53-flash=>glm-5.3-flash',
+    'glm-53=>glm-5.3',
+    'kimi-k31=>kimi-k3.1-pro',
+    'qwen38-flash=>qwen3.8-flash',
+  ]);
+  eq(mapped.length, 5, '目录没有对应条目的模型保持原名');
+  eq(upstreamIdOf('glm-5.3'), 'glm-53', '暴露名应能反查回上游 id');
+  eq(upstreamIdOf('GLM-53'), 'glm-53', '按上游 id 大小写不敏感');
+  eq(upstreamIdOf('Kimi-K3.1-Pro'), 'kimi-k31', '按暴露名大小写不敏感');
+  eq(upstreamIdOf('unknown-model'), MODELS[0].id, '未知名回落第一条');
+  eq(upstreamIdOf(undefined), MODELS[0].id, '缺省与旧行为一致');
+  eq(displayNameOf('glm-53'), 'glm-5.3', '上游 id 显示为暴露名');
+  eq(displayNameOf('glm-5.3'), 'glm-5.3', '暴露名原样返回');
+});
+
 await test('models：/v1/models 载荷含 context_length / max_output_tokens / tool_call', () => {
   const payload = gateway.modelPayload();
   eq(payload.length, 22);
@@ -189,6 +208,11 @@ await test('models：/v1/models 载荷含 context_length / max_output_tokens / t
   eq(typeof first.tool_call, 'boolean');
   eq(typeof first.supports_vision, 'boolean');
   assert(first.context_length === first.context_window, 'context_length 与 context_window 应一致');
+  const glm = payload.find((m) => m.id === 'glm-5.3');
+  eq(glm.name, 'glm-5.3');
+  eq(glm.internal_id, 'glm-53', '暴露名对应真实上游 id 放 internal_id');
+  const same = payload.find((m) => m.id === 'kimi-k3');
+  eq(same.internal_id, 'kimi-k3', '无需映射的模型 internal_id 与原 id 相同');
 });
 
 // ── SSE ───────────────────────────────────────────────────────
@@ -722,6 +746,28 @@ await test('网关集成：流式对话透传并改写模型名', async () => {
     assert(r.text.includes('"model":"kimi-k3"'), 'SSE 帧应改写为请求的模型名');
     assert(r.text.includes('你好'), '应透传正文');
     assert(r.text.trim().endsWith('data: [DONE]'), '应以 [DONE] 收尾');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('网关集成：暴露名反查回上游 id 发请求，回显保持暴露名', async () => {
+  seedAccount();
+  const calls = mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': sseResponse([
+      JSON.stringify({ id: 'up-3', choices: [{ index: 0, delta: { content: '好' } }] }),
+      '[DONE]',
+    ]),
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'glm-5.3', stream: true, messages: [] }), 'test-key');
+    eq(r.status, 200);
+    const chat = calls.find((c) => c.url.includes('chat/completions'));
+    eq(JSON.parse(chat.init.body).model, 'glm-53', '应转成上游真实 id');
+    assert(r.text.includes('"model":"glm-5.3"'), 'SSE 帧应回显暴露名');
   } finally {
     await gateway.stop();
     restoreFetch();

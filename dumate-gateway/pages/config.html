@@ -216,7 +216,7 @@
         </div>
         <div v-if="cooldownOpenUid === a.uid && activeModelCooldowns(a).length" class="cooldown-panel">
           <div v-for="c in activeModelCooldowns(a)" :key="c.model" class="cooldown-row">
-            <div class="grow"><div class="t">{{ c.model }}</div><div class="s">剩余 {{ cooldownRemaining(c.until) }}</div></div>
+            <div class="grow"><div class="t">{{ c.name || c.model }}</div><div class="s">剩余 {{ cooldownRemaining(c.until) }}</div></div>
             <button class="btn ghost" @click="resetModelCooldown(a, c.model)">重置</button>
           </div>
           <div class="pad" style="padding:8px 0 0">
