@@ -856,10 +856,13 @@ createApp({
       loadModels();
       cooldownTimer = setInterval(() => { cooldownClock.value = Date.now(); }, 1000);
       // 宿主 ui.lifecycle 在页面重新可见时推送，叠一层 visibilitychange 兼容；
-      // 只用事件驱动，不开定时器。刷新只重拉账号，不碰设置项里未保存的输入。
+      // 只用事件驱动，不开定时器。
+      // 回到页面时设置项以落盘配置为准（未保存的草稿不跨页面保留）；
+      // 页内切 tab 不走这条路径，草稿仍在。
       const onVisible = () => {
         if (document.visibilityState !== 'visible') return;
         refreshAccounts().catch(() => {});
+        refreshState().catch(() => {});
         autoRefreshPoints();
       };
       document.addEventListener('visibilitychange', onVisible);
