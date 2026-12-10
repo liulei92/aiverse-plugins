@@ -5,6 +5,14 @@
  *
  * 来源：R227BOUT/magpie-dumate 的 models.default.json（2026-11-13，RanceLee 共享的 DuMate 安装快照），
  * 字段已映射成宿主 /v1/models 可解析的形状：context_length / max_output_tokens / tool_call / supports_vision。
+ *
+ * 2026-12-10 按 live `/gateway/apis/v1/models` 校对：列表接口返回 58 个 id，过滤内部/非聊天后 34 个；
+ * 本表 22 个全部仍在售，另新增 glm-5、qwen4-max，并修正 qwen38-flash 的推理标记（live 为 switchable，
+ * 实测先回 reasoning_content）。其余 live 新增模型（BG-5.6/BG-6 系 7 个、minimax-m4、glm-54、
+ * doubao-seed-2-1-lite、ernie-v55-flash-preview）实测返回 400 `required headers invalid`：
+ * 补 X-Dumate-Request-Id / traceparent / baggage / appbuilder 头均无效，差异只剩 X-Dumate-Device-Id，
+ * 该项需要桌面客户端设备身份（Windows MachineGuid 派生），Android 端拿不到，故不录入——
+ * 录了宿主会列出来但选中即 400。官方若放开设备校验，照 live 目录补即可。
  * 渠道声明 ≠ 账号一定有调用权限；调用失败按上游错误透传。
  *
  * 名称映射：`id` 是搭子上游真实 id，`name` 是对外暴露的模型名（宿主模型目录按 models.dev id
@@ -12,7 +20,7 @@
  * 目录里没有对应条目的模型，`name` 保持与 `id` 相同。
  */
 
-const AS_OF = "2026-11-13";
+const AS_OF = "2026-12-10";
 
 const MODELS = [
   {
@@ -210,8 +218,26 @@ const MODELS = [
     "context": 983000,
     "output": 128000,
     "toolCall": true,
-    "reasoning": false,
+    "reasoning": true,
     "vision": true
+  },
+  {
+    "id": "qwen4-max",
+    "name": "qwen4-max",
+    "context": 983000,
+    "output": 128000,
+    "toolCall": true,
+    "reasoning": true,
+    "vision": true
+  },
+  {
+    "id": "glm-5",
+    "name": "glm-5",
+    "context": 1000000,
+    "output": 128000,
+    "toolCall": true,
+    "reasoning": false,
+    "vision": false
   }
 ];
 

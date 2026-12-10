@@ -14,6 +14,11 @@
    清单里的模型名已按宿主 `models.dev` 目录做过映射（如 `glm-5.3`、`kimi-k3.1-pro`），
    让宿主能匹配上下文与能力（temperature 约束、推理档位等）；聊天时网关会反查回搭子真实 id 再发上游，
    旧客户端仍用原名请求也照常能用。目录里没有对应条目的模型（`model-text`、`dm-auto-model/*` 等）保持原名。
+   当前共 24 个。2026-12-10 按官方 `models` 接口校对过：线上还列着 BG-5.6 / BG-6 系、`minimax-m4`、
+   `glm-54`、`doubao-seed-2-1-lite`、`ernie-v55-flash-preview`，但这些模型实测返回
+   `400 required headers invalid`：补 `X-Dumate-Request-Id` / `traceparent` / `baggage` / appbuilder 头均无效，
+   差异只剩需要桌面客户端设备身份的 `X-Dumate-Device-Id`（Windows MachineGuid 派生，Android 拿不到）。
+   **它们不录入清单**——录了宿主会列出来、选中却 400。官方若放开设备校验，照线上目录补即可。
 
 ## 运行参数
 

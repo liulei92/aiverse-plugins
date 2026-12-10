@@ -172,12 +172,34 @@ await test('body：默认透传 stream_options 且强流式', () => {
 
 // ── 模型清单 ──────────────────────────────────────────────────
 
-await test('models：22 条且字段映射到宿主可解析形状', () => {
-  eq(MODELS.length, 22);
+await test('models：24 条且字段映射到宿主可解析形状', () => {
+  eq(MODELS.length, 24);
   assert(MODELS.every((m) => m.id && m.context > 0 && m.output > 0), '所有模型应有上下文与输出上限');
   const flash = MODELS.find((m) => m.id === 'deepseek-v41-flash');
   eq(flash.reasoning, true, 'deepseek-v41-flash 应标推理能力');
-  eq(AS_OF, '2026-11-13');
+  eq(AS_OF, '2026-12-10');
+});
+
+await test('models：live 校对新增的 glm-5 / qwen4-max 与 qwen38-flash 推理标记', () => {
+  const glm5 = MODELS.find((m) => m.id === 'glm-5');
+  eq(!!glm5, true, 'glm-5 应已录入（实测 200）');
+  eq(glm5.context, 1000000);
+  eq(glm5.output, 128000);
+  eq(glm5.reasoning, false, 'live thinking.mode=never，不显示档位');
+  eq(glm5.vision, false);
+
+  const qwen4 = MODELS.find((m) => m.id === 'qwen4-max');
+  eq(!!qwen4, true);
+  eq(qwen4.reasoning, true, 'live thinking.mode=switchable');
+  eq(qwen4.vision, true);
+
+  const qwen38 = MODELS.find((m) => m.id === 'qwen38-flash');
+  eq(qwen38.reasoning, true, '实测先回 reasoning_content，应标推理能力');
+
+  // 需要设备身份的模型不得录入：录了宿主会列出来但选中即 400
+  for (const id of ['BG-6.1-S', 'minimax-m4', 'glm-54', 'ernie-v55-flash-preview']) {
+    eq(MODELS.some((m) => m.id === id), false, `${id} 实测 400 required headers invalid，不应暴露`);
+  }
 });
 
 await test('models：名称映射双向可查，未命中保持原名', () => {
@@ -201,7 +223,7 @@ await test('models：名称映射双向可查，未命中保持原名', () => {
 
 await test('models：/v1/models 载荷含 context_length / max_output_tokens / tool_call', () => {
   const payload = gateway.modelPayload();
-  eq(payload.length, 22);
+  eq(payload.length, 24);
   const first = payload[0];
   eq(typeof first.context_length, 'number');
   eq(typeof first.max_output_tokens, 'number');
