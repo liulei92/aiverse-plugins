@@ -81,6 +81,9 @@ function publicView(account) {
     credit: a.credit,
     creditText: a.creditText || '',
     creditAt: a.creditAt || 0,
+    // 其它产品池（comate 等）与未生效分期：只展示，不进余额与调度
+    otherPools: a.otherPools && typeof a.otherPools === 'object' ? a.otherPools : {},
+    futurePoints: Number(a.futurePoints) || 0,
     lastCheckinDate: a.lastCheckinDate || '',
     addedAt: a.addedAt || 0,
     lastLoginAt: a.lastLoginAt || 0,

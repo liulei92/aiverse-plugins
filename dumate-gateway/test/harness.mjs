@@ -316,6 +316,113 @@ await test('console：3xx 判登录失效而不是网络错误', async () => {
 
 // ── 签到五分支 ────────────────────────────────────────────────
 
+await test('积分：只算搭子池 active 包，其它产品池与未生效分期只展示', async () => {
+  mockFetch({
+    quota_overview: jsonResponse({
+      code: 0,
+      result: {
+        totalPoints: '40920.00',
+        usedPoints: '1020.72',
+        subscription: [
+          { product: 'dumate', status: 'active', totalPoints: '25000.00', usedPoints: '920.72', expireDate: 1797137074 },
+          { product: 'dumate', status: 'used', totalPoints: '100.00', usedPoints: '100.00', expireDate: 1796918400 },
+          { product: 'dumate', status: 'inactive', totalPoints: '3000.00', usedPoints: '0.00' },
+        ],
+        incremental: [
+          { product: 'comate', status: 'active', totalPoints: '5000.00', usedPoints: '0.00', expireDate: 4102415940 },
+        ],
+      },
+    }),
+    loginBonusInfo: jsonResponse({ code: 0, result: { hasIssued: false } }),
+  });
+  try {
+    const p = await dumate.fetchPoints(dumate.parseCookieString('bce-sessionid=pool-mix'));
+    eq(p.total, 25000, 'total 只算搭子池 active 包，不含顶层 totalPoints');
+    eq(p.used, 920.72, 'used 不含 used 历史包与 comate 池');
+    eq(p.credit, 24079.28);
+    eq(p.otherPools, { comate: 5000 }, '其它产品池只展示');
+    eq(p.futurePoints, 3000, '未生效分期只提示');
+    eq(p.expiringAt, 1797137074000, '到期预警只看搭子池');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('积分：纯搭子池时与顶层口径一致（不改变老账号结果）', async () => {
+  mockFetch({
+    quota_overview: jsonResponse({
+      code: 0,
+      result: {
+        totalPoints: '6190.00',
+        usedPoints: '0',
+        subscription: [
+          { product: 'dumate', status: 'active', totalPoints: '5000.00', usedPoints: '0.00', expireDate: 1799510399 },
+        ],
+        incremental: [
+          { product: 'dumate', status: 'active', totalPoints: '1190.00', usedPoints: '0.00', expireDate: 1799510399 },
+        ],
+      },
+    }),
+    loginBonusInfo: jsonResponse({ code: 0, result: { hasIssued: true, totalTimes: 9 } }),
+  });
+  try {
+    const p = await dumate.fetchPoints(dumate.parseCookieString('bce-sessionid=pool-pure'));
+    eq(p.total, 6190);
+    eq(p.used, 0);
+    eq(p.credit, 6190);
+    eq(p.otherPools, {});
+    eq(p.futurePoints, 0);
+    eq(p.checkinDone, true);
+    eq(p.checkinDays, 9);
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('token：主域网络错误切备用 host，401 不切', async () => {
+  const calls = mockFetch({
+    'console.bce.baidu.com/api/dumate/app/token/get': () => {
+      throw new Error('ECONNRESET');
+    },
+    'dumate.baidu.com/api/dumate/app/token/get': jsonResponse({
+      code: 0,
+      result: { token: 'tk-backup', expired_at: new Date(Date.now() + 3600_000).toISOString() },
+    }),
+  });
+  try {
+    const cred = await dumate.gatewayToken(dumate.parseCookieString('bce-sessionid=host-fallback'));
+    eq(cred.token, 'tk-backup');
+    eq(calls.length, 2, '网络错误应换一个 host');
+    eq(calls[1].url.includes('dumate.baidu.com'), true);
+  } finally {
+    restoreFetch();
+  }
+
+  const calls401 = mockFetch({
+    'console.bce.baidu.com/api/dumate/app/token/get': {
+      ok: false,
+      status: 401,
+      headers: { get: () => 'application/json' },
+      text: async () => '{"code":10001,"message":"未登录"}',
+      body: null,
+    },
+    'dumate.baidu.com/api/dumate/app/token/get': jsonResponse({ code: 0, result: { token: 'should-not-use' } }),
+  });
+  try {
+    let threw = false;
+    try {
+      await dumate.gatewayToken(dumate.parseCookieString('bce-sessionid=host-401'));
+    } catch (e) {
+      threw = true;
+      eq(e.signIn, 'expired');
+    }
+    assert(threw, '401 应报登录失效');
+    eq(calls401.length, 1, '登录失效不应换 host');
+  } finally {
+    restoreFetch();
+  }
+});
+
 await test('签到：今日已签（done）', async () => {
   mockFetch({ 'loginBonusInfo': jsonResponse({ code: 0, result: { hasIssued: true, totalTimes: 7 } }) });
   try {
@@ -424,7 +531,8 @@ await test('openChat：400 与 stream_options 无关时不降级、原样报错'
     const body = dumate.prepareChatBody({ model: 'kimi-k3', messages: [] });
     const r = await dumate.openChat(dumate.parseCookieString('bce-sessionid=usage-400'), body, () => {});
     eq(r.status, 400);
-    eq(r.usageFellBack, undefined);
+    eq(r.usageFellBack, false);
+    eq(r.upstreamError.includes('messages must not be empty'), true, '非 2xx 也要带脱敏摘要');
     eq(dumate.__usageSupport(), 'unknown');
   } finally {
     restoreFetch();
@@ -453,6 +561,52 @@ await test('openChat：429 提取错误摘要、Retry-After 和请求 ID 并脱�
     eq(r.upstreamRequestId, 'req-123');
   } finally {
     restoreFetch();
+  }
+});
+
+await test('openChat：429 优先读 guard-retry-after-ms（毫秒）', async () => {
+  dumate.__resetUsageSupport();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': {
+      ok: false,
+      status: 429,
+      // 百度实际只给自定义头，标准 retry-after 缺失
+      headers: { get: (name) => (name === 'guard-retry-after-ms' ? '1215768' : null) },
+      text: async () => '{"error":{"message":"limited"}}',
+      body: null,
+    },
+  });
+  try {
+    const r = await dumate.openChat(dumate.parseCookieString('bce-sessionid=guard-hdr'), '{}', () => {});
+    eq(r.status, 429);
+    eq(r.retryAfter, '');
+    eq(r.retryAfterMs, 1215768, '自定义头是毫秒，直接采用');
+  } finally {
+    restoreFetch();
+    dumate.__resetUsageSupport();
+  }
+});
+
+await test('openChat：只有标准 retry-after 时换算成毫秒', async () => {
+  dumate.__resetUsageSupport();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': {
+      ok: false,
+      status: 429,
+      headers: { get: (name) => (name === 'retry-after' ? '30' : null) },
+      text: async () => '{}',
+      body: null,
+    },
+  });
+  try {
+    const r = await dumate.openChat(dumate.parseCookieString('bce-sessionid=std-hdr'), '{}', () => {});
+    eq(r.retryAfter, '30');
+    eq(r.retryAfterMs, 30000);
+  } finally {
+    restoreFetch();
+    dumate.__resetUsageSupport();
   }
 });
 
@@ -547,6 +701,12 @@ await test('账号字段：新建带 lastLoginAt，invalidAt 默认 0 且对外�
   const view = accountsLib.publicView(acc);
   eq(view.lastLoginAt, acc.lastLoginAt);
   eq(view.invalidAt, 0);
+  eq(view.otherPools, {}, '老数据无分池字段时给空对象，页面不报错');
+  eq(view.futurePoints, 0);
+
+  const withPools = accountsLib.publicView(Object.assign({}, acc, { otherPools: { comate: 5000 }, futurePoints: 3000 }));
+  eq(withPools.otherPools, { comate: 5000 }, '其它产品池要对页面可见');
+  eq(withPools.futurePoints, 3000);
 });
 
 await test('账号状态：markInvalid 记失效时间，backfillTimes 回填老数据', () => {
@@ -679,7 +839,7 @@ function httpPost(port, bodyText, key) {
       (res) => {
         let text = '';
         res.on('data', (c) => (text += c.toString('utf8')));
-        res.on('end', () => resolve({ status: res.statusCode, text }));
+        res.on('end', () => resolve({ status: res.statusCode, text, headers: res.headers }));
       },
     );
     req.on('error', reject);
@@ -923,7 +1083,8 @@ await test('网关集成：429 只冷却账号的当前模型，其他模型仍�
     assert(stored.modelCooldowns['kimi-k3'] > Date.now(), '429 应设置当前模型冷却');
     eq(stored.networkCooldownUntil, undefined, '429 不应设置账号级冷却');
     const blocked = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
-    eq(blocked.status, 404, '同一模型冷却期间应不可选');
+    eq(blocked.status, 429, '冷却期间应回 429，不能回 404 让宿主误判模型不存在');
+    assert(Number(blocked.headers['retry-after']) > 0, '429 应带 Retry-After 秒数');
     assert(blocked.text.includes('其他模型不受影响'), '冷却提示应说明其他模型不受影响');
     const otherModel = await httpPost(18937, JSON.stringify({ model: 'qwen38-flash', messages: [] }), 'test-key');
     eq(otherModel.status, 200, '同账号其他模型应继续可用');
@@ -1191,6 +1352,36 @@ await test('调用日志：上游 429 诊断字段可见且脱敏', async () => 
     eq(entry.upstreamErrors[0].retryAfter, '45');
     eq(entry.upstreamErrors[0].requestId, 'req-429-test');
     eq(entry.upstreamErrors[0].account.length, 4);
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+    await calllog.clear();
+  }
+});
+
+await test('调用日志：非 2xx 落脱敏错误摘要', async () => {
+  await calllog.clear();
+  seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': {
+      ok: false,
+      status: 400,
+      headers: { get: () => 'application/json' },
+      text: async () =>
+        JSON.stringify({ error: { message: 'messages too long; bearer abcdef0123456789abcdef0123456789' } }),
+      body: null,
+    },
+  });
+  try {
+    await gateway.start(18941);
+    const r = await httpPost(18941, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
+    eq(r.status, 400);
+    const entry = calllog.list().pop();
+    eq(entry.status, 400);
+    assert(entry.error.includes('messages too long'), '日志要带错误摘要');
+    eq(entry.error.includes('abcdef0123456789'), false, '摘要必须脱敏');
+    eq(r.text.includes('abcdef0123456789'), false, '回给宿主的也不能带凭据');
   } finally {
     await gateway.stop();
     restoreFetch();

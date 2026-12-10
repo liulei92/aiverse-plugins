@@ -176,22 +176,24 @@ function isHtmlLoginPage(text) {
 async function consoleRequest(method, apiPath, cookies, body, opts) {
   const list = normalizeCookies(cookies);
   const isPost = method === 'POST';
+  const base = (opts && opts.base) || CONSOLE_BASE;
+  const host = new URL(base).hostname;
   const headers = {
-    Cookie: isPost ? buildCookieHeader(list, 'console.bce.baidu.com') : cookieHeader(list),
+    Cookie: isPost ? buildCookieHeader(list, host) : cookieHeader(list),
     'User-Agent': UA,
     Accept: 'application/json',
-    Referer: CONSOLE_BASE + '/',
+    Referer: base + '/',
   };
   let payloadBody;
   if (isPost) {
     headers['Content-Type'] = 'application/json';
     headers['X-Requested-With'] = 'XMLHttpRequest';
-    headers.Origin = CONSOLE_BASE;
-    const csrf = extractCsrfToken(list, 'console.bce.baidu.com');
+    headers.Origin = base;
+    const csrf = extractCsrfToken(list, host);
     if (csrf) headers.csrftoken = csrf;
     payloadBody = JSON.stringify(body || {});
   }
-  const res = await fetch(CONSOLE_BASE + apiPath, {
+  const res = await fetch(base + apiPath, {
     method,
     headers,
     body: payloadBody,
@@ -208,12 +210,26 @@ async function consoleRequest(method, apiPath, cookies, body, opts) {
   }
   if (payload === null || typeof payload !== 'object') {
     if (isHtmlLoginPage(text)) throw signInError();
-    throw new Error(`DuMate 接口 HTTP ${res.status} 非 JSON 响应`);
+    const notJson = new Error(`DuMate 接口 HTTP ${res.status} 非 JSON 响应`);
+    notJson.status = res.status;
+    throw notJson;
   }
-  if (!res.ok) throw new Error(`DuMate 接口 HTTP ${res.status}`);
+  if (!res.ok) {
+    // 401/403 是控制台会话失效的常规表达：判登录失效，让上层去换号/重登，不要降级成普通 HTTP 错误
+    if (res.status === 401 || res.status === 403) {
+      const expired = signInError();
+      expired.status = res.status;
+      throw expired;
+    }
+    const httpErr = new Error(`DuMate 接口 HTTP ${res.status}`);
+    httpErr.status = res.status;
+    throw httpErr;
+  }
   if (payload.code !== 0 || payload.success === false) {
     const raw = typeof payload.message === 'string' ? payload.message : JSON.stringify(payload.message || '');
     const err = new Error(`DuMate 接口错误：${raw || 'code=' + payload.code}`);
+    // 业务错误说明域名是通的，换 host 没意义
+    err.noRetry = true;
     if (/登录凭证|重新登录|login/i.test(raw)) err.signIn = 'expired';
     throw err;
   }
@@ -225,6 +241,23 @@ async function consoleRequest(method, apiPath, cookies, body, opts) {
 const tokenCache = new Map(); // cookieHeader -> { token, expiresAt }
 const tokenPending = new Map(); // cookieHeader -> Promise
 
+// token 发行备用入口：主域网络错误或 5xx 才换，登录失效/4xx 不换（换域名也一样）。
+const TOKEN_HOSTS = [CONSOLE_BASE, 'https://dumate.baidu.com', 'https://www.dumate.cn'];
+
+async function requestToken(list) {
+  let lastError = null;
+  for (const base of TOKEN_HOSTS) {
+    try {
+      return await consoleRequest('GET', '/api/dumate/app/token/get', list, undefined, { base });
+    } catch (e) {
+      if (e && (e.signIn === 'expired' || e.noRetry === true)) throw e;
+      if (e && typeof e.status === 'number' && e.status < 500) throw e;
+      lastError = e;
+    }
+  }
+  throw lastError || new Error('DuMate token 接口不可用');
+}
+
 async function gatewayToken(cookies) {
   const list = normalizeCookies(cookies);
   const key = cookieHeader(list);
@@ -235,7 +268,7 @@ async function gatewayToken(cookies) {
   if (pending) return pending;
 
   const task = (async () => {
-    const result = await consoleRequest('GET', '/api/dumate/app/token/get', list);
+    const result = await requestToken(list);
     const token = String((result && result.token) || '');
     if (!token) throw new Error('DuMate 未返回 gateway token');
     const parsed = result.expired_at ? Date.parse(result.expired_at) : NaN;
@@ -272,6 +305,17 @@ async function fetchUserInfo(cookies) {
  * quota_overview 带 timezone=Asia/Shanghai 才按北京日结算签到；
  * loginBonusInfo 的 hasIssued 决定「今天签没签」，totalTimes 是累计天数。
  */
+/** 积分池归属：product 缺省按 dumate（三个账号实测均带该字段）。 */
+function isDumatePool(pack) {
+  const product = pack && pack.product != null ? String(pack.product) : 'dumate';
+  return product === 'dumate';
+}
+
+function numOf(value) {
+  const n = parseFloat(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
 async function fetchPoints(cookies, opts) {
   const signal = opts && opts.signal;
   const [overview, bonus] = await Promise.all([
@@ -285,18 +329,37 @@ async function fetchPoints(cookies, opts) {
     consoleRequest('GET', '/api/dumate/points/loginBonusInfo', cookies, undefined, { signal }).catch(() => null),
   ]);
   if (!overview) throw new Error('quota_overview 不可用');
-  const total = parseFloat(overview.totalPoints) || 0;
-  const used = parseFloat(overview.usedPoints) || 0;
-  const packs = [...(overview.subscription || []), ...(overview.incremental || [])];
+  // 顶层 totalPoints/usedPoints 是全产品加总（实测混 comate 包），余额只算搭子池的 active 包；
+  // status=used 是已用完的历史包，单独排除。
+  const packs = [...(overview.subscription || []), ...(overview.incremental || [])].filter(
+    (p) => p && typeof p === 'object',
+  );
+  const active = packs.filter((pack) => isDumatePool(pack) && pack.status === 'active');
+  const total = active.reduce((sum, pack) => sum + numOf(pack.totalPoints), 0);
+  const used = active.reduce((sum, pack) => sum + numOf(pack.usedPoints), 0);
+
+  // 到期预警只算搭子池，否则其它产品的远期到期会污染「最早到期」
   let soonest = null;
-  for (const pack of packs) {
-    if (!pack || pack.status !== 'active') continue;
+  for (const pack of active) {
     const expMs = pack.expireDate == null ? NaN : Number(pack.expireDate) * 1000;
     if (!Number.isFinite(expMs) || expMs <= 0) continue;
     if (!soonest || expMs < soonest.ms) {
-      soonest = { ms: expMs, points: parseFloat(pack.totalPoints) || 0 };
+      soonest = { ms: expMs, points: numOf(pack.totalPoints) };
     }
   }
+
+  // 其它产品池与未生效分期：只展示，不进余额、不进调度
+  const otherPools = {};
+  let futurePoints = 0;
+  for (const pack of packs) {
+    if (isDumatePool(pack)) {
+      if (pack.status !== 'active' && pack.status !== 'used') futurePoints += numOf(pack.totalPoints);
+    } else if (pack.status === 'active') {
+      const name = String(pack.product);
+      otherPools[name] = (otherPools[name] || 0) + Math.max(0, numOf(pack.totalPoints) - numOf(pack.usedPoints));
+    }
+  }
+
   return {
     total,
     used,
@@ -305,6 +368,8 @@ async function fetchPoints(cookies, opts) {
     checkinDays: (bonus && bonus.totalTimes) || 0,
     expiringAt: soonest ? soonest.ms : 0,
     expiringPoints: soonest ? soonest.points : 0,
+    otherPools,
+    futurePoints,
   };
 }
 
@@ -516,7 +581,13 @@ async function openChat(cookies, bodyText, onLine, opts) {
   if (res.status === 400 && usageSupport !== 'unsupported' && String(currentBody).includes('stream_options')) {
     const text = await res.text().catch(() => '');
     if (!looksLikeUnknownStreamOptions(text)) {
-      return { status: 400, retried: false, errorText: text.slice(0, 300) };
+      return {
+        status: 400,
+        retried: false,
+        errorText: text.slice(0, 300),
+        upstreamError: upstreamErrorSummary(text),
+        usageFellBack: false,
+      };
     }
     usageSupport = 'unsupported';
     usageFellBack = true;
@@ -536,11 +607,21 @@ async function openChat(cookies, bodyText, onLine, opts) {
   }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    const result = { status: res.status, retried, errorText: text.slice(0, 300), usageFellBack };
+    const result = {
+      status: res.status,
+      retried,
+      errorText: text.slice(0, 300),
+      upstreamError: upstreamErrorSummary(text),
+      usageFellBack,
+    };
     if (res.status === 429) {
-      result.upstreamError = upstreamErrorSummary(text);
       const retryAfter = String(res.headers.get('retry-after') || '').trim();
       result.retryAfter = /^\d{1,10}$/.test(retryAfter) ? retryAfter : '';
+      // 上游实际用的是自定义头 guard-retry-after-ms（毫秒），标准 retry-after 通常为空
+      const guard = String(res.headers.get('guard-retry-after-ms') || '').trim();
+      const guardMs = /^\d{1,12}$/.test(guard) ? Number(guard) : 0;
+      result.retryAfterMs =
+        guardMs > 0 ? guardMs : (result.retryAfter ? Number(result.retryAfter) * 1000 : 0);
       result.upstreamRequestId = upstreamRequestId(res.headers);
     }
     return result;

@@ -24,6 +24,9 @@ const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_SWITCHES = 2;
 // 5xx / 网络错误只冷却一小段：既不让同一账号被连续打爆，也不至于永久停用
 const NETWORK_COOLDOWN_MS = 60 * 1000;
+// 429 冷却硬边界：上游给的时间可能超出设置页范围，仍钳在 1–1440 分钟
+const RATE_LIMIT_MIN_MS = 60 * 1000;
+const RATE_LIMIT_MAX_MS = 1440 * 60 * 1000;
 
 let server = null;
 let listenPort = 0;
@@ -50,21 +53,21 @@ function authorized(req) {
 
 // ── 响应工具 ──────────────────────────────────────────────────
 
-function sendJson(res, status, obj) {
+function sendJson(res, status, obj, headers) {
   if (res.destroyed || res.writableEnded) return;
   const body = Buffer.from(JSON.stringify(obj), 'utf8');
-  res.writeHead(status, {
+  res.writeHead(status, Object.assign({
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': body.length,
     'Access-Control-Allow-Origin': '*',
-  });
+  }, headers || {}));
   res.end(body);
 }
 
-function sendError(res, status, message, type, code) {
+function sendError(res, status, message, type, code, headers) {
   sendJson(res, status, {
     error: { message: String(message || '请求失败'), type: type || 'proxy_error', code: code === undefined ? null : code },
-  });
+  }, headers);
 }
 
 function readBody(req) {
@@ -125,6 +128,31 @@ function pickAccount(excluded, model) {
     return list[roundRobinCursor];
   }
   return list[0];
+}
+
+/** 账号池里最早的冷却解除时间（毫秒）；没有冷却返回 0。 */
+function nextCooldownAt(list, model) {
+  const now = Date.now();
+  let earliest = 0;
+  for (const a of list) {
+    const cooldowns = a.modelCooldowns && typeof a.modelCooldowns === 'object' ? a.modelCooldowns : {};
+    const modelUntil =
+      model && Object.prototype.hasOwnProperty.call(cooldowns, model) ? Number(cooldowns[model]) || 0 : 0;
+    const until = Math.max(modelUntil, Number(a.networkCooldownUntil) || 0);
+    if (until > now && (!earliest || until < earliest)) earliest = until;
+  }
+  return earliest;
+}
+
+/** 429 冷却时长：优先用上游给的（guard-retry-after-ms），钳在 1–1440 分钟；没给才用配置值。 */
+function rateLimitCooldownMs(result) {
+  const fromUpstream = Number(result && result.retryAfterMs) || 0;
+  if (fromUpstream > 0) return Math.min(RATE_LIMIT_MAX_MS, Math.max(RATE_LIMIT_MIN_MS, fromUpstream));
+  return config.rateLimitCooldownMinutes() * 60 * 1000;
+}
+
+function formatWait(seconds) {
+  return seconds >= 120 ? `约 ${Math.round(seconds / 60)} 分钟` : `约 ${seconds} 秒`;
 }
 
 function cooldown(uid, ms) {
@@ -234,6 +262,7 @@ async function handleChat(req, res, rawBody) {
   let logged = false;
   let logModel = '';
   let logStream = false;
+  let lastError = null;
   const logCall = (overrideStatus) => {
     if (logged) return;
     logged = true;
@@ -247,6 +276,10 @@ async function handleChat(req, res, rawBody) {
       switches: switched,
       account: usedAccount,
       upstreamErrors,
+      // 非 2xx 才写脱敏摘要（errorText 是上游原文，不落盘、不回宿主）
+      ...(lastError
+        ? { error: String(lastError.upstreamError || lastError.message || '').slice(0, 240) }
+        : {}),
       // null = 上游没给 usage（不伪造成 0）
       inputTokens: tokens ? (tokens.prompt_tokens || 0) : null,
       outputTokens: tokens ? (tokens.completion_tokens || 0) : null,
@@ -286,18 +319,32 @@ async function handleChat(req, res, rawBody) {
   const usable = pickable(model);
   if (usable.length === 0) {
     const hasCookies = (a) => Array.isArray(a.cookies) && a.cookies.length > 0;
+    // 有能用的账号但都在冷却：回 429 + Retry-After 让宿主退避；
+    // 404 会被宿主当成「模型不存在」而从列表里剔掉，语义错。
+    const serviceable = all.filter((a) => a.enabled !== false && a.valid !== 'invalid' && hasCookies(a));
+    if (serviceable.length > 0) {
+      const until = nextCooldownAt(serviceable, model);
+      if (until > 0) {
+        const retryAfter = Math.max(1, Math.ceil((until - Date.now()) / 1000));
+        return sendError(
+          res,
+          429,
+          `DuMate：该模型正在限流冷却，${formatWait(retryAfter)}后自动恢复；其他模型不受影响`,
+          'rate_limit_exceeded',
+          'rate_limit_exceeded',
+          { 'Retry-After': String(retryAfter) },
+        );
+      }
+    }
     let reason = '没有可用账号，请先在插件里登录百度账号';
     if (all.length > 0 && all.every((a) => a.enabled === false)) reason = '账号已停用，请在插件里重新启用';
     else if (all.length > 0 && all.every((a) => a.valid === 'invalid')) reason = '账号已失效，请在插件里重新登录';
-    // 429 是账号+模型级冷却，账号本身可能仍能服务其他模型，文案不能写成账号不可用
-    else if (all.length > 0 && all.every(hasCookies)) reason = '该模型正在限流冷却，稍后自动恢复；其他模型不受影响';
     else if (all.length > 0) reason = '账号缺少可用 Cookie，请在插件里重新登录';
     return sendError(res, 404, `DuMate：${reason}`, 'model_not_found');
   }
 
   const maxSwitches = Math.min(usable.length - 1, MAX_SWITCHES);
   const excluded = new Set();
-  let lastError = null;
 
 
   let clientAborted = false;
@@ -383,10 +430,12 @@ async function handleChat(req, res, rawBody) {
       if (result.status < 200 || result.status >= 300) {
         lastError = {
           status: result.status,
-          message: result.errorText || `DuMate 返回 HTTP ${result.status}`,
+          // 优先脱敏摘要：errorText 是上游原文，可能带请求 ID 与凭据片段
+          upstreamError: result.upstreamError || '',
+          message: result.upstreamError || result.errorText || `DuMate 返回 HTTP ${result.status}`,
         };
         // 冷却与能不能换号无关：单账号也要避免立刻被再次选中
-        if (result.status === 429) modelCooldown(account.uid, model, config.rateLimitCooldownMinutes() * 60 * 1000);
+        if (result.status === 429) modelCooldown(account.uid, model, rateLimitCooldownMs(result));
         else if (result.status >= 500) cooldown(account.uid, NETWORK_COOLDOWN_MS);
         if (!headersSent && switchableStatus(result.status) && switched < maxSwitches) {
           excluded.add(account.uid);

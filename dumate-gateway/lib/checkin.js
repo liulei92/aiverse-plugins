@@ -70,6 +70,8 @@ async function refreshPoints(account) {
     target.credit = points.credit;
     target.creditText = `剩余 ${points.credit}（已用 ${points.used}/${points.total}）`;
     target.creditAt = Date.now();
+    target.otherPools = points.otherPools || {};
+    target.futurePoints = Number(points.futurePoints) || 0;
     if (points.checkinDone) target.lastCheckinDate = today();
     target.valid = 'ok';
     target.checkedAt = Date.now();

@@ -207,6 +207,7 @@
                 {{ activeModelCooldowns(a).length }} 个模型冷却中
               </button>
             </div>
+            <div v-if="poolNote(a)" class="s" style="opacity:.72">{{ poolNote(a) }}</div>
           </div>
           <div class="actions">
             <aicode-switch :model-value="a.enabled" @update:model-value="(v) => toggle(a, v)"></aicode-switch>
@@ -486,6 +487,19 @@ createApp({
       if (a && a.invalidAt) return '失效于 ' + ago(a.invalidAt);
       if (a && a.lastLoginAt) return '登录于 ' + ago(a.lastLoginAt);
       return '';
+    }
+
+    // 其它产品池（comate 等）与未生效分期：只展示，不计入余额与「积分优先」调度
+    function poolNote(a) {
+      if (!a) return '';
+      const notes = [];
+      const other = a.otherPools && typeof a.otherPools === 'object' ? a.otherPools : {};
+      const parts = Object.entries(other)
+        .filter(([, value]) => Number(value) > 0)
+        .map(([name, value]) => name + ' ' + value);
+      if (parts.length) notes.push('另有 ' + parts.join('、') + '（非搭子池，不计入调度）');
+      if (Number(a.futurePoints) > 0) notes.push('未生效分期 ' + a.futurePoints);
+      return notes.join(' · ');
     }
 
     function time(ts) {
@@ -866,7 +880,7 @@ createApp({
       tab, state, accounts, models, logs, calls, logTab, logTabs, strategy, portText, rateLimitCooldownText, lanAccess, autoCheckin, pasteOpen, cookieText,
       loginBusy, loginHint, checkinBusy, removeOpen, orderSheetOpen, orderIndex, moving,
       strategyOptions, totalCredit, checkedInToday, removeName, baseUrlText, runningText,
-      fmt, time, ago, sessionText, callText, callClass, activeModelCooldowns, cooldownRemaining, cooldownOpenUid, toggleCooldowns, resetModelCooldown, start, stop, toggleKey, copyKey, copyUrl, webLogin, pasteLogin, toggle, checkinOne, checkinAll,
+      fmt, time, ago, sessionText, poolNote, callText, callClass, activeModelCooldowns, cooldownRemaining, cooldownOpenUid, toggleCooldowns, resetModelCooldown, start, stop, toggleKey, copyKey, copyUrl, webLogin, pasteLogin, toggle, checkinOne, checkinAll,
       refreshAllPoints, pointsBusy, askRemove, removeConfirmed, saveConfig, loadModels, loadLogs, clearLogs,
       openOrder, moveAccount, removeFromSheet,
     };
