@@ -65,17 +65,41 @@ function log(level, message) {
   });
 }
 
+// ── 提供商注册（宿主 1.0.7 起清单不再声明 contributes.providers） ──
+
+/** 提供商局部 ID；宿主落库后全局 ID 为 plugin:<插件ID>:<此值>，与旧版清单声明一致。 */
+const PROVIDER_ID = 'teleai-local';
+const PROVIDER_NAME = '星辰网关（插件内置）';
+
+/**
+ * 把本机网关注册为宿主可用的 OpenAI 兼容提供商。
+ * 旧版宿主没有 host.providers.register，调用失败只记日志，不影响网关启停。
+ */
+function registerProvider(port) {
+  return hostCall('host.providers.register', {
+    providerId: PROVIDER_ID,
+    name: PROVIDER_NAME,
+    format: 'openai',
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+  }).catch((e) => {
+    log('info', `提供商注册跳过：${e.message}`);
+    return null;
+  });
+}
+
 // ── 网关启停（保存配置后重启共用） ─────────────────────────────
 
 // 用户主动停止后置位：hooks 不再自动拉起，需 tools.start / 保存配置 / 重启进程才恢复。
 let stoppedByUser = false;
 
-function startGateway() {
+async function startGateway() {
   const cfg = config.read();
   // 局域网模式强制令牌：复用星辰 API Key（0.0.0.0 上同机其他应用都能连，须凭 key 访问）
   gateway.setApiKeys(cfg.lanMode && cfg.apiKey ? [cfg.apiKey] : []);
   const host = cfg.lanMode ? '0.0.0.0' : '127.0.0.1';
-  return gateway.start(cfg.port || 8927, cfg.lanMode && cfg.apiKey ? [cfg.apiKey] : [], host);
+  const result = await gateway.start(cfg.port || 8927, cfg.lanMode && cfg.apiKey ? [cfg.apiKey] : [], host);
+  await registerProvider(result.port);
+  return result;
 }
 
 async function restartGateway() {
@@ -119,6 +143,7 @@ const handlers = {
     gateway.setApiKeys(cfg.lanMode && cfg.apiKey ? [cfg.apiKey] : []);
     const host = cfg.lanMode ? '0.0.0.0' : '127.0.0.1';
     const result = await gateway.start(port, cfg.lanMode && cfg.apiKey ? [cfg.apiKey] : [], host);
+    await registerProvider(result.port);
     return {
       ok: true,
       port: result.port,
@@ -367,6 +392,8 @@ process.on('unhandledRejection', (reason) => {
 try {
   const cfg = config.read();
   log('info', `插件进程启动，网关端口 ${cfg.port || 8927}，自动启动 ${cfg.autoStart !== false ? '开' : '关'}`);
+  // 先注册提供商，使条目在网关启动前就出现在设置里；重复注册只刷新路由字段。
+  registerProvider(gateway.port() || cfg.port || 8927);
   if (cfg.autoStart !== false) {
     startGateway().catch((e) => log('error', `网关自动启动失败：${e.message}`));
   }

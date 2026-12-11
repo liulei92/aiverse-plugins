@@ -6,7 +6,7 @@
     "default": "TeleAI Image Gateway",
     "zh-CN": "星辰文生图网关"
   },
-  "version": "1.1.0",
+  "version": "1.1.1",
   "publisher": "liulei92",
   "repository": "https://github.com/liulei92/aiverse-plugins",
   "description": {
@@ -24,21 +24,6 @@
     "resident": true
   },
   "contributes": {
-    "providers": [
-      {
-        "id": "teleai-local",
-        "name": {
-          "default": "TeleAI Gateway (Plugin)",
-          "zh-CN": "星辰网关（插件内置）"
-        },
-        "description": {
-          "default": "Gateway served by this plugin on 127.0.0.1. Configure and start it from the plugin page.",
-          "zh-CN": "由本插件自身提供的网关，监听本机回环地址。在插件页面配置并启动。"
-        },
-        "format": "openai",
-        "baseUrl": "http://127.0.0.1:8927/v1"
-      }
-    ],
     "tools": [
       {
         "id": "status",
