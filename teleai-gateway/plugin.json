@@ -6,7 +6,7 @@
     "default": "TeleAI Image Gateway",
     "zh-CN": "星辰文生图网关"
   },
-  "version": "1.0.2",
+  "version": "1.1.0",
   "publisher": "liulei92",
   "repository": "https://github.com/liulei92/aiverse-plugins",
   "description": {
@@ -78,6 +78,19 @@
         },
         "inputSchema": "schemas/empty.input.json",
         "handler": "tools.stop"
+      },
+      {
+        "id": "xingImage",
+        "title": {
+          "default": "Generate image (Xingchen)",
+          "zh-CN": "星辰文生图"
+        },
+        "description": {
+          "default": "Generate images via TeleAI MaaS Xing-Image2.0. Before calling, confirm with the user: size/aspect ratio (1:1, 9:16, 16:9, 4:3, 3:4, etc.), quality (lowres/midres/highres/normal), and count (1-4); fall back to defaults (1024x1024, normal, 1) only when unspecified. OpenAI images/generations compatible: prompt, n, size, quality, response_format.",
+          "zh-CN": "调用星辰 MaaS Xing-Image2.0 生成图片。调用前先向用户确认：尺寸/比例（1:1、9:16、16:9、4:3、3:4 等）、质量（lowres/midres/highres/normal）、张数（1-4），用户未指定再用默认（1024x1024、normal、1 张）。兼容 OpenAI images/generations：prompt、n、size、quality、response_format。"
+        },
+        "inputSchema": "schemas/xingImage.input.json",
+        "handler": "tools.xingImage"
       }
     ],
     "hooks": [

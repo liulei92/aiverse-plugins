@@ -133,6 +133,49 @@ const handlers = {
     return { ok: true, stopped: result.stopped };
   },
 
+  // ── 星辰文生图工具（Agent 可调用）──
+
+  'tools.xingImage': async (args) => {
+    const a = args || {};
+    const prompt = String(a.prompt || '').trim();
+    if (!prompt) throw new Error('prompt 不能为空');
+
+    const n = Math.max(1, Math.min(4, Number(a.n) || 1));
+    const size = String(a.size || '1024x1024');
+    const quality = ['lowres', 'midres', 'highres', 'normal'].includes(a.quality) ? a.quality : 'normal';
+    const fmt = ['url', 'b64_json'].includes(a.response_format) ? a.response_format : 'url';
+
+    const cfg = config.read();
+    const opts = {
+      n,
+      quality,
+      resolutionRatio: teleai.sizeToRatio(size),
+      apiKey: cfg.apiKey || '',
+      appId: cfg.appId || '',
+      deviceUuid: cfg.deviceUuid || '',
+    };
+
+    logger.info(`tools.generate_image n=${n} size=${size} quality=${quality} fmt=${fmt} prompt=${prompt.slice(0, 40)}`);
+
+    try {
+      const imgs = await teleai.generateImage(prompt, opts);
+      const data = [];
+      for (const img of imgs) {
+        if (fmt === 'b64_json') {
+          const bin = await teleai.downloadImage(img.url);
+          data.push({ b64_json: bin.toString('base64'), revised_prompt: img.revised_prompt });
+        } else {
+          data.push({ url: gateway.toProxyUrl(img.url), revised_prompt: img.revised_prompt });
+        }
+      }
+      logger.info(`生图成功 ×${data.length}（${fmt}）`);
+      return { created: Math.floor(Date.now() / 1000), data };
+    } catch (e) {
+      logger.error(`生图失败：${e.message}`);
+      throw e;
+    }
+  },
+
   // ── 钩子（插件清单声明的生命周期入口）──
 
   // app.started：宿主启动即拉起本插件进程；网关启动交给进程启动逻辑的 autoStart，
