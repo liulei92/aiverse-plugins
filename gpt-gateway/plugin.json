@@ -6,7 +6,7 @@
     "default": "GPT Gateway",
     "zh-CN": "GPT 网关"
   },
-  "version": "1.0.6",
+  "version": "1.0.7",
   "publisher": "liulei92",
   "repository": "https://github.com/liulei92/aiverse-plugins",
   "description": {
@@ -24,21 +24,6 @@
     "resident": true
   },
   "contributes": {
-    "providers": [
-      {
-        "id": "aigateway-local",
-        "name": {
-          "default": "GPT Gateway (Plugin)",
-          "zh-CN": "GPT 网关（插件内置）"
-        },
-        "description": {
-          "default": "Gateway served by this plugin on 127.0.0.1. Configure and start it from the plugin page.",
-          "zh-CN": "由本插件自身提供的网关，监听本机回环地址。在插件页面配置并启动。"
-        },
-        "format": "openai",
-        "baseUrl": "http://127.0.0.1:8917/v1"
-      }
-    ],
     "tools": [
       {
         "id": "status",
