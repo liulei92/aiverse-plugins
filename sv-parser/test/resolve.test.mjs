@@ -61,6 +61,28 @@ test('认不出的域名报 LINK_UNSUPPORTED', async () => {
   );
 });
 
+test('抖音主页链接不会被当成单作品放行', async () => {
+  await assert.rejects(
+    resolve('https://www.douyin.com/user/MS4wLjABAAAA_test', { platform: 'douyin' }, makeCtx()),
+    (error) => {
+      assert.equal(error.code, 'LINK_UNSUPPORTED');
+      assert.match(error.message, /douyin_home/);
+      return true;
+    }
+  );
+});
+
+test('主页短链被手工指定时放行，不再报平台不一致', async () => {
+  // v.douyin.com 短链识别阶段分不出主页还是单作品，不能拦住用户的明确选择。
+  await assert.rejects(
+    resolve('https://v.douyin.com/XMjD-7WExwk/', { platform: 'douyin_home' }, makeCtx()),
+    (error) => {
+      assert.notEqual(error.code, 'LINK_UNSUPPORTED');
+      return true;
+    }
+  );
+});
+
 test('非 B 站链接传 page 会被标注忽略', async () => {
   const result = await resolve('https://v.douyin.com/XMjD-7WExwk/', { page: 2 }, makeCtx()).catch((error) => error);
   // 抖音假响应会 PARSE_FAILED，但 degraded 已在抛错前生成；这里验证不因 page 提前报错

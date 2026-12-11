@@ -14,7 +14,9 @@ const SETTINGS_DEFAULTS = {
   tip: true,
   share: false,
   sizeHint: false,
-  quality: 'highest'
+  quality: 'highest',
+  // 抖音站内登录页地址会随版本变，给个能改的默认值而不是写死在代码里。
+  douyinLoginUrl: 'https://live.douyin.com/'
 };
 
 function withDefaults(settings) {
@@ -84,6 +86,7 @@ async function status(ctx) {
         id: platform.id,
         name: platform.name,
         shortName: platform.shortName,
+        implemented: platform.implemented !== false,
         credentialKey: platform.credentialKey,
         credentialHint: platform.credentialHint,
         credential: credentialKeys.has(credentialKey(platform.id)) ? 'configured' : 'missing',

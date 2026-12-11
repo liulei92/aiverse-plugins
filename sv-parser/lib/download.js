@@ -35,18 +35,34 @@ function sanitizeFilename(title, fallback = 'svp') {
 /**
  * 批量命名：单条用「名称.后缀」，图集用「名称_1.jpg」，多段视频用「名称_part1.mp4」。
  * 返回 [{ mediaIndex, name }]，下标与 resource.media 对齐。
+ * 条目自带 title（抖音主页每个作品一组）时按组命名，组内多文件的序号从 1 重新数，
+ * 不把全局 segment（作品号×100+文件号）拼进文件名。
  */
 function planNames(resource) {
-  const base = sanitizeFilename(resource.title, resource.platform || 'svp');
+  const fallback = resource.platform || 'svp';
   const media = resource.media || [];
   const images = media.filter((item) => item.role === 'image').length;
   const videos = media.filter((item) => item.role === 'video').length;
 
+  const groupTotal = new Map();
+  for (const item of media) {
+    if (!item.title) continue;
+    groupTotal.set(item.title, (groupTotal.get(item.title) || 0) + 1);
+  }
+  const groupSeen = new Map();
+
   const used = new Set();
   return media.map((item, index) => {
+    const base = sanitizeFilename(item.title || resource.title, fallback);
     const ext = extFromMime(item.mime) || (item.role === 'video' ? '.mp4' : item.role === 'image' ? '.jpg' : '');
+    const groupSize = item.title ? groupTotal.get(item.title) || 0 : 0;
     let name;
-    if (item.role === 'image' && images > 1) name = `${base}_${item.segment}${ext}`;
+    if (groupSize > 1) {
+      const seq = (groupSeen.get(item.title) || 0) + 1;
+      groupSeen.set(item.title, seq);
+      name = `${base}_${seq}${ext}`;
+    } else if (groupSize === 1) name = `${base}${ext}`;
+    else if (item.role === 'image' && images > 1) name = `${base}_${item.segment}${ext}`;
     else if (item.role === 'video' && videos > 1) name = `${base}_part${item.segment}${ext}`;
     else if (item.role === 'audio') name = `${base}_audio${ext}`;
     else name = `${base}${ext}`;

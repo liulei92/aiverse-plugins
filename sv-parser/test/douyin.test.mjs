@@ -150,6 +150,18 @@ test('短链先跟随再取 id', async () => {
   assert.equal(result.resource.kind, 'video');
 });
 
+test('短链落到主页时提示改用抖音主页平台', async () => {
+  const { ctx } = makeCtx({ detail: videoDetail, short: 'https://www.douyin.com/user/MS4wLjABAAAA_test' });
+  await assert.rejects(
+    () => resolve({ url: 'https://v.douyin.com/XMjD-7WExwk/' }, ctx),
+    (error) => {
+      assert.equal(error.code, 'LINK_UNSUPPORTED');
+      assert.match(error.message, /抖音主页/);
+      return true;
+    }
+  );
+});
+
 test('extractAwemeId 覆盖各种链接形态', () => {
   assert.equal(extractAwemeId('https://www.douyin.com/video/7712700487874785482'), '7712700487874785482');
   assert.equal(extractAwemeId('https://www.iesdouyin.com/share/note/7715575938025577637/?x=1'), '7715575938025577637');

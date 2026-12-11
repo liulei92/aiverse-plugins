@@ -50,6 +50,10 @@
   .link-input::placeholder { color: var(--aicode-subtle-text); }
 
   .segmented { display: flex; height: 42px; padding: 3px; border-radius: 12px; background: var(--aicode-surface-variant); margin-top: 12px; }
+  /* 平台名长短不一，等分会把四个字的标签挤成两行；改为按内容排，装不下横向滑动。 */
+  .segmented.platform { overflow-x: auto; justify-content: flex-start; scrollbar-width: none; }
+  .segmented.platform::-webkit-scrollbar { display: none; }
+  .segmented.platform span { flex: 0 0 auto; padding: 0 12px; white-space: nowrap; }
   .segmented span {
     flex: 1; display: flex; align-items: center; justify-content: center;
     border-radius: 9px; color: var(--aicode-on-surface-variant);
@@ -66,6 +70,33 @@
 
   .line { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 16px; min-height: 44px; }
   .line + .line { border-top: 1px solid var(--aicode-subtle-border); }
+  /* 子行附在属主行下方，分隔线不能只靠 .line + .line，否则顺序一变就丢线。 */
+  .aicode-card > .line, .aicode-card > .sub-line { border-top: 1px solid var(--aicode-subtle-border); }
+  .aicode-card > :first-child { border-top: none; }
+  .sub-line {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 7px 16px 8px 28px; border-top-style: dashed;
+    font-size: calc(12px * var(--aicode-font-scale)); color: var(--aicode-on-surface-variant);
+  }
+  .sub-key { white-space: nowrap; }
+  .sub-value {
+    font-family: var(--aicode-font-mono); max-width: 180px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .sub-line.bad { color: var(--aicode-error); }
+  .sub-msg { word-break: break-all; }
+  .line-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; }
+  .line-name { white-space: nowrap; }
+  .tag-unverified {
+    font-style: normal; margin-left: 6px;
+    font-size: calc(11px * var(--aicode-font-scale)); color: var(--aicode-on-surface-variant);
+  }
+  .inline-action {
+    border: none; border-radius: 6px; padding: 4px 10px;
+    background: var(--aicode-surface-variant); color: var(--aicode-on-surface);
+    font: inherit; font-size: calc(12px * var(--aicode-font-scale)); cursor: pointer;
+  }
+  .inline-action:disabled { opacity: .5; cursor: default; }
   .line-key { color: var(--aicode-on-surface-variant); }
   .line-value { font-family: var(--aicode-font-mono); font-size: calc(13px * var(--aicode-font-scale)); }
 
@@ -143,7 +174,7 @@
       <div class="aicode-card">
         <div class="block">
           <textarea class="link-input" v-model="link" placeholder="粘贴分享文案或链接"></textarea>
-          <div class="segmented">
+          <div class="segmented platform">
             <span v-for="option in platformOptions" :key="option.value"
                   :class="{ on: platform === option.value }"
                   @click="platform = option.value">{{ option.label }}</span>
@@ -216,14 +247,27 @@
       <section>
         <div class="group-title">平台凭据</div>
         <div class="aicode-card">
-          <div class="line" v-for="item in status.platforms" :key="item.id" @click="openCredential(item)">
-            <span>{{ item.name }}</span>
-            <span class="aicode-badge" v-if="item.cooldown">冷却 {{ item.cooldown }}s</span>
-            <span class="aicode-badge" v-else-if="item.verified === false">未验证</span>
-            <span class="aicode-badge" v-else>{{ item.credential === 'configured' ? '已配置' : '未配置' }}</span>
-          </div>
+          <template v-for="item in status.platforms" :key="item.id">
+            <div class="line" @click="openCredential(item)">
+              <span class="line-name">{{ item.name }}<i class="tag-unverified" v-if="item.verified === false">未验证</i></span>
+              <span class="line-actions">
+                <span class="aicode-badge" v-if="item.cooldown">冷却 {{ item.cooldown }}s</span>
+                <button v-if="item.id === 'douyin_home'" class="inline-action" :disabled="loginBusy"
+                        @click.stop="loginDouyin">{{ loginBusy ? '登录…' : '登录' }}</button>
+                <span class="aicode-badge" v-if="!item.cooldown">{{ item.credential === 'configured' ? '已配置' : '未配置' }}</span>
+              </span>
+            </div>
+            <template v-if="item.id === 'douyin_home'">
+              <div class="sub-line" @click="openLoginUrl">
+                <span class="sub-key">登录地址</span>
+                <span class="sub-value">{{ settings.douyinLoginUrl || '—' }}</span>
+              </div>
+              <div class="sub-line bad" v-if="loginError"><span class="sub-msg">{{ loginError }}</span></div>
+              <div class="sub-line" v-else-if="loginNotice"><span class="sub-msg">{{ loginNotice }}</span></div>
+            </template>
+          </template>
         </div>
-        <p class="hint">点平台可录入 Cookie；凭据存宿主加密存储，页面不回显原文。</p>
+        <p class="hint">点平台名可手工粘贴 Cookie（浏览器 F12 里复制整段）；点「登录」则在应用内登录，<strong>请在 100 秒内完成登录并点右上角「保存」</strong>，提前退出或超时都拿不到 Cookie。</p>
       </section>
 
       <section>
@@ -309,6 +353,18 @@
     </div>
   </div>
 
+  <div class="sheet-mask" v-if="urlSheet.open" @click.self="urlSheet.open = false">
+    <div class="sheet">
+      <h2>抖音登录页地址</h2>
+      <p class="hint" style="padding:0;margin:0 0 10px">打开后不是登录界面就改这里；必须是 douyin.com 或其子域。保存后重新点「登录」。</p>
+      <input class="sheet-input" type="text" v-model="urlSheet.value" placeholder="https://live.douyin.com/">
+      <div class="sheet-actions">
+        <button class="ghost" @click="urlSheet.open = false">取消</button>
+        <button class="primary" :disabled="urlSheet.saving" @click="saveLoginUrl">保存</button>
+      </div>
+    </div>
+  </div>
+
   <div class="sheet-mask" v-if="sheet.open" @click.self="closeCredential">
     <div class="sheet">
       <h2>{{ sheet.name }} Cookie</h2>
@@ -338,7 +394,11 @@
         result: null,
         jobs: [],
         status: { plugin: {}, download: {}, jobs: {}, platforms: [] },
-        settings: { concurrency: 3, tip: true, share: false, sizeHint: false, quality: 'highest' },
+        loginBusy: false,
+        loginNotice: '',
+        loginError: '',
+        settings: { concurrency: 3, tip: true, share: false, sizeHint: false, quality: 'highest', douyinLoginUrl: '' },
+        urlSheet: { open: false, value: '', saving: false },
         qualityOptions: [
           { value: 'highest', label: '最高' },
           { value: '720p', label: '720p' },
@@ -355,6 +415,8 @@
       platformOptions: function () {
         var list = [{ value: 'auto', label: '自动' }];
         (this.status.platforms || []).forEach(function (item) {
+          // 入口只列已接通的平台；未实现的（如抖音主页批量）仍留在凭据区供录入 Cookie。
+          if (item.implemented === false) return;
           list.push({ value: item.id, label: item.shortName || item.name });
         });
         return list;
@@ -549,6 +611,38 @@
           this.error = this.describeError(error);
         } finally {
           this.sheet.saving = false;
+        }
+      },
+      loginDouyin: async function () {
+        this.loginBusy = true;
+        this.loginNotice = '';
+        this.loginError = '';
+        try {
+          var data = await aicode.invoke('ui.loginDouyin', {});
+          this.loginNotice = '已保存抖音登录 Cookie（' + data.cookies + ' 个），凭据状态已刷新';
+          await this.loadStatus();
+        } catch (error) {
+          this.loginError = this.describeError(error);
+        } finally {
+          this.loginBusy = false;
+        }
+      },
+      openLoginUrl: function () {
+        this.urlSheet.value = this.settings.douyinLoginUrl || '';
+        this.urlSheet.open = true;
+      },
+      saveLoginUrl: async function () {
+        this.urlSheet.saving = true;
+        try {
+          var data = await aicode.invoke('ui.saveSettings', { douyinLoginUrl: this.urlSheet.value.trim() });
+          this.settings = data.settings;
+          this.urlSheet.open = false;
+          this.loginError = '';
+          this.loginNotice = '登录地址已保存，重新点「登录」生效';
+        } catch (error) {
+          this.loginError = this.describeError(error);
+        } finally {
+          this.urlSheet.saving = false;
         }
       },
       refreshJobs: async function () {

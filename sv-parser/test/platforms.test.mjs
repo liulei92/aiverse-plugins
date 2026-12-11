@@ -13,9 +13,11 @@ const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { PLATFORMS, IDS, detectPlatform } = require('../lib/platforms/index.js');
 
-test('schema 的平台枚举与清单一致', () => {
+test('schema 的平台枚举与已接通平台一致', () => {
   const schema = JSON.parse(fs.readFileSync(path.join(ROOT, 'schemas', 'svp_parse.input.json'), 'utf8'));
-  assert.deepEqual(schema.properties.platform.enum, ['auto', ...IDS]);
+  // 枚举只列 implemented 的平台；未接通但保留代码的（抖音主页批量）不得出现在模型可选面里。
+  const implementedIds = PLATFORMS.filter((platform) => platform.implemented).map((platform) => platform.id);
+  assert.deepEqual(schema.properties.platform.enum, ['auto', ...implementedIds]);
 });
 
 test('已实现平台都有对应的模块文件', () => {
@@ -44,6 +46,15 @@ test('域名识别覆盖各家且不误判', () => {
   assert.equal(detectPlatform('https://www.bilibili.com/video/BV1xx411c7mD'), 'bilibili');
   assert.equal(detectPlatform('https://weibo.com/tv/show/1042142:0'), 'weibo');
   assert.equal(detectPlatform('https://t.cn/ABCDEF'), 'weibo');
+  // 同域名下靠路径区分：主页批量与单作品不能互抢。
+  assert.equal(detectPlatform('https://www.douyin.com/user/MS4wLjABAAAAxyz'), 'douyin_home');
+  assert.equal(detectPlatform('https://www.douyin.com/video/7712700487874785482'), 'douyin');
+  assert.equal(detectPlatform('https://www.douyin.com/user/'), 'douyin_home');
+  // 路径与域名一样归一小写，/User/ 不能漏分流。
+  assert.equal(detectPlatform('https://www.douyin.com/User/MS4wLjABAAAAxyz'), 'douyin_home');
+  // 分享长链走 iesdouyin 域，/share/user/ 也是主页；/share/video/ 仍是单作品。
+  assert.equal(detectPlatform('https://www.iesdouyin.com/share/user/MS4wLjABAAAAxyz'), 'douyin_home');
+  assert.equal(detectPlatform('https://www.iesdouyin.com/share/video/7712700487874785482/'), 'douyin');
   assert.equal(detectPlatform('https://example.com/a'), null);
   assert.equal(detectPlatform('not a url'), null);
 });

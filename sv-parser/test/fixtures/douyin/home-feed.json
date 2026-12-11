@@ -1,0 +1,36 @@
+{
+  "status_code": 0,
+  "aweme_list": [
+    {
+      "aweme_id": "7400000000000000001",
+      "desc": "第一条 海边风景 #旅行",
+      "author": { "nickname": "测试作者" },
+      "video": {
+        "play_addr": {
+          "url_list": [
+            "http://v3-web.douyinvod.com/aaa/video.mp4?token=abc",
+            "https://v3-web.douyinvod.com/bbb/video.mp4?token=def"
+          ]
+        },
+        "cover": { "url_list": ["https://p3-sign.douyinpic.com/cover1.jpeg"] }
+      }
+    },
+    {
+      "aweme_id": "7400000000000000002",
+      "desc": "",
+      "author": { "nickname": "测试作者" },
+      "images": [
+        { "url_list": ["https://p3-sign.douyinpic.com/img1.webp"] },
+        { "url_list": ["https://p3-sign.douyinpic.com/img2.jpeg"] },
+        { "url_list": [] }
+      ],
+      "video": { "play_addr": { "url_list": [] } }
+    },
+    {
+      "aweme_id": "7400000000000000003",
+      "desc": "第三条 没有直链",
+      "author": { "nickname": "测试作者" },
+      "video": { "play_addr": { "url_list": [] } }
+    }
+  ]
+}

@@ -176,9 +176,12 @@ async function main() {
       const status = await plugin.invoke('tools.svp_status');
       assert.equal(status.mode, 'local');
       assert.equal(status.plugin.id, PLUGIN_ID);
-      assert.equal(status.platforms.length, 4);
+      assert.equal(status.platforms.length, 5);
       const byId = Object.fromEntries(status.platforms.map((p) => [p.id, p.credential]));
-      assert.deepEqual(byId, { douyin: 'missing', xiaohongshu: 'missing', bilibili: 'configured', weibo: 'missing' });
+      assert.deepEqual(byId, {
+        douyin: 'missing', douyin_home: 'missing', xiaohongshu: 'missing',
+        bilibili: 'configured', weibo: 'missing'
+      });
       assert.equal(status.download.dir, 'download');
       assert.equal(status.download.exists, true);
       assert.equal(status.jobs.total, 0);
@@ -210,7 +213,7 @@ async function main() {
     const plugin = await new PluginProcess(brokenHost).start();
     try {
       const status = await plugin.invoke('tools.svp_status');
-      assert.deepEqual(status.platforms.map((p) => p.credential), ['missing', 'missing', 'missing', 'missing']);
+      assert.deepEqual(status.platforms.map((p) => p.credential), ['missing', 'missing', 'missing', 'missing', 'missing']);
     } finally {
       plugin.stop();
     }
@@ -286,13 +289,88 @@ async function main() {
     }
   });
 
+  await test('抖音登录：整串 Cookie 存进密钥库', async () => {
+    const saved = [];
+    const loginParams = [];
+    const host = {
+      ...workingHost,
+      'host.webview.login': (params) => { loginParams.push(params); return { cookies: { ttwid: '1', msToken: '2' } }; },
+      'host.secrets.set': (params) => { saved.push(params); return { ok: true }; }
+    };
+    const plugin = await new PluginProcess(host).start();
+    try {
+      const result = await plugin.invokeVia('ui.invoke', 'ui.loginDouyin', {});
+      assert.deepEqual(result, {
+        platform: 'douyin_home', credential: 'configured', cookies: 2,
+        loginUrl: 'https://live.douyin.com/'
+      });
+      assert.equal(saved.length, 1);
+      assert.equal(saved[0].key, 'sv.credential.douyin_home');
+      assert.equal(saved[0].value, 'ttwid=1; msToken=2', '整串 Cookie 原样拼存，只存单个键会失效');
+      // 登录页超时必须小于宿主给页面动作的 120s，否则用户登录完了页面那边已经报错。
+      assert.equal(loginParams[0].timeoutMs, 100000);
+    } finally {
+      plugin.stop();
+    }
+  });
+
+  await test('抖音登录取消与空 Cookie 的分支', async () => {
+    const cancelHost = {
+      ...workingHost,
+      'host.webview.login': () => {
+        const error = new Error('用户取消');
+        error.code = 'CANCELLED';
+        throw error;
+      }
+    };
+    const plugin = await new PluginProcess(cancelHost).start();
+    try {
+      await rejectWith(plugin.invokeVia('ui.invoke', 'ui.loginDouyin', {}), 'CANCELLED');
+    } finally {
+      plugin.stop();
+    }
+
+    const emptyHost = { ...workingHost, 'host.webview.login': () => ({ cookies: {} }) };
+    const plugin2 = await new PluginProcess(emptyHost).start();
+    try {
+      await rejectWith(plugin2.invokeVia('ui.invoke', 'ui.loginDouyin', {}), 'NEED_CREDENTIAL');
+    } finally {
+      plugin2.stop();
+    }
+  });
+
+  await test('登录地址可配置，域名不合法直接拒', async () => {
+    const asked = [];
+    const host = {
+      ...workingHost,
+      'host.fs.read': () => ({ content: JSON.stringify({ douyinLoginUrl: 'https://sso.douyin.com/login/' }) }),
+      'host.webview.login': (params) => { asked.push(params.loginUrl); return { cookies: { ttwid: '1' } }; },
+      'host.secrets.set': () => ({ ok: true })
+    };
+    const plugin = await new PluginProcess(host).start();
+    try {
+      const saved = await plugin.invokeVia('ui.invoke', 'ui.saveSettings', { douyinLoginUrl: 'https://www.douyin.com/user/self' });
+      assert.equal(saved.settings.douyinLoginUrl, 'https://www.douyin.com/user/self');
+
+      const result = await plugin.invokeVia('ui.invoke', 'ui.loginDouyin', {});
+      assert.equal(result.loginUrl, 'https://sso.douyin.com/login/', '登录用设置里已存的值，不是本次刚改的');
+      assert.deepEqual(asked, ['https://sso.douyin.com/login/']);
+
+      await rejectWith(plugin.invokeVia('ui.invoke', 'ui.saveSettings', { douyinLoginUrl: 'https://example.com/login' }), 'PARAM_INVALID');
+      await rejectWith(plugin.invokeVia('ui.invoke', 'ui.saveSettings', { douyinLoginUrl: 'javascript:alert(1)' }), 'PARAM_INVALID');
+      await rejectWith(plugin.invokeVia('ui.invoke', 'ui.saveSettings', { douyinLoginUrl: 'not a url' }), 'PARAM_INVALID');
+    } finally {
+      plugin.stop();
+    }
+  });
+
   await test('非 JSON 行被丢弃且进程存活', async () => {
     const plugin = await new PluginProcess(workingHost).start();
     try {
       plugin.sendRaw('this is not json');
       plugin.sendRaw('{"half":');
       const status = await plugin.invoke('tools.svp_status');
-      assert.equal(status.platforms.length, 4);
+      assert.equal(status.platforms.length, 5);
     } finally {
       plugin.stop();
     }

@@ -18,9 +18,10 @@ function hasHeader(headers, name) {
 /**
  * 媒体项：每个条目自带请求头，下载时原样使用。
  * UA 在这里兜底补上——B 站 CDN 缺浏览器 UA 恒 403，漏了会让整条下载链失败。
+ * title 只在批量场景用（抖音主页每个作品一个名字），单资源为空时回落到资源标题。
  */
 function createMediaItem(input = {}) {
-  const { url, headers = {}, mime = '', role = 'video', segment = 1, candidates = [] } = input;
+  const { url, headers = {}, mime = '', role = 'video', segment = 1, candidates = [], title = '' } = input;
 
   if (typeof url !== 'string' || !/^https?:\/\//.test(url)) {
     throw fail(CODES.PARSE_FAILED, `媒体地址无效: ${String(url).slice(0, 80)}`);
@@ -43,6 +44,7 @@ function createMediaItem(input = {}) {
     mime: typeof mime === 'string' ? mime : '',
     role,
     segment,
+    title: typeof title === 'string' ? title : '',
     candidates: candidates
       .filter((item) => item && typeof item.url === 'string' && /^https?:\/\//.test(item.url))
       .map((item) => ({ url: item.url, mime: item.mime || '', note: item.note || '' }))

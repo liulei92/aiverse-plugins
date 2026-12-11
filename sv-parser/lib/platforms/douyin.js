@@ -193,6 +193,10 @@ async function resolve({ url }, ctx) {
     const followed = await http.follow(target, { headers: requestHeaders, timeoutMs: 15000, maxRedirects: 5 });
     target = followed.url;
     awemeId = extractAwemeId(target);
+    // 主页分享也常是 v.douyin.com 短链，落点能看出是主页，直接指路而不是报「找不到 id」。
+    if (!awemeId && /\/user\//i.test(target)) {
+      throw fail(CODES.LINK_UNSUPPORTED, '这是抖音主页链接，主页批量解析暂不支持；要存单个作品请粘该作品本身的分享链接');
+    }
   }
   if (!awemeId) throw fail(CODES.LINK_UNSUPPORTED, '没能从链接里找到作品 id');
 

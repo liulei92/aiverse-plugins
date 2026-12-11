@@ -16,6 +16,24 @@ const PLATFORMS = [
     verified: true
   },
   {
+    id: 'douyin_home',
+    name: '抖音主页批量',
+    shortName: '抖音主页',
+    hosts: ['douyin.com', 'iesdouyin.com'],
+    // 与 douyin 同域名族，靠路径区分：/user/ 与分享长链的 /share/user/ 才是主页，其余仍按单作品。
+    pathPrefixes: ['/user/', '/share/user/'],
+    // v.douyin.com 这类分享短链在识别阶段看不出落点是主页还是单作品，
+    // 允许用户手工指定本平台后放行，由解析层跟随后再判。
+    acceptsHostsOf: 'douyin',
+    // 入口暂摘：feed 接口要 `a_bogus` 签名，而 share/user 与 www/user 页面返的是 JSVMP 反爬挑战页，
+    // 本插件按设计无 JS 引擎，拿不到完整登录 Cookie 也解不出作品。解析层与登录链路保留，改回 true 即可恢复。
+    implemented: false,
+    unavailableReason: '抖音主页 feed 需要接口签名（a_bogus），页面又是 JSVMP 反爬挑战，本插件没有 JS 引擎跟不了',
+    credentialKey: 'Cookie',
+    credentialHint: '主页批量必须登录：粘贴浏览器里 douyin.com 的整段 Cookie（含 ttwid、msToken），单个 SESSDATA 不够。当前因接口签名不可用，凭据录入保留。',
+    verified: false
+  },
+  {
     id: 'xiaohongshu',
     name: '小红书',
     shortName: '小红书',
@@ -56,16 +74,31 @@ function hostMatches(host, suffix) {
 }
 
 function detectPlatform(url) {
-  let host;
+  let parsed;
   try {
-    host = new URL(url).hostname.toLowerCase();
+    parsed = new URL(url);
   } catch {
     return null;
   }
-  for (const platform of PLATFORMS) {
-    if (platform.hosts.some((suffix) => hostMatches(host, suffix))) return platform.id;
-  }
-  return null;
+  const host = parsed.hostname.toLowerCase();
+  // 路径与域名口径一致，都先归一小写；否则 /User/ 这类链接会漏分流到单作品。
+  const path = (parsed.pathname || '').toLowerCase();
+  const candidates = PLATFORMS.filter((platform) =>
+    platform.hosts.some((suffix) => hostMatches(host, suffix))
+  );
+  if (candidates.length === 0) return null;
+
+  // 同一域名下可能挂着不同入口（抖音主页 /user/ 与单作品），带路径前缀的先匹配。
+  const byPath = candidates.find((platform) =>
+    Array.isArray(platform.pathPrefixes)
+    && platform.pathPrefixes.some((prefix) => path.startsWith(prefix))
+  );
+  if (byPath) return byPath.id;
+
+  const plain = candidates.find((platform) =>
+    !Array.isArray(platform.pathPrefixes) || platform.pathPrefixes.length === 0
+  );
+  return plain ? plain.id : null;
 }
 
 function platformById(id) {

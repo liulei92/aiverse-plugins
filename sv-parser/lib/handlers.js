@@ -5,10 +5,12 @@ const { requireString, optionalString, optionalInteger, optionalEnum } = require
 const { status, readSettings, writeSettings, withDefaults, DEFAULT_DOWNLOAD_DIR, credentialKey } = require('./status');
 const { parseAndStore } = require('./parse');
 const { planNames, probeSize, formatSize } = require('./download');
+const { LOGIN_URL: DOUYIN_LOGIN_URL, LOGIN_TARGET_DOMAIN: DOUYIN_TARGET_DOMAIN } = require('./platforms/douyin_home');
 
-const { IDS } = require('./platforms');
+const { IDS, IMPLEMENTED } = require('./platforms');
 
-const PLATFORM_VALUES = ['auto', ...IDS];
+// 解析可选面与 schema 保持一致（只列已接通平台）；凭据录入保留全部平台，未接通的也要能存 Cookie。
+const PLATFORM_VALUES = ['auto', ...IDS.filter((id) => IMPLEMENTED.has(id))];
 const CREDENTIAL_PLATFORMS = [...IDS];
 const QUALITY_VALUES = ['highest', '720p', '480p'];
 
@@ -90,6 +92,72 @@ async function parseForPage(args, ctx) {
   };
 }
 
+// 宿主 host.webview.login 会校验 loginUrl 的 host 必须等于 targetDomain 或其子域，这里提前拦住给可读错误。
+const DOUYIN_HOST_RE = /^(?:[\w-]+\.)*douyin\.com$/;
+
+function normalizeLoginUrl(value) {
+  const text = String(value || '').trim();
+  let parsed;
+  try {
+    parsed = new URL(text);
+  } catch {
+    throw fail(CODES.PARAM_INVALID, `登录地址不是合法 URL：${text.slice(0, 60)}`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw fail(CODES.PARAM_INVALID, '登录地址只支持 http / https');
+  }
+  if (!DOUYIN_HOST_RE.test(parsed.hostname)) {
+    throw fail(CODES.PARAM_INVALID, `登录地址必须是 douyin.com 或其子域，当前是 ${parsed.hostname}`);
+  }
+  return parsed.toString();
+}
+
+// 三层超时必须从小到大套：宿主给页面动作只留 120s（PluginsViewModel.kt:1047 ACTION_TIMEOUT_MS），
+// 所以登录页上限取 100s、本插件 RPC 取 115s；任何一层反过来都会让下层的结果没人接。
+const LOGIN_HOST_TIMEOUT_MS = 100000;
+const LOGIN_RPC_TIMEOUT_MS = 115000;
+
+// 宿主的域名不符 / 无 Cookie 两个分支只弹 toast 不回传错误（PluginLoginActivity.kt:229/:236），
+// 插件侧只能等到超时；把三种已知码的成因直接写进提示，免得分不清是哪种。
+const LOGIN_FAILURE_HINTS = {
+  TIMEOUT: `登录页在 ${LOGIN_HOST_TIMEOUT_MS / 1000} 秒内没收到「保存」`,
+  CANCELLED: '登录页是用返回键或关闭按钮退出的；Cookie 只在点右上角「保存」那一刻回传',
+  REQUEST_EXISTS: '已有一个登录请求在进行中，先等它结束'
+};
+
+async function loginDouyin(_args, ctx) {
+  // 抖音主页 feed 要的是整串 Cookie（ttwid、msToken、passport_csrf_token 等一整个集合），
+  // 所以不传 cookieName，整串取回后原样存进密钥库。
+  const settings = await readSettings(ctx.host).catch(() => ({}));
+  const loginUrl = normalizeLoginUrl(settings.douyinLoginUrl || DOUYIN_LOGIN_URL);
+  const result = await ctx.host.call(
+    'host.webview.login',
+    {
+      loginUrl,
+      targetDomain: DOUYIN_TARGET_DOMAIN,
+      timeoutMs: LOGIN_HOST_TIMEOUT_MS
+    },
+    // 不传第三个参数就走 rpc.js 的默认 20 秒，登录根本来不及走完就被本地判超时。
+    LOGIN_RPC_TIMEOUT_MS
+  ).catch((error) => {
+    const code = error && error.code ? error.code : CODES.PARSE_FAILED;
+    const message = error && error.message ? error.message : String(error);
+    const hint = LOGIN_FAILURE_HINTS[code];
+    throw fail(code, `抖音登录未完成（${code}）：${message}${hint ? '；' + hint : ''}`);
+  });
+
+  const cookies = result && result.cookies;
+  if (!cookies || typeof cookies !== 'object' || Object.keys(cookies).length === 0) {
+    throw fail(CODES.NEED_CREDENTIAL, '没读到抖音 Cookie，请在登录页完成登录后点「保存」');
+  }
+
+  const cookieHeader = Object.entries(cookies)
+    .map(([name, value]) => `${name}=${value}`)
+    .join('; ');
+  await ctx.host.call('host.secrets.set', { key: credentialKey('douyin_home'), value: cookieHeader });
+  return { platform: 'douyin_home', credential: 'configured', cookies: Object.keys(cookies).length, loginUrl };
+}
+
 const handlers = {
   'tools.svp_status': async (_args, ctx) => status(ctx),
 
@@ -158,6 +226,7 @@ const handlers = {
     }
     if (args.quality !== undefined) patch.quality = optionalEnum(args, 'quality', QUALITY_VALUES);
     if (args.downloadDir !== undefined) patch.downloadDir = requireString(args, 'downloadDir');
+    if (args.douyinLoginUrl !== undefined) patch.douyinLoginUrl = normalizeLoginUrl(args.douyinLoginUrl);
 
     const settings = await writeSettings(ctx.host, patch);
     if (patch.concurrency !== undefined && ctx.jobs) ctx.jobs.setConcurrency(patch.concurrency);
@@ -175,7 +244,9 @@ const handlers = {
     const platform = optionalEnum(args, 'platform', CREDENTIAL_PLATFORMS);
     await ctx.host.call('host.secrets.delete', { key: credentialKey(platform) });
     return { platform, credential: 'missing' };
-  }
+  },
+
+  'ui.loginDouyin': async (args, ctx) => loginDouyin(args, ctx)
 };
 
 module.exports = { handlers };

@@ -2,7 +2,7 @@
 
 const { CODES, fail } = require('./errors');
 const { extractUrl } = require('./http');
-const { detectPlatform, IMPLEMENTED, IDS } = require('./platforms');
+const { detectPlatform, IMPLEMENTED, IDS, platformById } = require('./platforms');
 
 async function resolve(link, options, ctx) {
   const { page } = options;
@@ -13,7 +13,11 @@ async function resolve(link, options, ctx) {
 
   const detected = detectPlatform(url);
   if (forced && detected && forced !== detected) {
-    throw fail(CODES.LINK_UNSUPPORTED, `链接属于 ${detected}，与指定的 ${forced} 不一致`);
+    // 短链分不出主页与单作品：同域名家族且用户明确选了主页平台时放行，跟随后由解析层定论。
+    const tolerant = platformById(forced);
+    if (tolerant && tolerant.acceptsHostsOf !== detected) {
+      throw fail(CODES.LINK_UNSUPPORTED, `链接属于 ${detected}，与指定的 ${forced} 不一致`);
+    }
   }
   const platform = forced || detected;
   if (!platform) throw fail(CODES.LINK_UNSUPPORTED, `识别不出平台: ${url}`);
@@ -24,7 +28,8 @@ async function resolve(link, options, ctx) {
   }
 
   if (!IMPLEMENTED.has(platform)) {
-    throw fail(CODES.NOT_IMPLEMENTED, `${platform} 解析尚未接入`);
+    const reason = platformById(platform) && platformById(platform).unavailableReason;
+    throw fail(CODES.NOT_IMPLEMENTED, reason || `${platform} 解析尚未接入`);
   }
 
   const cooling = ctx.cooldowns ? ctx.cooldowns.remaining(platform) : 0;
