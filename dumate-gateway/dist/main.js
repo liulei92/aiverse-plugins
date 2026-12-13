@@ -83,13 +83,33 @@ accounts.setLogSink((level, message) => {
   }
 });
 
+// ── 提供商注册（清单与运行时双写：旧宿主按清单建条目，新宿主靠运行时刷新端口） ──
+
+const PROVIDER_ID = 'dumate-local';
+const PROVIDER_NAME = '百度搭子（插件内置）';
+
+/** 旧版宿主没有 host.providers.register，失败只记日志，不影响网关启停。 */
+function registerProvider(port) {
+  return hostCall('host.providers.register', {
+    providerId: PROVIDER_ID,
+    name: PROVIDER_NAME,
+    format: 'openai',
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+  }).catch((e) => {
+    accounts.log('info', `提供商注册跳过：${e.message}`);
+    return null;
+  });
+}
+
 // ── 网关启停（钩子与工具共用）────────────────────────────────
 
 let stoppedByUser = false;
 
 async function startGateway() {
   const cfg = config.read();
-  return gateway.start(cfg.port || config.DEFAULTS.port, cfg.lan === true);
+  const result = await gateway.start(cfg.port || config.DEFAULTS.port, cfg.lan === true);
+  await registerProvider(result.port);
+  return result;
 }
 
 /** 供局域网设备使用的地址（首个可用网卡优先）；没检测到网卡返回空串。 */
@@ -253,6 +273,7 @@ const handlers = {
       await gateway.stop();
     }
     const result = await gateway.start(port, lan);
+    await registerProvider(result.port);
     config.write(Object.assign({}, cfg, { port, lan }));
     return {
       ok: true,
@@ -597,7 +618,13 @@ try {
 }
 
 try {
-  startGateway().catch((e) => accounts.log('error', `网关自动启动失败：${e.message}`));
+  const cfg = config.read();
+  accounts.log('info', `插件进程启动，网关端口 ${cfg.port || config.DEFAULTS.port}，自动启动 ${cfg.autoStart !== false ? '开' : '关'}`);
+  // 先注册提供商，使条目在网关启动前就出现在设置里；重复注册只刷新路由字段。
+  registerProvider(gateway.port() || cfg.port || config.DEFAULTS.port);
+  if (cfg.autoStart !== false) {
+    startGateway().catch((e) => accounts.log('error', `网关自动启动失败：${e.message}`));
+  }
 } catch (e) {
   accounts.log('error', `读取配置失败：${e.message}`);
 }
