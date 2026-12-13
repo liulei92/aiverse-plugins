@@ -96,13 +96,36 @@ function bootProviders() {
 
 // ── 网关启停 ──────────────────────────────────────────────────
 
+// 提供商局部 ID；宿主落库后全局 ID 为 plugin:<插件ID>:<此值>。
+const PROVIDER_ID = 'meoo-local';
+const PROVIDER_NAME = '秒悟网关（插件内置）';
+
+/**
+ * 把本机网关注册为宿主可用的 OpenAI 兼容提供商。
+ * 宿主 1.0.7 起清单不再声明 contributes.providers，改由插件运行时调
+ * host.providers.register；旧版宿主没有该方法，失败只记日志，不影响网关启停。
+ */
+function registerProvider(port) {
+  return hostCall('host.providers.register', {
+    providerId: PROVIDER_ID,
+    name: PROVIDER_NAME,
+    format: 'openai',
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+  }).catch((e) => {
+    accounts.log('info', `提供商注册跳过：${e.message}`);
+    return null;
+  });
+}
+
 let stoppedByUser = false;
 
 async function startGateway() {
   const cfg = config.read();
   gateway.setApiKeys(cfg.apiKeys || []);
   const host = cfg.lanMode ? '0.0.0.0' : '127.0.0.1';
-  return gateway.start(cfg.port || gateway.DEFAULT_PORT, cfg.apiKeys || [], host);
+  const result = await gateway.start(cfg.port || gateway.DEFAULT_PORT, cfg.apiKeys || [], host);
+  await registerProvider(result.port);
+  return result;
 }
 
 async function ensureGateway() {
@@ -140,6 +163,7 @@ const handlers = {
     gateway.setApiKeys(cfg.apiKeys || []);
     const host = cfg.lanMode ? '0.0.0.0' : '127.0.0.1';
     const result = await gateway.start(port, cfg.apiKeys || [], host);
+    await registerProvider(result.port);
     config.write(Object.assign({}, cfg, { port }));
     return { ok: true, port: result.port, host: result.host, baseUrl: `http://${result.host}:${result.port}/v1` };
   },
@@ -543,6 +567,8 @@ process.on('unhandledRejection', (reason) => {
 bootProviders();
 
 try {
+  // 先注册提供商，使条目在网关启动前就出现在设置里；重复注册只刷新路由字段。
+  registerProvider(gateway.port() || config.read().port || gateway.DEFAULT_PORT);
   startGateway().catch((e) => {
     accounts.log('error', `网关自动启动失败：${e.message}`);
   });

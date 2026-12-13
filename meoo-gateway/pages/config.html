@@ -8,16 +8,24 @@
 <link rel="stylesheet" href="/__aicode/ui.css">
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
   body {
     margin: 0;
     background: var(--aiverse-page-bg, #f2f1f6);
     color: var(--aiverse-on-surface, #1b1b1f);
     font-family: var(--aiverse-font-sans, system-ui, -apple-system, sans-serif);
     font-size: calc(15px * var(--aiverse-font-scale, 1));
-    padding: 16px 14px 44px;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
   }
-  h1 { font-size: 1.35em; margin: 0 0 3px; font-weight: 700; }
-  .sub { color: var(--aiverse-on-surface-variant, #666); font-size: .8em; margin-bottom: 14px; }
+  .topbar { padding: 14px 16px 8px; flex: none; }
+  .topbar h1 { font-size: 1.2em; margin: 0; font-weight: 700; }
+  .topbar .sub { color: var(--aiverse-on-surface-variant, #666); font-size: .76em; margin-top: 2px; }
+
+  .pages { flex: 1; overflow-y: auto; padding: 4px 14px 90px; -webkit-overflow-scrolling: touch; }
+  .page { display: none; }
+  .page.active { display: block; }
 
   .card {
     background: var(--aiverse-surface, #fff); border-radius: 16px; padding: 14px 16px;
@@ -39,6 +47,7 @@
   button.danger { background: var(--aiverse-error-soft, #fdecec); color: var(--aiverse-error, #d2453d); }
   button.sm { font-size: .74em; padding: 6px 11px; }
   button.wide { width: 100%; padding: 12px; font-size: .9em; }
+  button.on { background: var(--aiverse-primary, #3b6cf6); color: var(--aiverse-on-primary, #fff); }
 
   .status-line { display: flex; align-items: center; gap: 8px; font-size: .8em; color: var(--aiverse-on-surface-variant, #666); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #c4c4cc; flex: none; }
@@ -76,7 +85,7 @@
   .acct { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--aiverse-subtle-border, #f2f2f6); }
   .acct:first-child { border-top: 0; }
   .acct .col { flex: 1; min-width: 0; }
-  .acct .name { font-weight: 600; font-size: .92em; display: flex; align-items: center; gap: 6px; }
+  .acct .name { font-weight: 600; font-size: .92em; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .badge { font-size: .68em; padding: 1px 6px; border-radius: 6px; font-weight: 600; }
   .badge.ok { background: var(--aiverse-success-soft, rgba(47,191,107,.15)); color: #1f8f4f; }
   .badge.bad { background: var(--aiverse-error-soft, #fdecec); color: #d2453d; }
@@ -84,11 +93,38 @@
   .acct .kv { color: var(--aiverse-on-surface-variant, #666); font-size: .76em; margin-top: 2px; }
   .acct .acts { display: flex; gap: 6px; flex: none; }
 
-  .foot { color: var(--aiverse-on-surface-variant, #888); font-size: .72em; line-height: 1.6; margin: 14px 4px 0; }
+  .model-item { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--aiverse-subtle-border, #f2f2f6); }
+  .model-item:first-child { border-top: 0; }
+  .model-item .mname { flex: 1; min-width: 0; font-size: .86em; }
+  .model-item .mid { color: var(--aiverse-on-surface-variant, #888); font-size: .72em; }
+
+  #logBox { font-family: var(--aiverse-font-mono, ui-monospace, monospace); font-size: .72em; line-height: 1.5; }
+  .log-line { padding: 3px 0; border-top: 1px solid var(--aiverse-subtle-border, #f2f2f6); word-break: break-all; }
+  .log-line:first-child { border-top: 0; }
+  .log-line .t { color: #999; margin-right: 6px; }
+  .log-line.warn { color: #b58500; }
+  .log-line.error { color: #d2453d; }
+
+  .foot { color: var(--aiverse-on-surface-variant, #888); font-size: .72em; line-height: 1.6; margin: 10px 4px 0; }
   .foot b { color: var(--aiverse-on-surface-variant, #666); }
 
+  .tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    display: flex; background: var(--aiverse-surface, #fff);
+    border-top: 1px solid var(--aiverse-outline-soft, #e4e4ec);
+    padding-bottom: env(safe-area-inset-bottom, 0);
+    z-index: 20;
+  }
+  .tab {
+    flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 8px 0 7px; font-size: .68em; color: var(--aiverse-on-surface-variant, #888);
+    background: none; border: none; border-radius: 0; font-weight: 500;
+  }
+  .tab .ic { font-size: 1.5em; line-height: 1; }
+  .tab.active { color: var(--aiverse-primary, #3b6cf6); font-weight: 700; }
+
   #toast {
-    position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) translateY(16px);
+    position: fixed; left: 50%; bottom: 78px; transform: translateX(-50%) translateY(16px);
     background: #333; color: #fff; font-size: .8em; padding: 9px 16px; border-radius: 10px;
     opacity: 0; pointer-events: none; transition: all .22s; z-index: 99; max-width: 86vw;
   }
@@ -98,103 +134,151 @@
 </head>
 <body>
 
-<h1>秒悟网关</h1>
-<div class="sub">Meoo OpenAI 兼容本地网关 · 设备授权 / Cookie 登录</div>
+<div class="topbar">
+  <h1>秒悟网关</h1>
+  <div class="sub">Meoo OpenAI 兼容本地网关</div>
+</div>
 
-<div class="card">
-  <div class="row">
-    <div class="grow">
-      <div class="title">网关服务</div>
-      <div class="status-line" style="margin-top:4px">
-        <span class="dot" id="dot"></span>
-        <span id="stateText">加载中…</span>
+<div class="pages">
+
+  <!-- ── 首页 ── -->
+  <div class="page active" id="page-home">
+    <div class="card">
+      <div class="row">
+        <div class="grow">
+          <div class="title">网关服务</div>
+          <div class="status-line" style="margin-top:4px">
+            <span class="dot" id="dot"></span>
+            <span id="stateText">加载中…</span>
+          </div>
+          <div class="meta" id="baseUrlText"></div>
+        </div>
+        <button class="ghost" id="btnStart">启动</button>
+        <button class="danger" id="btnStop">停止</button>
       </div>
-      <div class="meta" id="baseUrlText"></div>
+      <div class="switch-row" style="margin-top:10px">
+        <div class="switch-label">
+          随宿主启用自动启动
+          <div class="meta">插件启用即提供服务</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="tgAutoStart"><span class="track"></span></label>
+      </div>
     </div>
-    <button class="ghost" id="btnStart">启动</button>
-    <button class="danger" id="btnStop">停止</button>
-  </div>
-  <div class="switch-row" style="margin-top:10px">
-    <div class="switch-label">
-      随宿主启用自动启动
-      <div class="meta">插件启用即提供服务，无需手动点启动</div>
+
+    <div class="card">
+      <div class="section-title">登录 · 设备授权</div>
+      <div class="meta">点「开始授权」→ 在浏览器里用秒悟账号确认 → 回到这里等待完成。设备授权只拿个人 AK，不返回网页 Cookie。</div>
+      <div class="row" style="margin-top:10px">
+        <button class="ghost" id="btnDeviceStart">开始授权</button>
+        <button class="ghost sm hidden" id="btnDeviceOpen">打开授权页</button>
+        <span class="meta" id="deviceText" style="margin:0"></span>
+      </div>
+      <label class="field" for="cookieInput">或粘贴网页 Cookie（可签到、可开项目；权限更高，单独存放）</label>
+      <textarea id="cookieInput" rows="2" placeholder="从 meoo.com 复制完整 Cookie 串"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="ghost sm" id="btnCookieLogin">用 Cookie 登录</button>
+      </div>
     </div>
-    <label class="switch"><input type="checkbox" id="tgAutoStart"><span class="track"></span></label>
+
+    <div class="card">
+      <div class="row">
+        <div class="grow"><div class="section-title" style="margin:0">账号</div></div>
+        <button class="ghost sm" id="btnEnsureProject">开通项目</button>
+        <button class="ghost sm" id="btnRefresh">刷新</button>
+      </div>
+      <div id="accounts" style="margin-top:8px"></div>
+      <div class="meta" id="acctEmpty" style="display:none">还没有账号，先在上方登录。</div>
+    </div>
+
+    <div class="card">
+      <div class="section-title">积分与签到</div>
+      <div class="switch-row">
+        <div class="switch-label">
+          每日签到
+          <div class="meta">用网页 Cookie 领取每日登录积分</div>
+        </div>
+        <button class="ghost sm" id="btnCheckin">全部签到</button>
+      </div>
+      <div class="switch-row">
+        <div class="switch-label">
+          刷新积分
+          <div class="meta">个人 AK 查总余额，失败退回 Cookie 批次合计</div>
+        </div>
+        <button class="ghost sm" id="btnCredit">刷新积分</button>
+      </div>
+    </div>
   </div>
+
+  <!-- ── 配置 ── -->
+  <div class="page" id="page-config">
+    <div class="card">
+      <div class="section-title">网络设置</div>
+      <label class="field" for="port">监听端口（默认 19011）</label>
+      <input type="number" id="port" min="1" max="65535">
+      <label class="field" for="apiKeys">访问令牌（一行一个；留空 = 本机回环免鉴权）</label>
+      <textarea id="apiKeys" rows="2" placeholder="留空则本机免鉴权"></textarea>
+      <div class="switch-row">
+        <div class="switch-label">
+          局域网模式
+          <div class="meta">监听 0.0.0.0，同局网设备可连；必须设置访问令牌</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="tgLan"><span class="track"></span></label>
+      </div>
+      <button class="wide" id="btnSave" style="margin-top:12px">保存并重启网关</button>
+    </div>
+
+    <div class="card">
+      <div class="section-title">账号调度策略</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <button class="ghost sm" data-strategy="order" id="segOrder">顺序优先</button>
+        <button class="ghost sm" data-strategy="roundrobin" id="segRR">轮转</button>
+        <button class="ghost sm" data-strategy="credit" id="segCredit">积分优先</button>
+      </div>
+      <div class="meta" id="strategyHint">顺序优先：按账号顺序取第一个可用号。</div>
+    </div>
+
+    <div class="foot">
+      <b>注意：</b>设置访问令牌后，须到宿主「设置 → 提供商 → 秒悟网关」把 Key 改成该令牌，否则宿主携带占位 Key 会被 401。<br>
+      该提供商只实现 chat/completions，不要开启 Responses API。
+    </div>
+  </div>
+
+  <!-- ── 模型 ── -->
+  <div class="page" id="page-models">
+    <div class="card">
+      <div class="row">
+        <div class="grow"><div class="section-title" style="margin:0">模型目录</div></div>
+        <button class="ghost sm" id="btnLoadModels">加载目录</button>
+        <button class="ghost sm" id="btnSaveModels">保存白名单</button>
+      </div>
+      <div class="meta">勾选要在宿主里开放的模型；全不勾 = 全部开放。需先在首页「开通项目」拿到项目凭证。</div>
+      <div id="modelList" style="margin-top:8px">
+        <div class="meta">点「加载目录」拉取。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 日志 ── -->
+  <div class="page" id="page-logs">
+    <div class="card">
+      <div class="row">
+        <div class="grow"><div class="section-title" style="margin:0">运行日志</div></div>
+        <button class="ghost sm" id="btnReloadLogs">刷新</button>
+        <button class="ghost sm" id="btnClearLogs">清空</button>
+      </div>
+      <div id="logBox" style="margin-top:8px;max-height:65vh;overflow-y:auto">
+        <div class="meta">暂无日志。</div>
+      </div>
+    </div>
+  </div>
+
 </div>
 
-<div class="card">
-  <div class="section-title">登录 · 设备授权</div>
-  <div class="meta">点「开始授权」→ 在浏览器里用秒悟账号确认 → 回到这里等待自动完成。设备授权只拿个人 AK（查身份/积分、开项目），不返回网页 Cookie。</div>
-  <div class="row" style="margin-top:10px">
-    <button class="ghost" id="btnDeviceStart">开始授权</button>
-    <button class="ghost sm hidden" id="btnDeviceOpen">打开授权页</button>
-    <span class="meta" id="deviceText" style="margin:0"></span>
-  </div>
-  <label class="field" for="cookieInput">或粘贴网页 Cookie（可签到、可直接开项目；权限更高，单独存放）</label>
-  <textarea id="cookieInput" rows="2" placeholder="从 meoo.com 复制完整 Cookie 串"></textarea>
-  <div class="row" style="margin-top:8px">
-    <button class="ghost sm" id="btnCookieLogin">用 Cookie 登录</button>
-  </div>
-</div>
-
-<div class="card">
-  <div class="row">
-    <div class="grow">
-      <div class="section-title" style="margin:0">账号</div>
-    </div>
-    <button class="ghost sm" id="btnEnsureProject">开通 / 复用项目</button>
-    <button class="ghost sm" id="btnRefresh">刷新</button>
-  </div>
-  <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap">
-    <span class="meta" style="margin:0">调度</span>
-    <button class="ghost sm" data-strategy="order" id="segOrder">顺序优先</button>
-    <button class="ghost sm" data-strategy="roundrobin" id="segRR">轮转</button>
-    <button class="ghost sm" data-strategy="credit" id="segCredit">积分优先</button>
-  </div>
-  <div class="meta" id="strategyHint">顺序优先：按账号顺序取第一个可用号。</div>
-  <div id="accounts" style="margin-top:8px"></div>
-  <div class="meta" id="acctEmpty" style="display:none">还没有账号，先在上方登录。</div>
-</div>
-
-<div class="card">
-  <div class="section-title">积分与签到</div>
-  <div class="switch-row">
-    <div class="switch-label">
-      每日签到
-      <div class="meta">用网页 Cookie 领取每日登录积分（需有 Cookie 的账号）</div>
-    </div>
-    <button class="ghost sm" id="btnCheckin">全部签到</button>
-  </div>
-  <div class="switch-row">
-    <div class="switch-label">
-      刷新积分
-      <div class="meta">用个人 AK 查总余额，失败退回 Cookie 批次合计</div>
-    </div>
-    <button class="ghost sm" id="btnCredit">刷新积分</button>
-  </div>
-</div>
-
-<div class="card">
-  <div class="section-title">网络设置</div>
-  <label class="field" for="port">监听端口（默认 19011）</label>
-  <input type="number" id="port" min="1" max="65535">
-  <label class="field" for="apiKeys">访问令牌（一行一个；留空 = 本机回环免鉴权）</label>
-  <textarea id="apiKeys" rows="2" placeholder="留空则本机免鉴权"></textarea>
-  <div class="switch-row">
-    <div class="switch-label">
-      局域网模式
-      <div class="meta">监听 0.0.0.0，同局网设备可连；必须设置访问令牌</div>
-    </div>
-    <label class="switch"><input type="checkbox" id="tgLan"><span class="track"></span></label>
-  </div>
-  <button class="wide" id="btnSave" style="margin-top:12px">保存并重启网关</button>
-</div>
-
-<div class="foot">
-  <b>注意：</b>对话与模型目录用<b>项目 AK</b>；没有项目 AK 时请在账号区点「开通 / 复用项目」。<br>
-  签到与积分批次需要<b>网页 Cookie</b>；设备授权拿不到 Cookie，签到会明确提示不可用。<br>
-  该提供商只实现 chat/completions，不要开启 Responses API。
+<div class="tabbar">
+  <button class="tab active" data-tab="home"><span class="ic">⌂</span>首页</button>
+  <button class="tab" data-tab="config"><span class="ic">⚙</span>配置</button>
+  <button class="tab" data-tab="models"><span class="ic">▤</span>模型</button>
+  <button class="tab" data-tab="logs"><span class="ic">☰</span>日志</button>
 </div>
 
 <div id="toast"></div>
@@ -223,8 +307,24 @@ function escapeHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
 
+// ── 底部导航切换 ──
+function switchTab(name) {
+  for (const t of document.querySelectorAll('.tab')) {
+    t.classList.toggle('active', t.getAttribute('data-tab') === name);
+  }
+  for (const p of document.querySelectorAll('.page')) {
+    p.classList.toggle('active', p.id === 'page-' + name);
+  }
+  if (name === 'logs') loadLogs();
+}
+for (const t of document.querySelectorAll('.tab')) {
+  t.addEventListener('click', () => switchTab(t.getAttribute('data-tab')));
+}
+
+// ── 网关状态 ──
 let pollTimer = null;
 let deviceState = null;
+let modelsLoaded = false;
 
 async function refreshState() {
   const st = await invoke('ui.state');
@@ -247,10 +347,7 @@ const STRATEGY_HINT = {
 function renderStrategy(strategy) {
   const cur = strategy || 'order';
   for (const b of [$('segOrder'), $('segRR'), $('segCredit')]) {
-    const on = b.getAttribute('data-strategy') === cur;
-    b.classList.toggle('ghost', !on);
-    b.style.background = on ? 'var(--aiverse-primary, #3b6cf6)' : '';
-    b.style.color = on ? 'var(--aiverse-on-primary, #fff)' : '';
+    b.classList.toggle('on', b.getAttribute('data-strategy') === cur);
   }
   $('strategyHint').textContent = STRATEGY_HINT[cur] || STRATEGY_HINT.order;
 }
@@ -273,6 +370,7 @@ async function loadConfig() {
   $('tgAutoStart').checked = cfg.autoStart;
 }
 
+// ── 账号 ──
 async function loadAccounts() {
   const r = await invoke('ui.accounts');
   const box = $('accounts');
@@ -320,6 +418,73 @@ async function loadAccounts() {
   });
 }
 
+// ── 模型 ──
+async function loadModels() {
+  const btn = $('btnLoadModels');
+  btn.disabled = true;
+  btn.textContent = '加载中…';
+  try {
+    const r = await invoke('ui.provider_models');
+    const list = r.models || [];
+    const selected = r.selected || [];
+    modelsLoaded = true;
+    if (!list.length) {
+      $('modelList').innerHTML = '<div class="meta">目录为空，先确认已在首页开通项目。</div>';
+    } else {
+      $('modelList').innerHTML = list.map((m) => {
+        const checked = selected.length === 0 || selected.includes(m.id);
+        return `<div class="model-item">
+          <input type="checkbox" class="mchk" data-id="${escapeHtml(m.id)}" ${checked ? 'checked' : ''}>
+          <div class="mname">${escapeHtml(m.name || m.id)}<div class="mid">${escapeHtml(m.id)}</div></div>
+        </div>`;
+      }).join('');
+    }
+    toast(`已加载 ${list.length} 个模型`);
+  } catch (e) {
+    toast('加载失败：' + e.message);
+    $('modelList').innerHTML = '<div class="meta">加载失败：' + escapeHtml(e.message) + '</div>';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '加载目录';
+  }
+}
+
+async function saveModels() {
+  if (!modelsLoaded) { toast('先加载目录'); return; }
+  const checked = [...document.querySelectorAll('.mchk')].filter((c) => c.checked).map((c) => c.getAttribute('data-id'));
+  const all = [...document.querySelectorAll('.mchk')];
+  // 全勾或全不勾都当作"全部开放"（传空数组）
+  const models = checked.length === all.length || checked.length === 0 ? [] : checked;
+  try {
+    await invoke('ui.set_models', { models });
+    toast(models.length === 0 ? '已设为全部开放' : `已限制为 ${models.length} 个模型`);
+  } catch (e) {
+    toast('保存失败：' + e.message);
+  }
+}
+
+// ── 日志 ──
+async function loadLogs() {
+  try {
+    const r = await invoke('ui.logs');
+    const logs = r.logs || [];
+    const box = $('logBox');
+    if (!logs.length) {
+      box.innerHTML = '<div class="meta">暂无日志。</div>';
+      return;
+    }
+    box.innerHTML = logs.slice().reverse().map((l) => {
+      const d = new Date(l.t);
+      const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+      const cls = l.level === 'error' ? 'error' : l.level === 'warn' ? 'warn' : '';
+      return `<div class="log-line ${cls}"><span class="t">${time}</span>${escapeHtml(l.message)}</div>`;
+    }).join('');
+  } catch (e) {
+    $('logBox').innerHTML = '<div class="meta">加载日志失败：' + escapeHtml(e.message) + '</div>';
+  }
+}
+
+// ── 网关启停 ──
 async function saveConfig() {
   const btn = $('btnSave');
   btn.disabled = true;
@@ -340,21 +505,16 @@ async function saveConfig() {
 }
 
 async function startGateway() {
-  try {
-    await invoke('tools.start', {});
-    toast('网关已启动');
-    await refreshState();
-  } catch (e) { toast('启动失败：' + e.message); }
+  try { await invoke('tools.start', {}); toast('网关已启动'); await refreshState(); }
+  catch (e) { toast('启动失败：' + e.message); }
 }
 
 async function stopGateway() {
-  try {
-    await invoke('tools.stop', {});
-    toast('网关已停止');
-    await refreshState();
-  } catch (e) { toast('停止失败：' + e.message); }
+  try { await invoke('tools.stop', {}); toast('网关已停止'); await refreshState(); }
+  catch (e) { toast('停止失败：' + e.message); }
 }
 
+// ── 登录 ──
 async function deviceStart() {
   try {
     const r = await invoke('ui.device_start');
@@ -382,17 +542,12 @@ function startPoll() {
         $('deviceText').textContent = r.status === 'expired' ? '授权已过期，请重新开始' : '授权被拒绝';
         $('btnDeviceOpen').classList.add('hidden');
       }
-    } catch (e) {
-      // 轮询失败不打断，继续等
-    }
+    } catch (e) {}
   }, 3000);
 }
 
 function stopPoll() {
-  if (pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
-  }
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
 }
 
 async function cookieLogin() {
@@ -429,7 +584,7 @@ async function ensureProject() {
     toast('开通失败：' + e.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = '开通 / 复用项目';
+    btn.textContent = '开通项目';
   }
 }
 
@@ -485,6 +640,7 @@ async function refreshCredit() {
   }
 }
 
+// ── 事件绑定 ──
 $('btnStart').addEventListener('click', startGateway);
 $('btnStop').addEventListener('click', stopGateway);
 $('btnSave').addEventListener('click', saveConfig);
@@ -498,6 +654,13 @@ $('btnEnsureProject').addEventListener('click', ensureProject);
 $('btnRefresh').addEventListener('click', refreshAccounts);
 $('btnCheckin').addEventListener('click', checkinAll);
 $('btnCredit').addEventListener('click', refreshCredit);
+$('btnLoadModels').addEventListener('click', loadModels);
+$('btnSaveModels').addEventListener('click', saveModels);
+$('btnReloadLogs').addEventListener('click', loadLogs);
+$('btnClearLogs').addEventListener('click', async () => {
+  try { await invoke('ui.clear_logs'); await loadLogs(); toast('已清空'); }
+  catch (e) { toast('清空失败：' + e.message); }
+});
 $('segOrder').addEventListener('click', () => setStrategy('order'));
 $('segRR').addEventListener('click', () => setStrategy('roundrobin'));
 $('segCredit').addEventListener('click', () => setStrategy('credit'));
