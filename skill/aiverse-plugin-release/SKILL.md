@@ -32,13 +32,24 @@ git tag -l "<目录>-v$ver"
 4. `git add -A && git commit`，`git tag <目录>-v<版本>`，`git push && git push --tags`；
 5. `release.yml` 校验 tag 与清单版本一致后自动出包 `{id}_{version}.zip`。
 
+## 网关双写与发布续传
+
+- 网关插件保留 `plugin.json` 的 `contributes.providers`，并在 `dist/main.js` 调用 `host.providers.register`；provider ID、名称、`format`、默认端口两侧保持一致。
+- 版本递增后核对开发目录 `plugin.json`、仓库插件 `plugin.json`、根 `index.json` 三处一致，再跑 harness、`package.py`、`validate_index.py`；真机验收完成后才 commit/tag/push。
+- 若 `main` 已推送但 tag 推送失败，不重复提交或创建 tag，直接重试已有 tag，并用 `git ls-remote --tags origin 'refs/tags/<tag>'` 核对远端：
+
+```bash
+git push origin <已有 tag>
+git ls-remote --tags origin 'refs/tags/<已有 tag>'
+```
+
 ## 商店
 
-后台上传 zip（默认，通过后自动展开源码、更新索引）；需要控制索引字段时改走 PR。审核：单文件 ≤ 2 MiB、解压 ≤ 16 MiB、禁可执行/脚本、`publisher` 等于 id 首段。索引 `repository` 与包内一致。
+后台上传 zip（默认，通过后自动展开源码、更新索引）；需要控制索引字段时改走 PR。审核：单文件 ≤ 2 MiB、解压 ≤ 16 MiB、禁可执行/脚本、`publisher` 等于 id 首段。索引 `repository` 与包内清单一致。
 
 ## 索引（index.json）
 
-仓库根 `index.json` 是自建商店来源，旁人添加来源时填：
+根目录 `index.json` 是自建商店来源，旁人添加来源时填：
 
 ```
 https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/index.json
@@ -50,13 +61,13 @@ https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/index.json
 | --- | --- |
 | `id` | `作者名.插件名`，各段 1–32 字符 |
 | `name` / `description` | 单一字符串或 `{"default": …, "zh-CN": …}` 语言映射，≤ 120 / 2000 字符且非空 |
-| `author` | 必须等于 `id` 第一段，允许中文 |
+| `author` | 必须等于 id 第一段，允许中文 |
 | `repository` | https 且主机为 github.com，与包内清单一致 |
-| `version` | 语义化版本，不带 `v` 前缀 |
+| `version` | 语义化版本，不带 v 前缀 |
 | `tags` | ≤ 4 个不重复，取值 `provider` `tool` `skill` `agent` `mcp` `ui` `integration` `other` |
 | `logo` / `homepage` | 可选，必须 https；无图标就不写，商店回落内置图标 |
 | `min_app_version` | 可选，高于当前 App 版本时商店标「不兼容」 |
-| `package_url` | 可选直链；**不写时**按 release 资产名 `{id}_{version}.zip` 解析，tag 格式不限 |
+| `package_url` | 可选直链；不写时按 release 资产名 `{id}_{version}.zip` 解析，tag 格式不限 |
 
 要点：
 
@@ -89,13 +100,13 @@ harness 全绿、`package.py` 清单校验通过并输出正常、`python3 scrip
 
 ## 技能自身
 
-母版在本仓库 `skill/aiverse-plugin-release/`（正文、脚本、workflow 镜像）。仓库改完安装到宿主技能目录（目标已存在会拒绝，`--force` 覆盖）：
+母版在本仓库 `skill/aiverse-plugin-release/`（正文、脚本、workflow 镜像）。仓库改完安装到宿主技能：
 
 ```bash
 python3 scripts/install-skill.py aiverse-plugin-release --force
 ```
 
-直接改了 `~/.aiverse/skills/aiverse-plugin-release/` 时回写仓库（全量镜像，源里删掉的仓库也删）：
+直接改了 `~/.aiverse/skills/aiverse-plugin-release/` 时回写仓库：
 
 ```bash
 python3 scripts/sync-skill.py aiverse-plugin-release
