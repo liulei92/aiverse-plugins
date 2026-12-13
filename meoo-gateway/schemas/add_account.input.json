@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "credentials": {
+      "type": "string",
+      "description": "凭证 JSON：含 apiKey（个人 AK）/ projectAk（项目 AK）/ cookie（网页 Cookie）三者任意组合"
+    }
+  },
+  "required": ["credentials"]
+}

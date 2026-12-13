@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "uid": {
+      "type": "string",
+      "description": "要删除的账号 uid"
+    }
+  },
+  "required": ["uid"]
+}

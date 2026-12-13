@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>秒悟网关</title>
+<link rel="stylesheet" href="/__aicode/theme.css">
+<link rel="stylesheet" href="/__aicode/ui.css">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    background: var(--aiverse-page-bg, #f2f1f6);
+    color: var(--aiverse-on-surface, #1b1b1f);
+    font-family: var(--aiverse-font-sans, system-ui, -apple-system, sans-serif);
+    font-size: calc(15px * var(--aiverse-font-scale, 1));
+    padding: 16px 14px 44px;
+  }
+  h1 { font-size: 1.35em; margin: 0 0 3px; font-weight: 700; }
+  .sub { color: var(--aiverse-on-surface-variant, #666); font-size: .8em; margin-bottom: 14px; }
+
+  .card {
+    background: var(--aiverse-surface, #fff); border-radius: 16px; padding: 14px 16px;
+    margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.06);
+  }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .grow { flex: 1; min-width: 0; }
+  .title { font-weight: 600; }
+  .meta { color: var(--aiverse-on-surface-variant, #666); font-size: .78em; margin-top: 3px; line-height: 1.5; }
+  .section-title { font-size: .82em; font-weight: 700; color: var(--aiverse-on-surface-variant, #666); margin: 2px 0 10px; letter-spacing: .04em; }
+
+  button {
+    font-family: inherit; font-size: .82em; border: none; border-radius: 10px;
+    padding: 8px 14px; background: var(--aiverse-primary, #3b6cf6); color: var(--aiverse-on-primary, #fff);
+    font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  button:disabled { opacity: .45; }
+  button.ghost { background: var(--aiverse-primary-soft, #eef1f8); color: var(--aiverse-primary, #3b6cf6); }
+  button.danger { background: var(--aiverse-error-soft, #fdecec); color: var(--aiverse-error, #d2453d); }
+  button.sm { font-size: .74em; padding: 6px 11px; }
+  button.wide { width: 100%; padding: 12px; font-size: .9em; }
+
+  .status-line { display: flex; align-items: center; gap: 8px; font-size: .8em; color: var(--aiverse-on-surface-variant, #666); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #c4c4cc; flex: none; }
+  .dot.on { background: var(--aiverse-success, #2fbf6b); box-shadow: 0 0 0 3px var(--aiverse-success-soft, rgba(47,191,107,.15)); }
+
+  .switch { position: relative; width: 40px; height: 22px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch .track {
+    position: absolute; inset: 0; border-radius: 11px;
+    background: var(--aiverse-switch-track, #d4d4dc); transition: background .18s;
+  }
+  .switch .track::after {
+    content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
+    border-radius: 50%; background: var(--aiverse-switch-thumb, #fff);
+    box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .18s;
+  }
+  .switch input:checked + .track { background: var(--aiverse-primary, #3b6cf6); }
+  .switch input:checked + .track::after { transform: translateX(18px); }
+  .switch input:disabled + .track { opacity: .5; }
+
+  .switch-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--aiverse-subtle-border, #f2f2f6); }
+  .switch-row:first-of-type { border-top: 0; }
+  .switch-label { flex: 1; min-width: 0; font-size: .86em; }
+  .switch-label .meta { margin-top: 1px; }
+
+  input[type="text"], input[type="number"], textarea {
+    width: 100%; font-family: inherit; font-size: .86em; color: inherit;
+    background: var(--aiverse-surface-variant, #f6f6fa); border: 1px solid var(--aiverse-outline-soft, #e4e4ec);
+    border-radius: 10px; padding: 9px 11px; outline: none;
+  }
+  input:focus, textarea:focus { border-color: var(--aiverse-primary, #3b6cf6); }
+  textarea { resize: vertical; min-height: 74px; line-height: 1.5; }
+  label.field { display: block; font-size: .78em; color: var(--aiverse-on-surface-variant, #666); margin: 10px 0 5px; }
+
+  .acct { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--aiverse-subtle-border, #f2f2f6); }
+  .acct:first-child { border-top: 0; }
+  .acct .col { flex: 1; min-width: 0; }
+  .acct .name { font-weight: 600; font-size: .92em; display: flex; align-items: center; gap: 6px; }
+  .badge { font-size: .68em; padding: 1px 6px; border-radius: 6px; font-weight: 600; }
+  .badge.ok { background: var(--aiverse-success-soft, rgba(47,191,107,.15)); color: #1f8f4f; }
+  .badge.bad { background: var(--aiverse-error-soft, #fdecec); color: #d2453d; }
+  .badge.idle { background: #eceef4; color: #666c7c; }
+  .acct .kv { color: var(--aiverse-on-surface-variant, #666); font-size: .76em; margin-top: 2px; }
+  .acct .acts { display: flex; gap: 6px; flex: none; }
+
+  .foot { color: var(--aiverse-on-surface-variant, #888); font-size: .72em; line-height: 1.6; margin: 14px 4px 0; }
+  .foot b { color: var(--aiverse-on-surface-variant, #666); }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) translateY(16px);
+    background: #333; color: #fff; font-size: .8em; padding: 9px 16px; border-radius: 10px;
+    opacity: 0; pointer-events: none; transition: all .22s; z-index: 99; max-width: 86vw;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<h1>秒悟网关</h1>
+<div class="sub">Meoo OpenAI 兼容本地网关 · 设备授权 / Cookie 登录</div>
+
+<div class="card">
+  <div class="row">
+    <div class="grow">
+      <div class="title">网关服务</div>
+      <div class="status-line" style="margin-top:4px">
+        <span class="dot" id="dot"></span>
+        <span id="stateText">加载中…</span>
+      </div>
+      <div class="meta" id="baseUrlText"></div>
+    </div>
+    <button class="ghost" id="btnStart">启动</button>
+    <button class="danger" id="btnStop">停止</button>
+  </div>
+  <div class="switch-row" style="margin-top:10px">
+    <div class="switch-label">
+      随宿主启用自动启动
+      <div class="meta">插件启用即提供服务，无需手动点启动</div>
+    </div>
+    <label class="switch"><input type="checkbox" id="tgAutoStart"><span class="track"></span></label>
+  </div>
+</div>
+
+<div class="card">
+  <div class="section-title">登录 · 设备授权</div>
+  <div class="meta">点「开始授权」→ 在浏览器里用秒悟账号确认 → 回到这里等待自动完成。设备授权只拿个人 AK（查身份/积分、开项目），不返回网页 Cookie。</div>
+  <div class="row" style="margin-top:10px">
+    <button class="ghost" id="btnDeviceStart">开始授权</button>
+    <button class="ghost sm hidden" id="btnDeviceOpen">打开授权页</button>
+    <span class="meta" id="deviceText" style="margin:0"></span>
+  </div>
+  <label class="field" for="cookieInput">或粘贴网页 Cookie（可签到、可直接开项目；权限更高，单独存放）</label>
+  <textarea id="cookieInput" rows="2" placeholder="从 meoo.com 复制完整 Cookie 串"></textarea>
+  <div class="row" style="margin-top:8px">
+    <button class="ghost sm" id="btnCookieLogin">用 Cookie 登录</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="row">
+    <div class="grow">
+      <div class="section-title" style="margin:0">账号</div>
+    </div>
+    <button class="ghost sm" id="btnEnsureProject">开通 / 复用项目</button>
+    <button class="ghost sm" id="btnRefresh">刷新</button>
+  </div>
+  <div id="accounts" style="margin-top:8px"></div>
+  <div class="meta" id="acctEmpty" style="display:none">还没有账号，先在上方登录。</div>
+</div>
+
+<div class="card">
+  <div class="section-title">积分与签到</div>
+  <div class="switch-row">
+    <div class="switch-label">
+      每日签到
+      <div class="meta">用网页 Cookie 领取每日登录积分（需有 Cookie 的账号）</div>
+    </div>
+    <button class="ghost sm" id="btnCheckin">全部签到</button>
+  </div>
+  <div class="switch-row">
+    <div class="switch-label">
+      刷新积分
+      <div class="meta">用个人 AK 查总余额，失败退回 Cookie 批次合计</div>
+    </div>
+    <button class="ghost sm" id="btnCredit">刷新积分</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="section-title">网络设置</div>
+  <label class="field" for="port">监听端口（默认 19011）</label>
+  <input type="number" id="port" min="1" max="65535">
+  <label class="field" for="apiKeys">访问令牌（一行一个；留空 = 本机回环免鉴权）</label>
+  <textarea id="apiKeys" rows="2" placeholder="留空则本机免鉴权"></textarea>
+  <div class="switch-row">
+    <div class="switch-label">
+      局域网模式
+      <div class="meta">监听 0.0.0.0，同局网设备可连；必须设置访问令牌</div>
+    </div>
+    <label class="switch"><input type="checkbox" id="tgLan"><span class="track"></span></label>
+  </div>
+  <button class="wide" id="btnSave" style="margin-top:12px">保存并重启网关</button>
+</div>
+
+<div class="foot">
+  <b>注意：</b>对话与模型目录用<b>项目 AK</b>；没有项目 AK 时请在账号区点「开通 / 复用项目」。<br>
+  签到与积分批次需要<b>网页 Cookie</b>；设备授权拿不到 Cookie，签到会明确提示不可用。<br>
+  该提供商只实现 chat/completions，不要开启 Responses API。
+</div>
+
+<div id="toast"></div>
+
+<script src="/__aicode/aicode.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+async function invoke(h, a) {
+  try {
+    return await aicode.invoke(h, a || {});
+  } catch (e) {
+    throw new Error((e && e.message) || String(e));
+  }
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+let pollTimer = null;
+let deviceState = null;
+
+async function refreshState() {
+  const st = await invoke('ui.state');
+  $('dot').classList.toggle('on', st.running);
+  $('stateText').textContent = st.running ? `运行中 · ${st.host}:${st.port}` : '已停止';
+  $('baseUrlText').textContent = `接口地址 ${st.baseUrl}`;
+  $('btnStart').disabled = st.running;
+  $('btnStop').disabled = !st.running;
+  $('tgAutoStart').checked = st.autoStart;
+  return st;
+}
+
+async function loadConfig() {
+  const cfg = await invoke('ui.get_config');
+  $('port').value = cfg.port;
+  $('apiKeys').value = cfg.apiKeys;
+  $('tgLan').checked = cfg.lanMode;
+  $('tgAutoStart').checked = cfg.autoStart;
+}
+
+async function loadAccounts() {
+  const r = await invoke('ui.accounts');
+  const box = $('accounts');
+  const list = r.accounts || [];
+  $('acctEmpty').style.display = list.length ? 'none' : 'block';
+  box.innerHTML = list.map((a) => {
+    const badges = [];
+    badges.push(a.enabled ? '<span class="badge ok">启用</span>' : '<span class="badge idle">停用</span>');
+    if (a.valid === 'invalid') badges.push('<span class="badge bad">失效</span>');
+    if (a.hasProjectAk) badges.push('<span class="badge ok">项目</span>');
+    else badges.push('<span class="badge idle">无项目</span>');
+    if (a.hasCookie) badges.push('<span class="badge ok">Cookie</span>');
+    const credit = a.creditText || (a.credit >= 0 ? a.credit : '未知');
+    return `<div class="acct">
+      <div class="col">
+        <div class="name">${escapeHtml(a.nickname || a.uid)} ${badges.join('')}</div>
+        <div class="kv">积分：${escapeHtml(String(credit))} · 今日签到：${a.checkedInToday ? '已签' : '未签'}</div>
+      </div>
+      <div class="acts">
+        <button class="ghost sm" data-toggle="${escapeHtml(a.uid)}" data-enabled="${a.enabled}">${a.enabled ? '停用' : '启用'}</button>
+        <button class="danger sm" data-del="${escapeHtml(a.uid)}">删除</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  box.querySelectorAll('button[data-toggle]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const uid = b.getAttribute('data-toggle');
+      const enabled = b.getAttribute('data-enabled') === 'true';
+      try {
+        await invoke('ui.set_account_enabled', { uid, enabled: !enabled });
+        await loadAccounts();
+      } catch (e) { toast('操作失败：' + e.message); }
+    });
+  });
+  box.querySelectorAll('button[data-del]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const uid = b.getAttribute('data-del');
+      try {
+        await invoke('tools.remove_account', { uid });
+        await loadAccounts();
+        toast('已删除');
+      } catch (e) { toast('删除失败：' + e.message); }
+    });
+  });
+}
+
+async function saveConfig() {
+  const btn = $('btnSave');
+  btn.disabled = true;
+  try {
+    const r = await invoke('ui.save_config', {
+      port: Number($('port').value) || undefined,
+      apiKeys: $('apiKeys').value,
+      lanMode: $('tgLan').checked,
+      autoStart: $('tgAutoStart').checked,
+    });
+    toast(`已保存，网关重启于 ${r.host}:${r.port}`);
+    await refreshState();
+  } catch (e) {
+    toast('保存失败：' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function startGateway() {
+  try {
+    await invoke('tools.start', {});
+    toast('网关已启动');
+    await refreshState();
+  } catch (e) { toast('启动失败：' + e.message); }
+}
+
+async function stopGateway() {
+  try {
+    await invoke('tools.stop', {});
+    toast('网关已停止');
+    await refreshState();
+  } catch (e) { toast('停止失败：' + e.message); }
+}
+
+async function deviceStart() {
+  try {
+    const r = await invoke('ui.device_start');
+    deviceState = r.state;
+    $('btnDeviceOpen').classList.remove('hidden');
+    $('btnDeviceOpen').setAttribute('data-url', r.url);
+    $('deviceText').textContent = '等待授权…';
+    startPoll();
+  } catch (e) { toast('开始授权失败：' + e.message); }
+}
+
+function startPoll() {
+  stopPoll();
+  pollTimer = setInterval(async () => {
+    try {
+      const r = await invoke('ui.device_poll');
+      if (r.status === 'success') {
+        stopPoll();
+        $('deviceText').textContent = `完成：${r.nickname || r.uid}`;
+        $('btnDeviceOpen').classList.add('hidden');
+        await loadAccounts();
+        toast('登录成功');
+      } else if (r.status === 'expired' || r.status === 'denied') {
+        stopPoll();
+        $('deviceText').textContent = r.status === 'expired' ? '授权已过期，请重新开始' : '授权被拒绝';
+        $('btnDeviceOpen').classList.add('hidden');
+      }
+    } catch (e) {
+      // 轮询失败不打断，继续等
+    }
+  }, 3000);
+}
+
+function stopPoll() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+async function cookieLogin() {
+  const cookie = $('cookieInput').value.trim();
+  if (!cookie) { toast('先粘贴 Cookie'); return; }
+  const btn = $('btnCookieLogin');
+  btn.disabled = true;
+  btn.textContent = '登录中…';
+  try {
+    const r = await invoke('ui.login_with_cookie', { cookie });
+    $('cookieInput').value = '';
+    await loadAccounts();
+    toast(`登录成功：${r.nickname || r.uid}`);
+  } catch (e) {
+    toast('登录失败：' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '用 Cookie 登录';
+  }
+}
+
+async function ensureProject() {
+  const btn = $('btnEnsureProject');
+  btn.disabled = true;
+  btn.textContent = '处理中…';
+  try {
+    const r = await invoke('ui.ensure_project');
+    const ok = (r.results || []).filter((x) => x.ok).length;
+    const bad = (r.results || []).filter((x) => !x.ok);
+    await loadAccounts();
+    if (bad.length) toast(`${ok} 个成功，${bad.length} 个失败：${bad[0].message}`);
+    else toast(`${ok} 个账号项目就绪`);
+  } catch (e) {
+    toast('开通失败：' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '开通 / 复用项目';
+  }
+}
+
+async function refreshAccounts() {
+  const btn = $('btnRefresh');
+  btn.disabled = true;
+  btn.textContent = '刷新中…';
+  try {
+    const r = await invoke('ui.refresh_accounts');
+    await loadAccounts();
+    const s = r.summary || {};
+    toast(`已刷新：积分 ${s.creditOk || 0}，签到 ${s.checkinOk || 0}`);
+  } catch (e) {
+    toast('刷新失败：' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '刷新';
+  }
+}
+
+async function checkinAll() {
+  const btn = $('btnCheckin');
+  btn.disabled = true;
+  btn.textContent = '签到中…';
+  try {
+    const r = await invoke('tools.checkin');
+    const res = r.results || [];
+    const ok = res.filter((x) => x.ok).length;
+    const noCookie = res.filter((x) => x.unsupported).length;
+    await loadAccounts();
+    toast(`签到完成：${ok} 成功${noCookie ? `，${noCookie} 个无 Cookie` : ''}`);
+  } catch (e) {
+    toast('签到失败：' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '全部签到';
+  }
+}
+
+async function refreshCredit() {
+  const btn = $('btnCredit');
+  btn.disabled = true;
+  btn.textContent = '查询中…';
+  try {
+    await invoke('tools.refresh_credit');
+    await loadAccounts();
+    toast('积分已刷新');
+  } catch (e) {
+    toast('刷新失败：' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '刷新积分';
+  }
+}
+
+$('btnStart').addEventListener('click', startGateway);
+$('btnStop').addEventListener('click', stopGateway);
+$('btnSave').addEventListener('click', saveConfig);
+$('btnDeviceStart').addEventListener('click', deviceStart);
+$('btnDeviceOpen').addEventListener('click', () => {
+  const url = $('btnDeviceOpen').getAttribute('data-url');
+  if (url) aicode.openUrl ? aicode.openUrl(url) : window.open(url, '_blank');
+});
+$('btnCookieLogin').addEventListener('click', cookieLogin);
+$('btnEnsureProject').addEventListener('click', ensureProject);
+$('btnRefresh').addEventListener('click', refreshAccounts);
+$('btnCheckin').addEventListener('click', checkinAll);
+$('btnCredit').addEventListener('click', refreshCredit);
+
+(async () => {
+  try {
+    await Promise.all([refreshState(), loadConfig(), loadAccounts()]);
+  } catch (e) {
+    toast('加载失败：' + e.message);
+  }
+})();
+</script>
+</body>
+</html>

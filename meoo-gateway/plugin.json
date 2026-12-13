@@ -1,0 +1,107 @@
+{
+  "manifestVersion": 1,
+  "id": "liulei92.meoo-gateway",
+  "name": {
+    "default": "Meoo Gateway",
+    "zh-CN": "秒悟网关"
+  },
+  "version": "1.0.0",
+  "publisher": "liulei92",
+  "repository": "https://github.com/liulei92/aiverse-plugins",
+  "description": {
+    "default": "Meoo (秒悟) OpenAI-compatible gateway: device-authorization / cookie login, project-credential onboarding, model catalog and chat completions through api.meoo.host, with 1 MiB request-body shrink, credit query and daily login points. Protocol ported from @magpie-community/opencode-meoo-auth.",
+    "zh-CN": "秒悟 OpenAI 兼容网关：设备授权 / Cookie 登录、开通项目凭证、经 api.meoo.host 的模型目录与对话，内置 1 MiB 请求体压缩、积分查询与每日登录积分。协议移植自 @magpie-community/opencode-meoo-auth。"
+  },
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": {
+    "pluginApi": "^1.0.0"
+  },
+  "runtime": {
+    "type": "javascript",
+    "entry": "dist/main.js",
+    "resident": true
+  },
+  "contributes": {
+    "tools": [
+      {
+        "id": "status",
+        "title": { "default": "Gateway status", "zh-CN": "网关状态" },
+        "description": { "default": "Report gateway state, listen port and account count.", "zh-CN": "查看网关运行状态、监听端口与账号数。" },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.status"
+      },
+      {
+        "id": "start",
+        "title": { "default": "Start gateway", "zh-CN": "启动网关" },
+        "description": { "default": "Start the local HTTP gateway.", "zh-CN": "启动本地 HTTP 网关。" },
+        "inputSchema": "schemas/start.input.json",
+        "handler": "tools.start"
+      },
+      {
+        "id": "stop",
+        "title": { "default": "Stop gateway", "zh-CN": "停止网关" },
+        "description": { "default": "Stop the local HTTP gateway.", "zh-CN": "停止本地 HTTP 网关。" },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.stop"
+      },
+      {
+        "id": "models",
+        "title": { "default": "List models", "zh-CN": "模型清单" },
+        "description": { "default": "Fetch the Meoo model catalog through the account project credential.", "zh-CN": "通过账号的项目凭证拉取 Meoo 模型目录。" },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.models"
+      },
+      {
+        "id": "accounts",
+        "title": { "default": "List accounts", "zh-CN": "账号列表" },
+        "description": { "default": "List configured accounts with credit and checkin state.", "zh-CN": "列出账号及其积分、签到状态。" },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.accounts"
+      },
+      {
+        "id": "add_account",
+        "title": { "default": "Add account", "zh-CN": "添加账号" },
+        "description": { "default": "Add accounts by pasting credential JSON (apiKey / projectAk / cookie).", "zh-CN": "粘贴凭证 JSON（apiKey / projectAk / cookie）添加账号。" },
+        "inputSchema": "schemas/add_account.input.json",
+        "handler": "tools.add_account"
+      },
+      {
+        "id": "remove_account",
+        "title": { "default": "Remove account", "zh-CN": "删除账号" },
+        "description": { "default": "Remove an account by uid.", "zh-CN": "按 uid 删除账号。" },
+        "inputSchema": "schemas/remove_account.input.json",
+        "handler": "tools.remove_account"
+      },
+      {
+        "id": "refresh_credit",
+        "title": { "default": "Refresh credit", "zh-CN": "刷新积分" },
+        "description": { "default": "Query each account's credit balance.", "zh-CN": "查询各账号的积分余额。" },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.refresh_credit"
+      },
+      {
+        "id": "checkin",
+        "title": { "default": "Daily checkin", "zh-CN": "每日签到" },
+        "description": { "default": "Run daily login point claim for every account (needs web cookie).", "zh-CN": "对全部账号执行每日登录积分领取（需要网页 Cookie）。" },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.checkin"
+      }
+    ],
+    "hooks": [
+      { "id": "app_boot", "event": "app.started", "handler": "hooks.app_started", "mode": "observe" },
+      { "id": "req_boot", "event": "agent.request.started", "handler": "hooks.request_started", "mode": "observe" },
+      { "id": "enabled_boot", "event": "plugin.enabled", "handler": "hooks.app_started", "mode": "observe" }
+    ],
+    "uiEntries": [
+      {
+        "id": "console",
+        "title": { "default": "Meoo Gateway", "zh-CN": "秒悟网关" },
+        "slot": "settings.ai",
+        "page": "pages/config.html",
+        "icon": "grid"
+      }
+    ],
+    "configPage": "pages/config.html"
+  }
+}
