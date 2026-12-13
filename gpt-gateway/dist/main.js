@@ -64,7 +64,7 @@ function log(level, message) {
   });
 }
 
-// ── 提供商注册（宿主 1.0.7 起清单不再声明 contributes.providers） ──
+// ── 提供商注册（清单与运行时双写：旧宿主按清单建条目，新宿主靠运行时刷新端口） ──
 
 /** 提供商局部 ID；宿主落库后全局 ID 为 plugin:<插件ID>:<此值>，与旧版清单声明一致。 */
 const PROVIDER_ID = 'aigateway-local';

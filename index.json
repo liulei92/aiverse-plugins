@@ -52,8 +52,7 @@
       },
       "author": "liulei92",
       "repository": "https://github.com/liulei92/aiverse-plugins",
-      "version": "1.0.7",
-      "min_app_version": "1.0.7",
+      "version": "1.0.8",
       "license": "MIT",
       "tags": [
         "provider",
