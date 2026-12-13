@@ -386,7 +386,7 @@ for extra in ("LICENSE", "README.md", "NOTICE"):
     path = PLUGIN_DIR / extra
     if path.is_file():
         files.add(path)
-for name in ("dist", "lib", "pages", "schemas", "assets", "skills", "agents", "data"):
+for name in ("dist", "lib", "pages", "providers", "schemas", "assets", "skills", "agents", "data"):
     directory = PLUGIN_DIR / name
     if directory.is_dir():
         files.update(p for p in directory.rglob("*") if p.is_file())
