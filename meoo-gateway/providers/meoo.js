@@ -68,10 +68,15 @@ function assertOk(res, body, what) {
   if (res.status === 401 || res.status === 403) throw expired();
   const ok = res.status >= 200 && res.status < 300 && (body?.success === undefined || body?.success !== false);
   if (!ok) {
+    const code = String(body?.error?.code || body?.errCode || body?.code || '');
     const message = body?.error?.message || body?.message || `HTTP ${res.status}`;
+    // 业务层登录失效：HTTP 200 + success:false + NEED_LOGIN 一类码，归到 401 让上层标账号失效
+    if (AUTH_FAIL_CODES.has(code)) throw new MeooError(`${what}失败: ${message}`, { status: 401, signIn: 'expired' });
     throw new MeooError(`${what}失败: ${message}`, { status: res.status });
   }
 }
+
+const AUTH_FAIL_CODES = new Set(['NEED_LOGIN', 'LOGIN_INVALID', 'UNAUTHORIZED', 'TOKEN_EXPIRED', 'AK_EXPIRED']);
 
 // ── 凭据解析 ──────────────────────────────────────────────────
 
@@ -401,6 +406,9 @@ async function modelCatalog(projectAk) {
     timeout: 15000,
   });
   if (res.status === 401 || res.status === 403) throw expired();
+  if (res.status < 200 || res.status >= 300) {
+    throw new MeooError(`拉取模型目录失败: HTTP ${res.status}`, { status: res.status });
+  }
   const body = safeJson(res.text) || {};
   const rows = Array.isArray(body?.data) ? body.data : [];
   const out = [];
@@ -486,9 +494,9 @@ async function chatStream(account, openAiBody, onData, opts) {
             const parsed = safeJson(raw);
             if (parsed?.error?.message) message = parsed.error.message;
             else if (raw) message = `Meoo 网关返回 HTTP ${status}：${raw.slice(0, 200)}`;
-            finish({ status, error: { status, message } });
+            finish({ status, headers: res.headers || {}, error: { status, message } });
           });
-          res.on('error', (e) => finish({ status: status || 0, error: { status: status || 502, message: e.message } }));
+          res.on('error', (e) => finish({ status: status || 0, headers: res.headers || {}, error: { status: status || 502, message: e.message } }));
           return;
         }
         // 先交上游 headers（回传时据此选 SSE / JSON），再逐块回调
@@ -511,6 +519,15 @@ async function chatStream(account, openAiBody, onData, opts) {
         res.on('error', (e) => finish({ status, error: { status: 502, message: `读取上游流失败：${e.message}` } }));
       },
     );
+
+    // 上游挂死保护：整个请求超过 T_STREAM 就主动断开，避免请求永不返回。
+    // 用 setTimeout 而非信号，是因为长回答合法地可能跑很久，只垫一个粗兜底。
+    req.setTimeout(T_STREAM, () => {
+      try {
+        req.destroy();
+      } catch {}
+      finish({ status: 0, error: { status: 504, message: `上游响应超时（${Math.round(T_STREAM / 1000)}s）` } });
+    });
 
     req.on('error', (e) => finish({ status: 0, error: { status: 502, message: `请求 Meoo 网关失败：${e.message}` } }));
     if (opts && opts.signal) {
@@ -542,12 +559,14 @@ async function fetchCredit(account) {
   const cred = parse(account);
   if (!cred) throw new MeooError('凭证无法解析');
 
+  let lastAuthError = null;
   if (cred.apiKey) {
     try {
       const bal = await points(cred.apiKey);
       if (bal !== null) return { credit: bal, creditText: String(bal) };
-    } catch {
-      // 个人 AK 查询失败，退 Cookie
+    } catch (e) {
+      // 认证类失败要往上抛，让上层能标账号失效；网络/服务端错误仍退 Cookie
+      if (isAuthError(e)) lastAuthError = e;
     }
   }
   if (cred.cookie) {
@@ -558,11 +577,21 @@ async function fetchCredit(account) {
       let text = grants.length ? `${total}（批次合计）` : '0';
       if (earliest) text += ` · ${earliest.slice(0, 10)} 到期`;
       return { credit: total, creditText: text, grants };
-    } catch {
-      // 都不行
+    } catch (e) {
+      if (isAuthError(e)) lastAuthError = e;
     }
   }
+  // 两类凭据都试过：若至少一个报了登录失效，抛出（不能报成“未知”掩盖失效）
+  if (lastAuthError) throw lastAuthError;
   return { credit: -1, creditText: '未知（积分接口不可用）' };
+}
+
+/** 是否登录/凭证失效类错误（用于决定能否标 invalid）。 */
+function isAuthError(e) {
+  if (!e) return false;
+  if (e.signIn === 'expired') return true;
+  const s = Number(e.status);
+  return s === 401 || s === 403;
 }
 
 /** 签到：需要 Cookie；没有就明确不可用，绝不假装成功。 */

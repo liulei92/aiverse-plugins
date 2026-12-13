@@ -97,9 +97,32 @@ function makeAccount(providerId, uid, nickname, secret, extra) {
     creditAt: e.creditAt || 0,
     checkinAt: e.checkinAt || 0,
     cooldownUntil: 0,
+    // 按模型维度冷却：{ 模型id: 解除时间ms }，429/限流只冷该模型而非整号
+    modelCooldowns: e.modelCooldowns && typeof e.modelCooldowns === 'object' ? e.modelCooldowns : {},
     valid: e.valid || '',
     checkedAt: e.checkedAt || 0,
+    invalidAt: e.invalidAt || 0,
     addedAt: e.addedAt || Date.now(),
+  };
+}
+
+/** 对外展示用视图：不包含 secret 等敏感字段。 */
+function publicView(account) {
+  const a = account || {};
+  return {
+    uid: String(a.uid || ''),
+    uidSuffix: String(a.uid || '').slice(-4),
+    nickname: a.nickname || String(a.uid || '').slice(-4),
+    enabled: a.enabled !== false,
+    valid: a.valid || '',
+    credit: a.credit,
+    creditText: a.creditText || '',
+    creditAt: a.creditAt || 0,
+    checkinAt: a.checkinAt || 0,
+    cooldownUntil: a.cooldownUntil || 0,
+    addedAt: a.addedAt || 0,
+    checkedAt: a.checkedAt || 0,
+    invalidAt: a.invalidAt || 0,
   };
 }
 
@@ -142,6 +165,7 @@ module.exports = {
   listAll,
   saveAll,
   makeAccount,
+  publicView,
   parseSecret,
   setLogSink,
   log,

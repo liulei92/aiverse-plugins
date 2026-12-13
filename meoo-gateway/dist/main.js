@@ -16,6 +16,8 @@ const registry = require('../lib/registry');
 const accounts = require('../lib/accounts');
 const gateway = require('../lib/gateway');
 const config = require('../lib/config');
+const dispatch = require('../lib/dispatch');
+const calllog = require('../lib/logs');
 const meoo = require('../providers/meoo');
 
 // ── 宿主通道 ──────────────────────────────────────────────────
@@ -162,15 +164,21 @@ const handlers = {
     stoppedByUser = false;
     gateway.setApiKeys(cfg.apiKeys || []);
     const host = cfg.lanMode ? '0.0.0.0' : '127.0.0.1';
+    const wasRunning = gateway.isRunning();
     const result = await gateway.start(port, cfg.apiKeys || [], host);
     await registerProvider(result.port);
     config.write(Object.assign({}, cfg, { port }));
+    if (wasRunning) accounts.log('info', '网关已在运行，无需要重复启动');
+    else accounts.log('info', `手动启动网关（${result.host}:${result.port}）`);
     return { ok: true, port: result.port, host: result.host, baseUrl: `http://${result.host}:${result.port}/v1` };
   },
 
   'tools.stop': async () => {
+    const wasRunning = gateway.isRunning();
     const result = await gateway.stop();
     stoppedByUser = true;
+    if (!wasRunning) accounts.log('info', '手动停止：网关本来就没在运行');
+    else accounts.log('info', `手动停止网关（结果 ${result.stopped ? '已停' : '未停'}）`);
     return { ok: true, stopped: result.stopped };
   },
 
@@ -178,8 +186,10 @@ const handlers = {
 
   'hooks.app_started': async () => {
     try {
+      const wasRunning = gateway.isRunning();
       const info = await ensureGateway();
-      accounts.log('info', `app.started 钩子：${JSON.stringify(info)}`);
+      if (!wasRunning && info && info.running) accounts.log('info', `宿主启动，自动拉起网关（端口 ${info.port}）`);
+      else accounts.log('info', `app.started 钩子：${JSON.stringify(info)}`);
       return info;
     } catch (e) {
       accounts.log('error', `app.started 钩子启动网关失败：${e.message}`);
@@ -197,7 +207,7 @@ const handlers = {
   },
 
   'tools.models': async () => {
-    const account = registry.pickAccount('meoo');
+    const account = dispatch.pickAccount(null, null) || registry.listAccounts('meoo').find((a) => a.enabled !== false);
     if (!account) return { providers: [{ provider: 'meoo', name: gateway.OWNER, error: '没有账号', models: [] }] };
     try {
       const list = await meoo.fetchModels(account);
@@ -224,12 +234,14 @@ const handlers = {
     const list = meoo.importCredentials(raw);
     if (list.length === 0) throw new Error('没有解析出任何账号（需粘贴含 apiKey / projectAk / cookie 的 JSON）');
     for (const account of list) registry.addAccount(account);
+    accounts.log('info', `导入 ${list.length} 个账号：${list.map((a) => a.uid).join(', ')}`);
     return { ok: true, added: list.length, accounts: list.map((a) => ({ uid: a.uid, nickname: a.nickname })) };
   },
 
   'tools.remove_account': async (args) => {
     const uid = String((args && args.uid) || '');
     registry.removeAccount('meoo', uid);
+    accounts.log('info', `删除账号：${uid}`);
     return { ok: true };
   },
 
@@ -243,10 +255,16 @@ const handlers = {
         account.creditAt = Date.now();
         results.push({ uid: account.uid, ok: true, credit: credit.credit, creditText: credit.creditText });
       } catch (e) {
+        if (isAuthFailure(e)) {
+          account.valid = 'invalid';
+          account.checkedAt = Date.now();
+        }
         results.push({ uid: account.uid, ok: false, error: e.message });
       }
     }
     registry.savePool();
+    const okCount = results.filter((r) => r.ok).length;
+    accounts.log('info', `刷新积分：${okCount}/${results.length} 成功`);
     return { results };
   },
 
@@ -258,10 +276,17 @@ const handlers = {
         if (r.ok) account.checkinAt = Date.now();
         results.push({ uid: account.uid, ok: r.ok, message: r.message, unsupported: !!r.unsupported });
       } catch (e) {
+        if (isAuthFailure(e)) {
+          account.valid = 'invalid';
+          account.checkedAt = Date.now();
+        }
         results.push({ uid: account.uid, ok: false, message: e.message });
       }
     }
     registry.savePool();
+    const okCount = results.filter((r) => r.ok).length;
+    const noCookie = results.filter((r) => r.unsupported).length;
+    accounts.log('info', `签到：${okCount}/${results.length} 成功${noCookie ? `，${noCookie} 个无 Cookie` : ''}`);
     return { results };
   },
 
@@ -319,15 +344,19 @@ const handlers = {
 
     config.write({ port, apiKeys, lanMode, autoStart: !!a.autoStart });
     stoppedByUser = false;
+    accounts.log('info', `保存配置：端口 ${port}、令牌 ${apiKeys.length} 个、局域网 ${lanMode ? '开' : '关'}、自启 ${a.autoStart ? '开' : '关'}，重启网关`);
     await gateway.stop();
     const result = await startGateway();
     return { ok: true, port: result.port, host: result.host, baseUrl: `http://${result.host}:${result.port}/v1` };
   },
 
-  'ui.logs': async () => ({ logs: LOG_RING.slice(-LOG_RING_MAX) }),
+  'ui.logs': async () => ({ logs: LOG_RING.slice(-LOG_RING_MAX), calls: calllog.list() }),
+
+  'ui.calls': async () => ({ calls: calllog.list() }),
 
   'ui.clear_logs': async () => {
     LOG_RING.length = 0;
+    await calllog.clear();
     return { ok: true };
   },
 
@@ -349,13 +378,16 @@ const handlers = {
   },
 
   'ui.set_provider_enabled': async (args) => {
-    config.setEnabled('meoo', !!(args && args.enabled));
-    return { ok: true, disabled: !(args && args.enabled) };
+    const enabled = !!(args && args.enabled);
+    config.setEnabled('meoo', enabled);
+    accounts.log('info', `供应商已${enabled ? '启用' : '禁用'}`);
+    return { ok: true, disabled: !enabled };
   },
 
   'ui.set_strategy': async (args) => {
     const strategy = String((args && args.strategy) || '');
     config.setStrategy('meoo', strategy);
+    accounts.log('info', `调度策略切换为 ${config.getStrategy('meoo')}`);
     return { ok: true, strategy: config.getStrategy('meoo') };
   },
 
@@ -366,6 +398,7 @@ const handlers = {
     if (!account) throw new Error(`账号不存在：${uid}`);
     account.enabled = enabled;
     registry.savePool();
+    accounts.log('info', `账号 ${uid} 已${enabled ? '启用' : '停用'}`);
     return { ok: true, uid, enabled };
   },
 
@@ -400,6 +433,7 @@ const handlers = {
       }
     }
     registry.savePool();
+    accounts.log('info', `刷新账号：${list.length} 个，积分 ${creditOk}、签到 ${checkinOk}`);
     return { accounts: list.map((a) => accountView(a)), summary: { total: list.length, creditOk, checkinOk } };
   },
 
@@ -408,6 +442,7 @@ const handlers = {
   'ui.device_start': async () => {
     const sessionId = await meoo.deviceSessionCreate();
     deviceSession = { sessionId };
+    accounts.log('info', '已创建设备授权会话，等待浏览器确认');
     return { url: meoo.loginPageUrl(sessionId), state: sessionId };
   },
 
@@ -418,10 +453,12 @@ const handlers = {
       const account = meoo.accountFromDevice(r);
       registry.addAccount(account);
       deviceSession = null;
+      accounts.log('info', `设备授权登录成功：${account.nickname || account.uid}`);
       return { status: 'success', uid: account.uid, nickname: account.nickname };
     }
     if (r.status === 'expired' || r.status === 'denied') {
       deviceSession = null;
+      accounts.log('warn', `设备授权${r.status === 'expired' ? '已过期' : '被拒绝'}`);
       return { status: r.status };
     }
     return { status: r.status || 'pending' };
@@ -439,6 +476,7 @@ const handlers = {
     if (!cookie) throw new Error('Cookie 不能为空');
     const account = await meoo.loadAccountFromCookie(cookie);
     registry.addAccount(account);
+    accounts.log('info', `Cookie 登录成功：${account.nickname || account.uid}`);
     return { ok: true, uid: account.uid, nickname: account.nickname };
   },
 
@@ -474,6 +512,8 @@ const handlers = {
         results.push({ uid: account.uid, ok: false, message: e.message });
       }
     }
+    const okCount = results.filter((r) => r.ok).length;
+    accounts.log('info', `开通项目：${okCount}/${results.length} 成功`);
     return { results };
   },
 
@@ -509,6 +549,8 @@ function accountView(a) {
     checkedInToday: isCheckedInToday(a),
     valid: a.valid || '',
     checkedAt: a.checkedAt || 0,
+    cooldownMs: Math.max(0, (a.cooldownUntil || 0) - Date.now()),
+    modelCooldowns: a.modelCooldowns && typeof a.modelCooldowns === 'object' ? Object.keys(a.modelCooldowns).filter((k) => Number(a.modelCooldowns[k]) > Date.now()) : [],
     hasProjectAk: !!(a.secret && /"projectAk"\s*:\s*"[^"]+"/.test(a.secret)),
     hasCookie: !!(a.secret && /"cookie"\s*:\s*"[^"]+"/.test(a.secret)),
   };
@@ -524,6 +566,8 @@ function isCheckedInToday(account) {
 function isAuthFailure(err) {
   if (!err) return false;
   if (err.signIn === 'expired') return true;
+  const s = Number(err.status);
+  if (s === 401 || s === 403) return true;
   const msg = String((err && err.message) || err);
   return /HTTP 40[13]\b/.test(msg) || /登录已失效/.test(msg);
 }
@@ -565,10 +609,20 @@ process.on('unhandledRejection', (reason) => {
 });
 
 bootProviders();
+// 回填历史调用日志（重启后页面仍能看到）
+try {
+  const n = calllog.load();
+  if (n > 0) accounts.log('info', `已载入 ${n} 条历史调用日志`);
+} catch (e) {
+  accounts.log('warn', `载入调用日志失败：${e.message}`);
+}
 
 try {
   // 先注册提供商，使条目在网关启动前就出现在设置里；重复注册只刷新路由字段。
   registerProvider(gateway.port() || config.read().port || gateway.DEFAULT_PORT);
+  const _cfg = config.read();
+  const _ver = (() => { try { return require('../plugin.json').version; } catch (e) { return '?'; } })();
+  accounts.log('info', `插件进程启动 v${_ver}，端口 ${_cfg.port || gateway.DEFAULT_PORT}，自动启动 ${_cfg.autoStart !== false ? '开' : '关'}`);
   startGateway().catch((e) => {
     accounts.log('error', `网关自动启动失败：${e.message}`);
   });

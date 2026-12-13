@@ -136,12 +136,15 @@ function pickAccount(providerId, opts) {
 
   const now = Date.now();
   const healthy = bucket.filter((a) => !a.cooldownUntil || a.cooldownUntil <= now);
+  // respectCooldown：冷却中就拿不到可调度账号（返回 null），让调用方返回 429 而不是硬撞上游
+  if (options.respectCooldown && healthy.length === 0) return null;
   const candidates = healthy.length > 0 ? healthy : bucket;
 
   if (options.exclude) {
     const excluded = options.exclude;
     const rest = candidates.filter((a) => !excluded.has(a.uid));
     if (rest.length > 0) return pickByStrategy(providerId, rest);
+    if (options.respectCooldown) return null;
   }
   return pickByStrategy(providerId, candidates);
 }

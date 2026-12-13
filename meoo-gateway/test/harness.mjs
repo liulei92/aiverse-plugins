@@ -310,6 +310,132 @@ await test('registry：roundrobin 轮转选中不同账号', () => {
   config.setStrategy('meoo', 'order');
 });
 
+// ── 9. 429 冷却与 Retry-After ────────────────────────────────
+
+await test('registry：respectCooldown 时冷却中账号拿不到', () => {
+  for (const a of registry.listAccounts('meoo')) registry.removeAccount('meoo', a.uid);
+  registry.addAccount(accounts.makeAccount('meoo', 'c1', 'C', JSON.stringify({ apiKey: 'k1' })));
+  // 未冷却：能选到
+  assert.equal(registry.pickAccount('meoo', { respectCooldown: true }).uid, 'c1');
+  // 冷却后：respectCooldown 拿不到，不 respect 仍退回选中
+  registry.cooldown('meoo', 'c1', 60 * 1000);
+  assert.equal(registry.pickAccount('meoo', { respectCooldown: true }), null);
+  assert.equal(registry.pickAccount('meoo').uid, 'c1');
+  for (const a of registry.listAccounts('meoo')) registry.removeAccount('meoo', a.uid);
+});
+
+await test('meoo.fetchCredit：认证失败 rethrow（不再报未知）', async () => {
+  // 无网络真实调用，用一个假账号指向不可达上游会把网络错吞；这里只验类型判断
+  // 构造凭证无效（secret 损坏）应抛“凭证无法解析”
+  const bad = accounts.makeAccount('meoo', 'b1', 'B', 'not-json');
+  await assert.rejects(() => meoo.fetchCredit(bad), /凭证无法解析/);
+});
+
+await test('meoo.chatStream：缺项目 AK 返回 400 且带明确提示', async () => {
+  const a = accounts.makeAccount('meoo', 'n1', 'N', JSON.stringify({ apiKey: 'AK' }));
+  const r = await meoo.chatStream(a, JSON.stringify({ model: 'm', messages: [] }), () => {}, {});
+  assert.equal(r.status, 400);
+  assert.match(r.error.message, /开通项目/);
+});
+
+// ── 10. dispatch：模型维度冷却 / 退避 / 失效 ────────────
+
+const dispatch = require('../lib/dispatch');
+const modelsMod = require('../lib/models');
+const calllog = require('../lib/logs');
+
+function resetPool() {
+  for (const a of registry.listAccounts('meoo')) registry.removeAccount('meoo', a.uid);
+}
+
+await test('dispatch：模型级冷却只冷该模型，其它模型不受影响', () => {
+  resetPool();
+  registry.addAccount(accounts.makeAccount('meoo', 'd1', 'D', JSON.stringify({ apiKey: 'k' })));
+  // 两个模型都可用
+  assert.equal(dispatch.pickAccount(null, 'modelA').uid, 'd1');
+  // 冷 modelA
+  dispatch.modelCooldown('d1', 'modelA', 60 * 1000);
+  assert.equal(dispatch.pickAccount(null, 'modelA'), null, 'modelA 应无可选号');
+  assert.equal(dispatch.pickAccount(null, 'modelB').uid, 'd1', 'modelB 仍可选');
+  resetPool();
+});
+
+await test('dispatch：账号级冷却阻止全部模型', () => {
+  resetPool();
+  registry.addAccount(accounts.makeAccount('meoo', 'e1', 'E', JSON.stringify({ apiKey: 'k' })));
+  dispatch.cooldown('e1', 60 * 1000);
+  assert.equal(dispatch.pickAccount(null, 'modelA'), null);
+  assert.equal(dispatch.pickAccount(null, 'modelB'), null);
+  resetPool();
+});
+
+await test('dispatch：401 标失效后不再参与调度', () => {
+  resetPool();
+  registry.addAccount(accounts.makeAccount('meoo', 'f1', 'F', JSON.stringify({ apiKey: 'k' })));
+  dispatch.markInvalid('f1');
+  assert.equal(dispatch.pickAccount(null, null), null);
+  resetPool();
+});
+
+await test('dispatch：rateLimitCooldownMs 钳在 1–30 分钟', () => {
+  assert.equal(dispatch.rateLimitCooldownMs(0), 60 * 1000); // 无 Retry-After → 默认 1 分钟
+  assert.equal(dispatch.rateLimitCooldownMs(5 * 60 * 1000), 5 * 60 * 1000); // 区间内保留
+  assert.equal(dispatch.rateLimitCooldownMs(60 * 60 * 1000), 30 * 60 * 1000); // 超上限钳 30 分钟
+});
+
+await test('dispatch：nextCooldownAt 取最早解除时间', () => {
+  resetPool();
+  const a = accounts.makeAccount('meoo', 'g1', 'G', JSON.stringify({ apiKey: 'k' }));
+  const b = accounts.makeAccount('meoo', 'g2', 'G2', JSON.stringify({ apiKey: 'k2' }));
+  registry.addAccount(a);
+  registry.addAccount(b);
+  dispatch.cooldown('g1', 10 * 1000);
+  dispatch.cooldown('g2', 5 * 1000);
+  const until = dispatch.nextCooldownAt(registry.listAccounts('meoo'), null);
+  assert.ok(until - Date.now() <= 5000 && until - Date.now() > 0, '应取 g2 的 5 秒');
+  resetPool();
+});
+
+// ── 11. models：目录缓存与 ID 编解码 ────────────────
+
+await test('models：stripOwnerSuffix 剥掉 @昵称', () => {
+  assert.equal(modelsMod.stripOwnerSuffix('qwen3.8-flash@Meoo（秒悟）'), 'qwen3.8-flash');
+  assert.equal(modelsMod.stripOwnerSuffix('qwen3.8-flash'), 'qwen3.8-flash');
+});
+
+await test('models：toHostModel 带后缀与能力字段', () => {
+  const m = modelsMod.toHostModel({ id: 'x', name: 'X', contextWindow: 100, supportsTools: true });
+  assert.equal(m.id, 'x@Meoo（秒悟）');
+  assert.equal(m.internal_id, 'x');
+  assert.equal(m.supports_tools, true);
+  assert.equal(m.context_length, 100);
+});
+
+await test('models：getCatalog 失败保留旧缓存', async () => {
+  modelsMod.clearCache();
+  let call = 0;
+  const ok = await modelsMod.getCatalog({ accountsList: [], allowList: [], fetchModels: async () => { call++; return [{ id: 'a', name: 'A' }]; } });
+  assert.equal(ok.models.length, 1);
+  // 第二次 fetch 抛错，应返回旧缓存（a），不空
+  const bad = await modelsMod.getCatalog({ accountsList: [], allowList: [], fetchModels: async () => { throw new Error('x'); } });
+  assert.equal(bad.models.length, 1);
+  assert.ok(bad.fromCache);
+  modelsMod.clearCache();
+});
+
+// ── 12. logs：环与清空 ───────────────────────────────
+
+await test('logs：push 进环、clear 清空', async () => {
+  calllog.__resetRing();
+  calllog.push({ model: 'm1', status: 200 });
+  calllog.push({ model: 'm2', status: 429 });
+  const list = calllog.list();
+  assert.equal(list.length >= 2, true);
+  assert.equal(list[list.length - 1].model, 'm2');
+  await calllog.clear();
+  assert.equal(calllog.list().length, 0);
+});
+
 // ── 汇总 ──────────────────────────────────────────────────────
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

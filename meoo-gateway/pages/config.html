@@ -8,22 +8,21 @@
 <link rel="stylesheet" href="/__aicode/ui.css">
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { height: 100%; }
+  html, body { min-height: 100%; }
   body {
     margin: 0;
     background: var(--aiverse-page-bg, #f2f1f6);
     color: var(--aiverse-on-surface, #1b1b1f);
     font-family: var(--aiverse-font-sans, system-ui, -apple-system, sans-serif);
     font-size: calc(15px * var(--aiverse-font-scale, 1));
-    display: flex;
-    flex-direction: column;
-    height: 100vh;
+    /* 整页滚动：不锁 100vh，避免 WebView 把含状态栏/宿主栏的全屏高度当成可视区，
+       导致内容被推到视口外、内部滚动又不触发。底栏预留由 .pages 的 padding 负责。 */
   }
-  .topbar { padding: 14px 16px 8px; flex: none; }
+  .topbar { padding: 14px 16px 8px; }
   .topbar h1 { font-size: 1.2em; margin: 0; font-weight: 700; }
   .topbar .sub { color: var(--aiverse-on-surface-variant, #666); font-size: .76em; margin-top: 2px; }
 
-  .pages { flex: 1; overflow-y: auto; padding: 4px 14px 90px; -webkit-overflow-scrolling: touch; }
+  .pages { padding: 4px 14px calc(76px + env(safe-area-inset-bottom, 0px)); }
   .page { display: none; }
   .page.active { display: block; }
 
@@ -262,9 +261,16 @@
   <div class="page" id="page-logs">
     <div class="card">
       <div class="row">
-        <div class="grow"><div class="section-title" style="margin:0">运行日志</div></div>
+        <div class="grow" style="display:flex;align-items:center;gap:8px">
+          <div class="section-title" style="margin:0">日志</div>
+          <span class="badge idle" id="logCount">0</span>
+        </div>
         <button class="ghost sm" id="btnReloadLogs">刷新</button>
         <button class="ghost sm" id="btnClearLogs">清空</button>
+      </div>
+      <div class="row" style="margin-top:10px;gap:6px">
+        <button class="ghost sm" data-logview="op" id="segOpLog">操作日志</button>
+        <button class="ghost sm" data-logview="call" id="segCallLog">请求日志</button>
       </div>
       <div id="logBox" style="margin-top:8px;max-height:65vh;overflow-y:auto">
         <div class="meta">暂无日志。</div>
@@ -464,21 +470,46 @@ async function saveModels() {
 }
 
 // ── 日志 ──
+let logView = 'op';
+
+function fmtTime(t) {
+  const d = new Date(t);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
 async function loadLogs() {
   try {
     const r = await invoke('ui.logs');
     const logs = r.logs || [];
+    const calls = r.calls || [];
     const box = $('logBox');
-    if (!logs.length) {
-      box.innerHTML = '<div class="meta">暂无日志。</div>';
-      return;
+    if (logView === 'call') {
+      $('logCount').textContent = String(calls.length);
+      if (!calls.length) {
+        box.innerHTML = '<div class="meta">暂无请求日志。每一次对话会出现一条（模型/状态/耗时/首字/tokens）。</div>';
+        return;
+      }
+      box.innerHTML = calls.map((c) => {
+        const cls = c.status >= 500 ? 'error' : c.status >= 400 ? 'warn' : '';
+        const tps = c.ms ? Math.round(c.ms) + 'ms' : '';
+        const ttft = c.ttftMs ? `首字${Math.round(c.ttftMs)}ms` : '';
+        const sw = c.switches ? `换号${c.switches}` : '';
+        const extra = [tps, ttft, sw].filter(Boolean).join(' · ');
+        const err = c.error ? `<div class="kv" style="color:#d2453d">${escapeHtml(c.error)}</div>` : '';
+        return `<div class="log-line ${cls}"><span class="t">${fmtTime(c.t)}</span>[${c.status}] ${escapeHtml(c.model || '?')}${c.stream ? ' 流' : ''} · ${extra}${c.account ? ' · ' + escapeHtml(c.account) : ''}${err}</div>`;
+      }).join('');
+    } else {
+      $('logCount').textContent = String(logs.length);
+      if (!logs.length) {
+        box.innerHTML = '<div class="meta">暂无操作日志。启动/停止网关、登录、签到、配置保存等都会记在这里。</div>';
+        return;
+      }
+      box.innerHTML = logs.map((l) => {
+        const cls = l.level === 'error' ? 'error' : l.level === 'warn' ? 'warn' : '';
+        return `<div class="log-line ${cls}"><span class="t">${fmtTime(l.t)}</span>${escapeHtml(l.message)}</div>`;
+      }).join('');
     }
-    box.innerHTML = logs.slice().reverse().map((l) => {
-      const d = new Date(l.t);
-      const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
-      const cls = l.level === 'error' ? 'error' : l.level === 'warn' ? 'warn' : '';
-      return `<div class="log-line ${cls}"><span class="t">${time}</span>${escapeHtml(l.message)}</div>`;
-    }).join('');
+    box.scrollTop = box.scrollHeight;
   } catch (e) {
     $('logBox').innerHTML = '<div class="meta">加载日志失败：' + escapeHtml(e.message) + '</div>';
   }
@@ -661,6 +692,13 @@ $('btnClearLogs').addEventListener('click', async () => {
   try { await invoke('ui.clear_logs'); await loadLogs(); toast('已清空'); }
   catch (e) { toast('清空失败：' + e.message); }
 });
+function renderLogView() {
+  $('segOpLog').classList.toggle('on', logView === 'op');
+  $('segCallLog').classList.toggle('on', logView === 'call');
+}
+$('segOpLog').addEventListener('click', () => { logView = 'op'; renderLogView(); loadLogs(); });
+$('segCallLog').addEventListener('click', () => { logView = 'call'; renderLogView(); loadLogs(); });
+renderLogView();
 $('segOrder').addEventListener('click', () => setStrategy('order'));
 $('segRR').addEventListener('click', () => setStrategy('roundrobin'));
 $('segCredit').addEventListener('click', () => setStrategy('credit'));
