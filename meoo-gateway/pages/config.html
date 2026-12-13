@@ -146,6 +146,13 @@
     <button class="ghost sm" id="btnEnsureProject">开通 / 复用项目</button>
     <button class="ghost sm" id="btnRefresh">刷新</button>
   </div>
+  <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap">
+    <span class="meta" style="margin:0">调度</span>
+    <button class="ghost sm" data-strategy="order" id="segOrder">顺序优先</button>
+    <button class="ghost sm" data-strategy="roundrobin" id="segRR">轮转</button>
+    <button class="ghost sm" data-strategy="credit" id="segCredit">积分优先</button>
+  </div>
+  <div class="meta" id="strategyHint">顺序优先：按账号顺序取第一个可用号。</div>
   <div id="accounts" style="margin-top:8px"></div>
   <div class="meta" id="acctEmpty" style="display:none">还没有账号，先在上方登录。</div>
 </div>
@@ -227,7 +234,35 @@ async function refreshState() {
   $('btnStart').disabled = st.running;
   $('btnStop').disabled = !st.running;
   $('tgAutoStart').checked = st.autoStart;
+  renderStrategy(st.strategy || 'order');
   return st;
+}
+
+const STRATEGY_HINT = {
+  order: '顺序优先：按账号顺序取第一个可用号。',
+  roundrobin: '轮转：每次请求轮着用下一个账号，均衡分摊。',
+  credit: '积分优先：每次选当前积分最高的账号。',
+};
+
+function renderStrategy(strategy) {
+  const cur = strategy || 'order';
+  for (const b of [$('segOrder'), $('segRR'), $('segCredit')]) {
+    const on = b.getAttribute('data-strategy') === cur;
+    b.classList.toggle('ghost', !on);
+    b.style.background = on ? 'var(--aiverse-primary, #3b6cf6)' : '';
+    b.style.color = on ? 'var(--aiverse-on-primary, #fff)' : '';
+  }
+  $('strategyHint').textContent = STRATEGY_HINT[cur] || STRATEGY_HINT.order;
+}
+
+async function setStrategy(strategy) {
+  try {
+    await invoke('ui.set_strategy', { strategy });
+    renderStrategy(strategy);
+    toast('调度策略已切换');
+  } catch (e) {
+    toast('切换失败：' + e.message);
+  }
 }
 
 async function loadConfig() {
@@ -463,6 +498,9 @@ $('btnEnsureProject').addEventListener('click', ensureProject);
 $('btnRefresh').addEventListener('click', refreshAccounts);
 $('btnCheckin').addEventListener('click', checkinAll);
 $('btnCredit').addEventListener('click', refreshCredit);
+$('segOrder').addEventListener('click', () => setStrategy('order'));
+$('segRR').addEventListener('click', () => setStrategy('roundrobin'));
+$('segCredit').addEventListener('click', () => setStrategy('credit'));
 
 (async () => {
   try {

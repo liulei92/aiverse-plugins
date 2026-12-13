@@ -270,6 +270,7 @@ const handlers = {
       apiKeys: (cfg.apiKeys || []).length,
       lanMode: !!cfg.lanMode,
       autoStart: cfg.autoStart !== false,
+      strategy: config.getStrategy('meoo'),
     };
   },
 
@@ -326,6 +327,12 @@ const handlers = {
   'ui.set_provider_enabled': async (args) => {
     config.setEnabled('meoo', !!(args && args.enabled));
     return { ok: true, disabled: !(args && args.enabled) };
+  },
+
+  'ui.set_strategy': async (args) => {
+    const strategy = String((args && args.strategy) || '');
+    config.setStrategy('meoo', strategy);
+    return { ok: true, strategy: config.getStrategy('meoo') };
   },
 
   'ui.set_account_enabled': async (args) => {

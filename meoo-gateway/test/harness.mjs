@@ -282,6 +282,34 @@ await test('gateway：并发 start 去重', async () => {
   await gateway.stop();
 });
 
+// ── 8. 调度策略读写 ──────────────────────────────────────────
+
+const config = require('../lib/config');
+
+await test('config：策略默认 order，可切 roundrobin / credit，非法值报错', () => {
+  assert.equal(config.getStrategy('meoo'), 'order');
+  config.setStrategy('meoo', 'roundrobin');
+  assert.equal(config.getStrategy('meoo'), 'roundrobin');
+  config.setStrategy('meoo', 'credit');
+  assert.equal(config.getStrategy('meoo'), 'credit');
+  // 切回 order 等于删键，读回默认
+  config.setStrategy('meoo', 'order');
+  assert.equal(config.getStrategy('meoo'), 'order');
+  assert.throws(() => config.setStrategy('meoo', 'bogus'));
+});
+
+await test('registry：roundrobin 轮转选中不同账号', () => {
+  config.setStrategy('meoo', 'roundrobin');
+  for (const a of registry.listAccounts('meoo')) registry.removeAccount('meoo', a.uid);
+  registry.addAccount(accounts.makeAccount('meoo', 'a1', 'A', JSON.stringify({ apiKey: 'k1' })));
+  registry.addAccount(accounts.makeAccount('meoo', 'a2', 'B', JSON.stringify({ apiKey: 'k2' })));
+  const first = registry.pickAccount('meoo');
+  const second = registry.pickAccount('meoo');
+  assert.notEqual(first.uid, second.uid, '轮转応选中不同账号');
+  for (const a of registry.listAccounts('meoo')) registry.removeAccount('meoo', a.uid);
+  config.setStrategy('meoo', 'order');
+});
+
 // ── 汇总 ──────────────────────────────────────────────────────
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
