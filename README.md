@@ -9,7 +9,6 @@
 | 百度搭子网关 | [`dumate-gateway/`](dumate-gateway/) | `liulei92.dumate-gateway` | 把百度搭子账号的模型积分接成本地 OpenAI 兼容网关 |
 | 剪贴板助手 | [`clip/`](clip/) | `liulei92.clip` | 写入或读取系统剪贴板，生成文本后主动复制并弹提示条 |
 | GPT 网关 | [`gpt-gateway/`](gpt-gateway/) | `liulei92.gpt-gateway` | 把 begamob 反代模型与 goatchat 生图接成本地 OpenAI 兼容网关 |
-| 秒悟网关 | [`meoo-gateway/`](meoo-gateway/) | `liulei92.meoo-gateway` | 把秒悟（Meoo）账号经 OpenAI 兼容网关接成本地网关，设备/Cookie 登录 |
 | 星辰文生图网关 | [`teleai-gateway/`](teleai-gateway/) | `liulei92.teleai-gateway` | 把星辰 MaaS 的 Xing-Image2.0 文生图接成本地 OpenAI 兼容网关 |
 | 汲影 | [`sv-parser/`](sv-parser/) | `liulei92.sv-parser` | 解析抖音、小红书、哔哩哔哩、微博的分享链接并下载到执行环境 |
 | 破甲微实验室 | [`dsh-purge/`](dsh-purge/) | `liulei92.purge-lab` | 浏览、编辑并注入破甲提示词，安装随包红队技能包 |
@@ -129,42 +128,6 @@ python3 scripts/validate_index.py
 - 上游对无效模型名也返回 200 兜底，模型列表只收实测自称一致的几个；
 - 免费上游有 CF 限流与模型路由漂移，失败时插件退避重试；
 - 局域网模式与访问鉴权未真机验证。
-
-## meoo-gateway（秒悟网关）
-
-把秒悟（Meoo）账号接成本地 OpenAI 兼容网关。协议移植自 `@magpie-community/opencode-meoo-auth`（MIT，固定提交 b2116249）。
-
-| 项 | 值 |
-|---|---|
-| 插件 ID | `liulei92.meoo-gateway` |
-| 默认地址 | `http://127.0.0.1:19011/v1` |
-| 提供商格式 | OpenAI 兼容（`api.meoo.host` 兼容网关） |
-| 访问密钥 | 默认关闭；开启后校验 `Authorization: Bearer` / `x-api-key` |
-| 内置模型 | 由项目 AK 拉取模型目录，ID 形如 `模型名@Meoo（秒悟）` |
-| 工具 | `status` / `start` / `stop` / `models` / `accounts` / `add_account` / `remove_account` / `refresh_credit` / `checkin` |
-
-功能：
-
-- 三类凭据分开存：个人 AK（身份/积分/开项目）、项目 AK（模型网关）、网页 Cookie（签到与积分批次）；
-- 设备授权与 Cookie 两种登录，Cookie 一次粘贴可完成登录 + 建个人 AK + 签到三件事；
-- 项目凭证显式开通/复用（「开通项目」按钮），缺失时对话明确报错，**绝不把个人 AK 发到模型网关**；
-- 对话经 `api.meoo.host` OpenAI 兼容网关转发，内置 1 MiB 请求体压缩（历史图片剥离、超长消息摇头去尾、tool 消息成对丢弃）；
-- 积分优先个人 AK 总余额，失败退回 Cookie 批次合计；签到需 Cookie，无 Cookie 明确提示不可用；
-- 宿主启动与每轮请求前自动看护网关（`app.started` / `agent.request.started`），手动 `stop` 后不再自动拉起。
-
-上手：
-
-1. 插件页登录（设备授权或粘贴 Cookie）；
-2. 账号区点「开通 / 复用项目」拿到项目 AK，模型目录与对话就用它；
-3. 提供商填 `http://127.0.0.1:19011/v1`，密钥按插件页设置；
-4. 有 Cookie 的账号可在账号区「全部签到」领每日登录积分。
-
-已知限制：
-
-- 签到与积分批次需要网页 Cookie，设备授权拿不到 Cookie；
-- 项目凭证开通会消耗 Meoo 云额度，额度满时只读复用已有项目、绝不删改远端项目；
-- 宿主侧载与真机联调未验证，测试均为假上游桩；
-- 本地不编译不跑宿主测试，验证以 harness 与真机为凭。
 
 ## teleai-gateway（星辰文生图网关）
 

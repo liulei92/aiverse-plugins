@@ -61,26 +61,6 @@
       "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/gpt-gateway/assets/icon.png"
     },
     {
-      "id": "liulei92.meoo-gateway",
-      "name": {
-        "default": "Meoo Gateway",
-        "zh-CN": "秒悟网关"
-      },
-      "description": {
-        "default": "Meoo (秒悟) OpenAI-compatible gateway: device-authorization / cookie login, project-credential onboarding, model catalog and chat completions through api.meoo.host, with 1 MiB request-body shrink, credit query and daily login points. Protocol ported from @magpie-community/opencode-meoo-auth.",
-        "zh-CN": "秒悟 OpenAI 兼容网关：设备授权 / Cookie 登录、开通项目凭证、经 api.meoo.host 的模型目录与对话，内置 1 MiB 请求体压缩、积分查询与每日登录积分。协议移植自 @magpie-community/opencode-meoo-auth。"
-      },
-      "author": "liulei92",
-      "repository": "https://github.com/liulei92/aiverse-plugins",
-      "version": "1.0.4",
-      "license": "MIT",
-      "tags": [
-        "provider",
-        "tool"
-      ],
-      "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/meoo-gateway/assets/icon.png"
-    },
-    {
       "id": "liulei92.teleai-gateway",
       "name": {
         "default": "TeleAI Image Gateway",
