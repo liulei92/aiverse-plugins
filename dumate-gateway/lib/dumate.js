@@ -15,6 +15,8 @@
  *   POST dumate-svc.baidu.com/gateway/apis/v1/chat/completions  对话（OpenAI 兼容 SSE）
  */
 
+const config = require('./config');
+
 const CONSOLE_BASE = 'https://console.bce.baidu.com';
 const LOGIN_URL =
   'https://login.bce.baidu.com/?from=oa_dumate&redirect=https%3A%2F%2Fconsole.bce.baidu.com%2F';
@@ -26,7 +28,6 @@ const UA =
 
 // console 接口 20s；chat 只卡首字节（宿主首字节超时 300s），流开始后不再计时
 const CONSOLE_TIMEOUT_MS = 20000;
-const FIRST_BYTE_TIMEOUT_MS = 300000;
 // 服务端给 ~14h，magpie 按 1 小时主动刷新；有 expired_at 时以它为准
 const TOKEN_TTL_MS = 60 * 60 * 1000;
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
@@ -368,6 +369,12 @@ async function fetchPoints(cookies, opts) {
     checkinDays: (bonus && bonus.totalTimes) || 0,
     expiringAt: soonest ? soonest.ms : 0,
     expiringPoints: soonest ? soonest.points : 0,
+    packCount: active.length,
+    packSignature: JSON.stringify(active.map((pack) => [
+      String(pack.id || pack.packId || ''),
+      numOf(pack.totalPoints),
+      String(pack.expireDate || ''),
+    ]).map((pack) => JSON.stringify(pack)).sort()),
     otherPools,
     futurePoints,
   };
@@ -525,7 +532,7 @@ function completionToChunkLine(text) {
  * 发起一次对话请求。
  *
  * 401/3xx 先清 token 缓存重取一次；仍失败返回 status=401 交给网关换号。
- * 首字节超时 300s，拿到响应头就撤掉计时器，长回答不会被掐断。
+ * 首字节超时从配置读取，拿到响应头就撤掉计时器，长回答不会被掐断。
  */
 async function openChat(cookies, bodyText, onLine, opts) {
   const options = opts || {};
@@ -538,7 +545,7 @@ async function openChat(cookies, bodyText, onLine, opts) {
     const timer = new AbortController();
     const timerId = setTimeout(
       () => timer.abort(new Error('DuMate 上游首字节超时')),
-      FIRST_BYTE_TIMEOUT_MS,
+      config.firstByteTimeoutMs(),
     );
     const signals = options.signal ? [options.signal, timer.signal] : [timer.signal];
     const signal = typeof AbortSignal.any === 'function' ? AbortSignal.any(signals) : signals[0];

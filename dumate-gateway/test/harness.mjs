@@ -17,6 +17,9 @@ const accountsLib = require('../lib/accounts.js');
 const calllog = require('../lib/logs.js');
 const { MODELS, AS_OF, upstreamIdOf, displayNameOf } = require('../lib/models.js');
 const configLib = require('../lib/config.js');
+const store = require('../lib/store.js');
+store.attachMemory();
+await accountsLib.warm();
 
 let passed = 0;
 let failed = 0;
@@ -884,13 +887,10 @@ function httpGet(port, pathText) {
 
 let seedSeq = 0;
 
-function seedAccount(key) {
+async function seedAccount(key) {
   seedSeq += 1;
   const suffix = String(seedSeq);
-  const file = path.join(process.env.AICODE_DATA_DIR, 'accounts.json');
-  fs.writeFileSync(
-    file,
-    JSON.stringify([
+  await accountsLib.saveAll([
       {
         uid: 'test-uid-' + suffix,
         name: '测试账号',
@@ -902,8 +902,7 @@ function seedAccount(key) {
         credit: 10,
         creditAt: Date.now(),
       },
-    ]),
-  );
+    ]);
   const cfgFile = path.join(process.env.AICODE_DATA_DIR, 'config.json');
   fs.writeFileSync(
     cfgFile,
@@ -912,7 +911,7 @@ function seedAccount(key) {
 }
 
 await test('网关集成：流式对话透传并改写模型名', async () => {
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': sseResponse([
@@ -935,7 +934,7 @@ await test('网关集成：流式对话透传并改写模型名', async () => {
 });
 
 await test('网关集成：暴露名反查回上游 id 发请求，回显保持暴露名', async () => {
-  seedAccount();
+  await seedAccount();
   const calls = mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': sseResponse([
@@ -957,7 +956,7 @@ await test('网关集成：暴露名反查回上游 id 发请求，回显保持�
 });
 
 await test('网关集成：非流式聚合为单个 completion', async () => {
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': sseResponse([
@@ -981,7 +980,7 @@ await test('网关集成：非流式聚合为单个 completion', async () => {
 });
 
 await test('网关集成：未设密钥时放行（回环自用）', async () => {
-  seedAccount([]);
+  await seedAccount([]);
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': sseResponse([JSON.stringify({ choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: 'stop' }] }), '[DONE]']),
@@ -997,7 +996,7 @@ await test('网关集成：未设密钥时放行（回环自用）', async () =>
 });
 
 await test('网关集成：上游不发 [DONE] 时由网关补上', async () => {
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': sseResponse([
@@ -1018,7 +1017,7 @@ await test('网关集成：上游不发 [DONE] 时由网关补上', async () => 
 });
 
 await test('网关集成：零帧流返回 502 而不是假成功', async () => {
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': sseResponse(['[DONE]']),
@@ -1034,7 +1033,7 @@ await test('网关集成：零帧流返回 502 而不是假成功', async () => 
 });
 
 await test('网关集成：非流式截断返回 502，不伪装成 stop', async () => {
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': sseResponse([JSON.stringify({ choices: [{ index: 0, delta: { content: '半截' } }] })]),
@@ -1051,7 +1050,7 @@ await test('网关集成：非流式截断返回 502，不伪装成 stop', async
 });
 
 await test('网关集成：上游 JSON 回复也能正常聚合', async () => {
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': jsonResponse({
@@ -1073,14 +1072,144 @@ await test('网关集成：上游 JSON 回复也能正常聚合', async () => {
   }
 });
 
+await test('账号 FIFO：同账号并发三条聊天只会串行打到上游', async () => {
+  await seedAccount();
+  let active = 0;
+  let maxActive = 0;
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'serial-token', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      active -= 1;
+      return sseResponse([
+        JSON.stringify({ choices: [{ index: 0, delta: { content: 'serial' }, finish_reason: 'stop' }] }),
+        '[DONE]',
+      ]);
+    },
+  });
+  try {
+    await gateway.start(18937);
+    const results = await Promise.all(Array.from({ length: 3 }, () =>
+      httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key')));
+    eq(results.map((result) => result.status), [200, 200, 200]);
+    eq(maxActive, 1, '单账号同一时刻最多一个上游请求');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('账号 FIFO：首个 429 后队列请求不再同时打上游', async () => {
+  await seedAccount();
+  let calls = 0;
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'serial-429-token', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': async () => {
+      calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return {
+        ok: false,
+        status: 429,
+        headers: { get: (name) => name === 'guard-retry-after-ms' ? '60000' : 'application/json' },
+        text: async () => '{"error":{"message":"limited"}}',
+        body: null,
+      };
+    },
+  });
+  try {
+    await gateway.start(18937);
+    const results = await Promise.all(Array.from({ length: 3 }, () =>
+      httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key')));
+    eq(results.map((result) => result.status), [429, 429, 429]);
+    eq(calls, 1, '其余排队请求应在拿锁后看到冷却状态，不再打上游');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('积分 FIFO：排队期间重登后使用最新凭据', async () => {
+  await seedAccount();
+  const lock = require('../lib/account-lock.js');
+  const snapshot = accountsLib.listAll()[0];
+  const release = await lock.acquire(snapshot.uid);
+  const pending = checkinLib.refreshPoints(snapshot);
+  mockFetch({
+    quota_overview: (_url, init) => {
+      assert(init.headers.Cookie.includes('new-after-queue'), '拿锁后应读取最新账号凭据');
+      return jsonResponse({ code: 0, result: { subscription: [], incremental: [] } });
+    },
+    loginBonusInfo: jsonResponse({ code: 0, result: { hasIssued: false } }),
+  });
+  try {
+    await accountsLib.update((list) => { list[0].cookies = [{ name: 'bce-sessionid', value: 'new-after-queue' }]; });
+    release();
+    await pending;
+  } finally {
+    release();
+    restoreFetch();
+    await calllog.clear();
+  }
+});
+
+await test('积分 FIFO：排队期间删除账号后不再请求上游', async () => {
+  await seedAccount();
+  const lock = require('../lib/account-lock.js');
+  const snapshot = accountsLib.listAll()[0];
+  const release = await lock.acquire(snapshot.uid);
+  const pending = checkinLib.refreshPoints(snapshot);
+  const calls = mockFetch({});
+  const observed = pending.then(() => null, (error) => error);
+  try {
+    await accountsLib.saveAll([]);
+    release();
+    assert((await observed)?.message.includes('账号不存在'), '删除后应直接拒绝任务');
+    eq(calls.length, 0);
+  } finally {
+    release();
+    restoreFetch();
+  }
+});
+
+await test('积分窗口：刷新余额下降只累计窗口净减少并写结构化日志', async () => {
+  await calllog.clear();
+  await seedAccount();
+  const expires = Math.floor(Date.now() / 1000) + 3600;
+  mockFetch({
+    quota_overview: [10, 15].map((used) => jsonResponse({ code: 0, result: {
+      subscription: [{ product: 'dumate', status: 'active', totalPoints: '100', usedPoints: String(used), expireDate: expires }],
+      incremental: [],
+    } })),
+    loginBonusInfo: jsonResponse({ code: 0, result: { hasIssued: true } }),
+  });
+  try {
+    await checkinLib.refreshPoints(accountsLib.listAll()[0]);
+    await checkinLib.refreshPoints(accountsLib.listAll()[0]);
+    const current = accountsLib.listAll()[0];
+    eq(current.credit, 85, '调度余额维持原始语义');
+    eq(current.consumed, 5);
+    assert(current.consumedSince > 0, '首次刷新建立窗口起点');
+    eq(accountsLib.publicView(current).consumed, 5);
+    const entries = calllog.list().filter((entry) => entry.kind === 'points');
+    eq(entries.length, 2);
+    eq(entries[0].delta, 0);
+    eq(entries[1].delta, 5);
+  } finally {
+    await calllog.clear();
+    restoreFetch();
+  }
+});
+
 await test('网关集成：token 失效→401 且账号标 invalid', async () => {
-  seedAccount();
+  await seedAccount();
   mockFetch({ 'token/get': jsonResponse({ code: 401, message: '登录凭证已过期' }) });
   try {
     await gateway.start(18937);
     const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
     eq(r.status, 401);
-    const acc = JSON.parse(fs.readFileSync(path.join(process.env.AICODE_DATA_DIR, 'accounts.json'), 'utf8'))[0];
+    const acc = accountsLib.listAll()[0];
     eq(acc.valid, 'invalid');
   } finally {
     await gateway.stop();
@@ -1089,7 +1218,7 @@ await test('网关集成：token 失效→401 且账号标 invalid', async () =>
 });
 
 await test('网关集成：429 只冷却账号的当前模型，其他模型仍可用', async () => {
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': [
@@ -1117,11 +1246,8 @@ await test('网关集成：429 只冷却账号的当前模型，其他模型仍�
 });
 
 await test('网关集成：账号缺 Cookie 时提示重新登录，不误报冷却', async () => {
-  seedAccount();
-  const file = path.join(process.env.AICODE_DATA_DIR, 'accounts.json');
-  const list = JSON.parse(fs.readFileSync(file, 'utf8'));
-  list[0].cookies = [];
-  fs.writeFileSync(file, JSON.stringify(list));
+  await seedAccount();
+  await accountsLib.update((list) => { list[0].cookies = []; });
   try {
     await gateway.start(18937);
     const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
@@ -1133,7 +1259,7 @@ await test('网关集成：账号缺 Cookie 时提示重新登录，不误报冷
 });
 
 await test('网关集成：5xx 给账号 60s 冷却', async () => {
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': { ok: false, status: 500, headers: { get: () => 'application/json' }, text: async () => '{"error":"boom"}', body: null },
@@ -1142,7 +1268,7 @@ await test('网关集成：5xx 给账号 60s 冷却', async () => {
     await gateway.start(18937);
     const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
     eq(r.status, 500);
-    const acc = JSON.parse(fs.readFileSync(path.join(process.env.AICODE_DATA_DIR, 'accounts.json'), 'utf8'))[0];
+    const acc = accountsLib.listAll()[0];
     assert(acc.networkCooldownUntil > Date.now(), '5xx 应写入账号级网络冷却');
   } finally {
     await gateway.stop();
@@ -1208,7 +1334,7 @@ await test('调用日志：超过 256KB 触发裁剪，文件不会无限长', a
 
 await test('调用日志：无账号 404 与坏 JSON 400 也各记一条', async () => {
   await calllog.clear();
-  fs.writeFileSync(path.join(process.env.AICODE_DATA_DIR, 'accounts.json'), '[]');
+  await accountsLib.saveAll([]);
   fs.writeFileSync(path.join(process.env.AICODE_DATA_DIR, 'config.json'), JSON.stringify({ port: 18937, apiKeys: [], autoStart: false, autoCheckin: false, strategy: 'credit' }));
   try {
     await gateway.start(18937);
@@ -1244,7 +1370,7 @@ await test('调用日志：超长模型名落盘前截断到 64 字符', () => {
 
 await test('调用日志：key 不对的 401 也留一条', async () => {
   await calllog.clear();
-  seedAccount();
+  await seedAccount();
   try {
     await gateway.start(18937);
     const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'wrong-key');
@@ -1259,7 +1385,7 @@ await test('调用日志：key 不对的 401 也留一条', async () => {
 
 await test('调用日志：上游流内 error 记成 502，不记成 200', async () => {
   await calllog.clear();
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': sseResponse([
@@ -1281,7 +1407,7 @@ await test('调用日志：上游流内 error 记成 502，不记成 200', async
 
 await test('调用日志：上游没给 usage 时 tokens 记 null 而不是 0', async () => {
   await calllog.clear();
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': sseResponse([
@@ -1320,7 +1446,7 @@ await test('调用日志：超大文件只读尾部，不会把整文件读进�
 
 await test('调用日志：成功流式请求记下状态/耗时/首字/tokens', async () => {
   await calllog.clear();
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': sseResponse([
@@ -1351,7 +1477,7 @@ await test('调用日志：成功流式请求记下状态/耗时/首字/tokens',
 
 await test('调用日志：上游 429 诊断字段可见且脱敏', async () => {
   await calllog.clear();
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': {
@@ -1383,7 +1509,7 @@ await test('调用日志：上游 429 诊断字段可见且脱敏', async () => 
 
 await test('调用日志：非 2xx 落脱敏错误摘要', async () => {
   await calllog.clear();
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': {
@@ -1413,7 +1539,7 @@ await test('调用日志：非 2xx 落脱敏错误摘要', async () => {
 
 await test('调用日志：失败请求也落一条（状态码可见）', async () => {
   await calllog.clear();
-  seedAccount();
+  await seedAccount();
   mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'chat/completions': { ok: false, status: 500, headers: { get: () => 'application/json' }, text: async () => '{"error":"boom"}', body: null },
@@ -1433,7 +1559,7 @@ await test('调用日志：失败请求也落一条（状态码可见）', async
 });
 
 await test('网关集成：缺 key 返回 401', async () => {
-  seedAccount();
+  await seedAccount();
   try {
     await gateway.start(18937);
     const r = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'wrong-key');
@@ -1458,7 +1584,7 @@ await test('网关：局域网地址只列回环之外的 IPv4', async () => {
 });
 
 await test('网关集成：局域网模式监听 0.0.0.0，回环仍可访问', async () => {
-  seedAccount();
+  await seedAccount();
   try {
     const r = await gateway.start(18937, true);
     eq(r.host, '0.0.0.0');
@@ -1469,6 +1595,48 @@ await test('网关集成：局域网模式监听 0.0.0.0，回环仍可访问', 
   } finally {
     await gateway.stop();
     eq(gateway.bindHost(), '127.0.0.1');
+  }
+});
+
+await test('首字节超时配置：缺省 300 秒，边界 1–900 秒', () => {
+  const before = configLib.read();
+  try {
+    configLib.write({});
+    eq(configLib.firstByteTimeoutMs(), 300000);
+    for (const value of [0, -1, 901, 1.5, 'invalid']) {
+      configLib.write({ firstByteTimeoutSeconds: value });
+      eq(configLib.firstByteTimeoutMs(), 300000);
+    }
+    for (const value of [1, 300, 900]) {
+      configLib.write({ firstByteTimeoutSeconds: value });
+      eq(configLib.firstByteTimeoutMs(), value * 1000);
+    }
+  } finally {
+    configLib.write(before);
+  }
+});
+
+await test('网关集成：1 秒上游无响应 → 502 并冷却 60 秒', async () => {
+  await seedAccount();
+  configLib.write({ ...configLib.read(), firstByteTimeoutSeconds: 1 });
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'timeout-token', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': (_url, init) => new Promise((resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+    }),
+  });
+  try {
+    await gateway.start(18937);
+    const started = Date.now();
+    const result = await httpPost(18937, JSON.stringify({ model: 'kimi-k3', messages: [] }), 'test-key');
+    eq(result.status, 502);
+    assert(result.text.includes('首字节超时'), '错误应明确首字节超时');
+    assert(Date.now() - started < 5000, '应在预算内返回');
+    const remaining = accountsLib.listAll()[0].networkCooldownUntil - Date.now();
+    assert(remaining > 55000 && remaining <= 60000, '超时账号应进入60秒网络冷却');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
   }
 });
 

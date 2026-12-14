@@ -26,7 +26,10 @@
 - 端点：`/v1/models`、`/v1/chat/completions`、`/v1/me`、`/health`
 - 模型名映射：`/v1/models` 的 `id`/`name` 是映射后的名称，`internal_id` 是搭子真实 id；
   请求里映射名与真实 id 都认（大小写不敏感），发上游前统一转回真实 id
-- 调度策略：积分优先（默认）/ 轮转 / 顺序；签到按北京时间日去重
+- 调度策略：积分优先（默认）/ 轮转 / 顺序；同账号上游请求按 FIFO 串行；签到按北京时间日去重
+- 账号 Cookie 存在宿主 `host.secrets` 插件隔离加密区；首次升级自动迁移旧 `accounts.json`，普通文件只保存账号元数据；新增账号上限 100 个，每账号凭据值受宿主 64 KiB 限制
+- 上游首字节超时默认 300 秒，可在设置页配置 1–900 秒；收到响应头后不限制长回答
+- 账号消耗按积分刷新快照估算：连续快照间余额下降且积分包未变化时累计，包变化、余额上涨或跨过到期点会重置比较基线；不会把消耗归因到单条对话
 - 默认透传 `stream_options.include_usage`：上游回 usage，宿主才能显示 `↑in ↓out` 与首字/均速；上游 400 报不认这个字段时自动剥掉重试并记住，之后直接不带（此时统计为 0，不做伪造）
 - 上游非 2xx（不只 429）都会在请求日志记录脱敏后的错误码/摘要，429 另带 `Retry-After`、请求 ID 与账号尾号；不记录完整响应体或凭据
 - 积分只算搭子池（`product=dumate`）且 `status=active` 的包：`status=used` 的历史包与其它产品池（如 comate）不计入余额。其它产品池余额在账号页单独展示，不参与「积分优先」排序
@@ -38,11 +41,15 @@
 
 ```bash
 node test/harness.mjs
+node test/storage.mjs
+node test/points.mjs
+node test/account-lock.mjs
+node test/smoke.mjs
 ```
 
 离线冒烟：Cookie 解析与域过滤、推理档位改写、模型清单映射与名称双向解析、SSE 翻译与聚合、token 单飞与备用 host、
 积分分池（搭子池 / 混合池 / 历史包）、签到五分支、401 自愈、429 冷却时长与 `guard-retry-after-ms`、
-4xx 错误摘要脱敏落日志、网关流式/非流式集成。不联网、不消耗积分。
+4xx 错误摘要脱敏落日志、网关流式/非流式集成。其余测试覆盖 secrets 迁移与事务、积分快照统计、账号 FIFO，以及子进程 JSON-RPC / 真实监听 / provider 刷新与回滚。不联网、不消耗积分。
 
 ## 许可
 

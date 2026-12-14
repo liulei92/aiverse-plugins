@@ -25,9 +25,11 @@ const DEFAULTS = {
   // credit=积分最高优先（个人积分制对症，默认）/ roundrobin=轮转 / order=按添加顺序
   strategy: 'credit',
   rateLimitCooldownMinutes: 10,
+  firstByteTimeoutSeconds: 300,
 };
 
 const STRATEGIES = ['credit', 'roundrobin', 'order'];
+const FIRST_BYTE_MAX_SECONDS = 900;
 
 let cachedDir = null;
 
@@ -99,6 +101,13 @@ function rateLimitCooldownMinutes() {
   return Number.isInteger(value) && value >= 1 && value <= 1440 ? value : DEFAULTS.rateLimitCooldownMinutes;
 }
 
+function firstByteTimeoutMs() {
+  const value = Number(read().firstByteTimeoutSeconds);
+  const seconds = Number.isInteger(value) && value >= 1 && value <= FIRST_BYTE_MAX_SECONDS
+    ? value : DEFAULTS.firstByteTimeoutSeconds;
+  return seconds * 1000;
+}
+
 /**
  * 访问密钥。
  *
@@ -136,6 +145,7 @@ module.exports = {
   PLUGIN_ID,
   DEFAULTS,
   STRATEGIES,
+  FIRST_BYTE_MAX_SECONDS,
   dataDir,
   configFile,
   read,
@@ -143,6 +153,7 @@ module.exports = {
   strategy,
   setStrategy,
   rateLimitCooldownMinutes,
+  firstByteTimeoutMs,
   apiKeys,
   generateApiKey,
   clearApiKeys,

@@ -18,6 +18,7 @@ const accounts = require('./accounts');
 const dumate = require('./dumate');
 const sse = require('./sse');
 const calllog = require('./logs');
+const accountLock = require('./account-lock');
 const { MODELS, AS_OF, upstreamIdOf, displayNameOf } = require('./models');
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -155,18 +156,17 @@ function formatWait(seconds) {
   return seconds >= 120 ? `约 ${Math.round(seconds / 60)} 分钟` : `约 ${seconds} 秒`;
 }
 
-function cooldown(uid, ms) {
-  const list = accounts.listAll();
-  const target = accounts.find(list, uid);
-  if (!target) return;
-  target.networkCooldownUntil = Date.now() + ms;
-  accounts.saveAll(list);
+async function cooldown(uid, ms) {
+  await accounts.update((list) => {
+    const target = accounts.find(list, uid);
+    if (target) target.networkCooldownUntil = Date.now() + ms;
+  });
 }
 
-function modelCooldown(uid, model, ms) {
-  const list = accounts.listAll();
-  const target = accounts.find(list, uid);
-  if (!target) return;
+async function modelCooldown(uid, model, ms) {
+  await accounts.update((list) => {
+    const target = accounts.find(list, uid);
+    if (!target) return;
   if (model.length > 128) return;
   if (!target.modelCooldowns || typeof target.modelCooldowns !== 'object' || Array.isArray(target.modelCooldowns)) target.modelCooldowns = {};
   const now = Date.now();
@@ -183,17 +183,17 @@ function modelCooldown(uid, model, ms) {
     enumerable: true,
     configurable: true,
   });
-  accounts.saveAll(list);
+  });
 }
 
-function markInvalid(uid) {
-  const list = accounts.listAll();
-  const target = accounts.find(list, uid);
-  if (!target) return;
-  target.valid = 'invalid';
-  target.checkedAt = Date.now();
-  target.invalidAt = Date.now();
-  accounts.saveAll(list);
+async function markInvalid(uid) {
+  await accounts.update((list) => {
+    const target = accounts.find(list, uid);
+    if (!target) return;
+    target.valid = 'invalid';
+    target.checkedAt = Date.now();
+    target.invalidAt = Date.now();
+  });
 }
 
 // ── 路由：模型清单 ────────────────────────────────────────────
@@ -392,9 +392,19 @@ async function handleChat(req, res, rawBody) {
       }
     };
 
+    let releaseAccount = null;
     try {
+      releaseAccount = await accountLock.acquire(account.uid, {
+        signal: abortController && abortController.signal,
+        timeoutMs: 30000,
+      });
+      const current = accounts.find(accounts.listAll(), account.uid);
+      if (!isPickable(current, Date.now(), model)) {
+        excluded.add(account.uid);
+        continue;
+      }
       const result = await dumate.openChat(
-        account.cookies,
+        current.cookies,
         bodyText,
         (line) => emit(translator.translate(line)),
         { signal: abortController && abortController.signal, accountId: account.uid },
@@ -416,7 +426,7 @@ async function handleChat(req, res, rawBody) {
 
       if (result.status === 401) {
         // token 重取后仍 401：凭证已死，标失效再换号
-        markInvalid(account.uid);
+        await markInvalid(account.uid);
         lastError = { status: 401, message: 'DuMate 登录态已失效，请在插件里重新登录' };
         if (!headersSent && switched < maxSwitches) {
           excluded.add(account.uid);
@@ -435,8 +445,8 @@ async function handleChat(req, res, rawBody) {
           message: result.upstreamError || result.errorText || `DuMate 返回 HTTP ${result.status}`,
         };
         // 冷却与能不能换号无关：单账号也要避免立刻被再次选中
-        if (result.status === 429) modelCooldown(account.uid, model, rateLimitCooldownMs(result));
-        else if (result.status >= 500) cooldown(account.uid, NETWORK_COOLDOWN_MS);
+        if (result.status === 429) await modelCooldown(account.uid, model, rateLimitCooldownMs(result));
+        else if (result.status >= 500) await cooldown(account.uid, NETWORK_COOLDOWN_MS);
         if (!headersSent && switchableStatus(result.status) && switched < maxSwitches) {
           excluded.add(account.uid);
           switched += 1;
@@ -480,6 +490,15 @@ async function handleChat(req, res, rawBody) {
       res.end();
       return;
     } catch (e) {
+      if (e && e.code === 'ACCOUNT_QUEUE_TIMEOUT') {
+        lastError = { status: 429, message: '该账号仍在处理上一条请求，请稍后重试' };
+        excluded.add(account.uid);
+        if (switched < maxSwitches && pickAccount(excluded, model)) {
+          switched += 1;
+          continue;
+        }
+        return sendError(res, 429, lastError.message, 'rate_limit_exceeded', 'account_busy', { 'Retry-After': '1' });
+      }
       const aborted = e && (e.name === 'AbortError' || /aborted/i.test(String(e.message || '')));
       if (aborted) {
         if (!headersSent) sendError(res, 499, '请求已取消', 'client_closed');
@@ -495,7 +514,7 @@ async function handleChat(req, res, rawBody) {
       accounts.log('error', `对话失败：${e.message}`);
       lastError = { status: 502, message: e.message || '上游请求失败' };
       // 网络类失败给 60s 冷却：credit 策略下否则下次请求又会稳定选到同一账号
-      cooldown(account.uid, NETWORK_COOLDOWN_MS);
+      await cooldown(account.uid, NETWORK_COOLDOWN_MS);
       if (!headersSent && switched < maxSwitches) {
         excluded.add(account.uid);
         switched += 1;
@@ -514,10 +533,25 @@ async function handleChat(req, res, rawBody) {
         // 连接已断
       }
       return;
+    } finally {
+      if (releaseAccount) releaseAccount();
     }
   }
 
-  if (lastError) return sendError(res, lastError.status, lastError.message, 'upstream_error', lastError.status);
+  if (lastError) {
+    if (lastError.status === 429) return sendError(res, 429, lastError.message, 'rate_limit_exceeded', 'rate_limit_exceeded', { 'Retry-After': '1' });
+    return sendError(res, lastError.status, lastError.message, 'upstream_error', lastError.status);
+  }
+  const currentAccounts = accounts.listAll();
+  const serviceable = currentAccounts.filter((item) =>
+    item.enabled !== false && item.valid !== 'invalid' && Array.isArray(item.cookies) && item.cookies.length > 0,
+  );
+  const until = nextCooldownAt(serviceable, model);
+  if (serviceable.length && until > Date.now()) {
+    const retryAfter = Math.max(1, Math.ceil((until - Date.now()) / 1000));
+    return sendError(res, 429, `DuMate：该模型正在限流冷却，${formatWait(retryAfter)}后自动恢复；其他模型不受影响`,
+      'rate_limit_exceeded', 'rate_limit_exceeded', { 'Retry-After': String(retryAfter) });
+  }
   return sendError(res, 404, '没有可用账号', 'model_not_found');
 }
 

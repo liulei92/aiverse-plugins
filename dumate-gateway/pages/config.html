@@ -169,6 +169,7 @@
           <div class="grow">
             <div class="t">{{ state.accounts || 0 }} 个账号 · {{ state.models || 0 }} 个模型</div>
             <div class="s">{{ runningText }}</div>
+            <div v-if="state.storageError" class="s" style="color:var(--aiverse-error, #c8372d)">账号存储错误：{{ state.storageError }}</div>
           </div>
           <div class="actions">
             <button class="btn primary" :disabled="state.running" @click="start">启动</button>
@@ -207,6 +208,7 @@
                 {{ activeModelCooldowns(a).length }} 个模型冷却中
               </button>
             </div>
+            <div v-if="a.consumedSince" class="s">自 {{ time(a.consumedSince).slice(0, 5) }} 起累计减少 {{ a.consumed }} 积分（刷新快照估算）</div>
             <div v-if="poolNote(a)" class="s" style="opacity:.72">{{ poolNote(a) }}</div>
           </div>
           <div class="actions">
@@ -313,6 +315,10 @@
           <aicode-input v-model="rateLimitCooldownText" type="number" min="1" max="1440" placeholder="10"></aicode-input>
         </aicode-field>
         <div class="hint" style="padding-top:0">只影响之后触发的 429；已存在的冷却按原到期时间结束。</div>
+        <aicode-field label="上游首字节超时（秒）">
+          <aicode-input v-model="firstByteTimeoutText" type="number" min="1" max="900" placeholder="300"></aicode-input>
+        </aicode-field>
+        <div class="hint" style="padding-top:0">1–900 秒，默认 300 秒；只限制等待上游响应头，收到响应后不限制回答时长。</div>
         <div class="row tight">
           <div class="grow"><div class="t">允许局域网访问</div><div class="s">监听 0.0.0.0，地址在「账号」页网关卡片顶部复制</div></div>
           <aicode-switch v-model="lanAccess"></aicode-switch>
@@ -418,6 +424,7 @@ createApp({
     const strategy = ref('credit');
     const portText = ref('8937');
     const rateLimitCooldownText = ref('10');
+    const firstByteTimeoutText = ref('300');
     const cooldownOpenUid = ref('');
     const cooldownClock = ref(Date.now());
     let cooldownTimer = null;
@@ -513,6 +520,7 @@ createApp({
       strategy.value = state.value.strategy || 'credit';
       portText.value = String(state.value.port || 8937);
       rateLimitCooldownText.value = String(state.value.rateLimitCooldownMinutes || 10);
+      firstByteTimeoutText.value = String(state.value.firstByteTimeoutSeconds || 300);
       lanAccess.value = state.value.lan === true;
       autoCheckin.value = state.value.autoCheckin !== false;
     }
@@ -788,6 +796,7 @@ createApp({
           strategy: strategy.value,
           autoCheckin: autoCheckin.value,
           rateLimitCooldownMinutes: Number(rateLimitCooldownText.value),
+          firstByteTimeoutSeconds: Number(firstByteTimeoutText.value),
         });
         toast(r && r.restarted ? '已保存并重启网关' : '已保存');
         await refreshState();
@@ -806,6 +815,10 @@ createApp({
     }
 
     function callText(c) {
+      if (c.kind === 'points') {
+        const range = c.from === null || c.from === undefined ? '建立余额基线' : `${c.from} → ${c.to}`;
+        return `账号${c.account || '-'} 积分刷新 ${range} · 本次净减少 ${c.delta} · 窗口起点 ${time(c.sinceAt).slice(0, 5)} · ${c.packs} 个包`;
+      }
       const parts = [
         c.model || '-',
         '账号' + (c.account || '-'),
@@ -880,7 +893,7 @@ createApp({
     });
 
     return {
-      tab, state, accounts, models, logs, calls, logTab, logTabs, strategy, portText, rateLimitCooldownText, lanAccess, autoCheckin, pasteOpen, cookieText,
+      tab, state, accounts, models, logs, calls, logTab, logTabs, strategy, portText, rateLimitCooldownText, firstByteTimeoutText, lanAccess, autoCheckin, pasteOpen, cookieText,
       loginBusy, loginHint, checkinBusy, removeOpen, orderSheetOpen, orderIndex, moving,
       strategyOptions, totalCredit, checkedInToday, removeName, baseUrlText, runningText,
       fmt, time, ago, sessionText, poolNote, callText, callClass, activeModelCooldowns, cooldownRemaining, cooldownOpenUid, toggleCooldowns, resetModelCooldown, start, stop, toggleKey, copyKey, copyUrl, webLogin, pasteLogin, toggle, checkinOne, checkinAll,

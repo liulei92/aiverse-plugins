@@ -12,6 +12,9 @@
 
 const accounts = require('./accounts');
 const dumate = require('./dumate');
+const pointsUsage = require('./points');
+const calllog = require('./logs');
+const accountLock = require('./account-lock');
 
 const CHECKIN_BUDGET_MS = 25 * 1000;
 // 页面一次 ui.invoke 上限 60s，批量任务留 5s 余量
@@ -20,6 +23,18 @@ const RETRY_THROTTLE_MS = 30 * 60 * 1000;
 
 const inFlight = new Set();
 const lastAttemptAt = new Map();
+
+async function withAccountLock(account, operation) {
+  const release = await accountLock.acquire(account.uid, { timeoutMs: 30000 });
+  try {
+    const current = accounts.find(accounts.listAll(), account.uid);
+    if (!current) throw new Error('账号不存在');
+    if (!Array.isArray(current.cookies) || !current.cookies.length) throw new Error('账号缺少凭据，请重新登录');
+    return await operation(current);
+  } finally {
+    release();
+  }
+}
 
 /** 北京时间的日期键（Asia/Shanghai 无夏令时，固定 UTC+8）。 */
 function beijingDateKey(ts) {
@@ -34,51 +49,55 @@ function today() {
 /** 跑单个账号的签到，落库并返回结果。单号硬超时 25s（页面一次 ui.invoke 只有 60s）。 */
 async function checkinOne(account) {
   if (!account) throw new Error('账号不存在');
-  const startedAt = Date.now();
-  const result = await dumate.checkin(account.cookies, {
-    signal: AbortSignal.timeout(CHECKIN_BUDGET_MS),
-  });
-  const elapsed = Date.now() - startedAt;
-  if (elapsed > CHECKIN_BUDGET_MS) {
-    accounts.log('warn', `账号 ${String(account.uid).slice(-4)} 签到耗时 ${elapsed}ms，超过单号预算`);
-  }
-
-  const list = accounts.listAll();
-  const target = accounts.find(list, account.uid);
-  if (target) {
-    if (result.outcome === 'claimed' || result.outcome === 'done') {
-      target.lastCheckinDate = today();
-      target.checkinAt = Date.now();
-      target.valid = 'ok';
-      target.checkedAt = Date.now();
-      target.invalidAt = 0;
+  return withAccountLock(account, async (current) => {
+    const startedAt = Date.now();
+    const result = await dumate.checkin(current.cookies, {
+      signal: AbortSignal.timeout(CHECKIN_BUDGET_MS),
+    });
+    const elapsed = Date.now() - startedAt;
+    if (elapsed > CHECKIN_BUDGET_MS) {
+      accounts.log('warn', `账号 ${String(current.uid).slice(-4)} 签到耗时 ${elapsed}ms，超过单号预算`);
     }
-    accounts.saveAll(list);
-  }
-  return result;
+
+    await accounts.update((list) => {
+      const target = accounts.find(list, current.uid);
+      if (!target) return;
+      if (result.outcome === 'claimed' || result.outcome === 'done') {
+        target.lastCheckinDate = today();
+        target.checkinAt = Date.now();
+        target.valid = 'ok';
+        target.checkedAt = Date.now();
+        target.invalidAt = 0;
+      }
+    });
+    return result;
+  });
 }
 
 /** 刷新单个账号的积分（credit 调度与页面展示共用）。同样卡单号 25s。 */
 async function refreshPoints(account) {
   if (!account) throw new Error('账号不存在');
-  const points = await dumate.fetchPoints(account.cookies, {
-    signal: AbortSignal.timeout(CHECKIN_BUDGET_MS),
+  return withAccountLock(account, async (current) => {
+    const points = await dumate.fetchPoints(current.cookies, {
+      signal: AbortSignal.timeout(CHECKIN_BUDGET_MS),
+    });
+    const usageEvent = await accounts.update((list) => {
+      const target = accounts.find(list, current.uid);
+      if (!target) return null;
+      target.credit = points.credit;
+      target.creditText = `剩余 ${points.credit}（已用 ${points.used}/${points.total}）`;
+      target.creditAt = Date.now();
+      target.otherPools = points.otherPools || {};
+      target.futurePoints = Number(points.futurePoints) || 0;
+      if (points.checkinDone) target.lastCheckinDate = today();
+      target.valid = 'ok';
+      target.checkedAt = Date.now();
+      target.invalidAt = 0;
+      return pointsUsage.applySnapshot(target, points);
+    });
+    if (usageEvent) calllog.push(usageEvent);
+    return points;
   });
-  const list = accounts.listAll();
-  const target = accounts.find(list, account.uid);
-  if (target) {
-    target.credit = points.credit;
-    target.creditText = `剩余 ${points.credit}（已用 ${points.used}/${points.total}）`;
-    target.creditAt = Date.now();
-    target.otherPools = points.otherPools || {};
-    target.futurePoints = Number(points.futurePoints) || 0;
-    if (points.checkinDone) target.lastCheckinDate = today();
-    target.valid = 'ok';
-    target.checkedAt = Date.now();
-    target.invalidAt = 0;
-    accounts.saveAll(list);
-  }
-  return points;
 }
 
 /**
@@ -144,14 +163,13 @@ async function ensureDaily() {
     } catch (e) {
       const signIn = e && e.signIn === 'expired';
       if (signIn) {
-        const all = accounts.listAll();
-        const target = accounts.find(all, account.uid);
-        if (target) {
+        await accounts.update((all) => {
+          const target = accounts.find(all, account.uid);
+          if (!target) return;
           target.valid = 'invalid';
           target.checkedAt = Date.now();
           target.invalidAt = Date.now();
-          accounts.saveAll(all);
-        }
+        });
       }
       results.push({ uid: account.uid, outcome: 'failed', message: e.message });
       accounts.log('warn', `自动签到失败 ${account.name || String(account.uid).slice(-4)}: ${e.message}`);
