@@ -1005,6 +1005,97 @@ await test('同账号并发批测：首个 429 后队列请求不再同时打上
   }
 });
 
+await test('对话：上游首帧超时 → 中断该账号并换到备用账号', async () => {
+  const prev = config.read();
+  config.write(Object.assign({}, prev, { firstByteTimeoutSeconds: 1 }));
+  let stalled = 0;
+  const calls = mockFetch([['chat/completions', (init) => {
+    if (String((init.headers || {}).token) !== 'session-stall') return jsonResponse(COMPLETION);
+    stalled += 1;
+    return new Promise((resolve, reject) => {
+      const sig = init.signal;
+      const onAbort = () => reject(sig.reason instanceof Error ? sig.reason : new Error('aborted'));
+      if (sig.aborted) onAbort();
+      else sig.addEventListener('abort', onAbort, { once: true });
+    });
+  }]]);
+  await accounts.saveAll([
+    { uid: 'u-stall', session: 'session-stall', name: '甲', valid: 'ok', enabled: true },
+    { uid: 'u-ok', session: 'session-ok', name: '乙', valid: 'ok', enabled: true },
+  ]);
+  try {
+    await withChatGateway(async () => {
+      const r = await request(18951, 'POST', '/v1/chat/completions', {}, JSON.stringify({ model: 'qwen3.8-flash', messages: [] }));
+      eq(r.status, 200, '换号后拿到结果：' + JSON.stringify(r.body));
+      eq(stalled, 1, '卡住的账号只打一次');
+      assert(calls.some((c) => String(c.init.headers.token) === 'session-ok'), '第二个账号被用上');
+      const cooled = accounts.listAllCache().find((a) => a.uid === 'u-stall');
+      assert(Number(cooled.cooldownUntil) > Date.now(), '超时的账号进入冷却');
+    });
+  } finally {
+    restoreFetch();
+    config.write(prev);
+  }
+});
+
+await test('对话：全部账号都卡住时 502 说清首帧超时', async () => {
+  const prev = config.read();
+  config.write(Object.assign({}, prev, { firstByteTimeoutSeconds: 1 }));
+  mockFetch([['chat/completions', (init) => new Promise((resolve, reject) => {
+    const sig = init.signal;
+    const onAbort = () => reject(sig.reason instanceof Error ? sig.reason : new Error('aborted'));
+    if (sig.aborted) onAbort();
+    else sig.addEventListener('abort', onAbort, { once: true });
+  })]]);
+  await accounts.saveAll([
+    { uid: 'u-s1', session: 's1', name: '甲', valid: 'ok', enabled: true },
+    { uid: 'u-s2', session: 's2', name: '乙', valid: 'ok', enabled: true },
+  ]);
+  try {
+    await withChatGateway(async () => {
+      const r = await request(18951, 'POST', '/v1/chat/completions', {}, JSON.stringify({ model: 'qwen3.8-flash', messages: [] }));
+      eq(r.status, 502);
+      assert(/1s 内未返回响应/.test(r.body.error.message), r.body.error.message);
+    });
+  } finally {
+    restoreFetch();
+    config.write(prev);
+  }
+});
+
+await test('对话：首帧之后的停顿不被超时切断', async () => {
+  const prev = config.read();
+  config.write(Object.assign({}, prev, { firstByteTimeoutSeconds: 1 }));
+  const enc = new TextEncoder();
+  mockFetch([['chat/completions', () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"你"}}]}\n\n'));
+      setTimeout(() => {
+        controller.enqueue(enc.encode('data: [DONE]\n\n'));
+        controller.close();
+      }, 1500);
+    },
+  }), { status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8' } })]]);
+  await accounts.saveAll([{ uid: 'u-gap', session: 's-gap', name: '甲', valid: 'ok', enabled: true }]);
+  try {
+    await withChatGateway(async () => {
+      const r = await request(
+        18951,
+        'POST',
+        '/v1/chat/completions',
+        {},
+        JSON.stringify({ model: 'qwen3.8-flash', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      );
+      eq(r.status, 200);
+      assert(r.text.includes('data: {"choices"'), '首帧透传');
+      assert(r.text.includes('[DONE]'), '停顿 1.5s 后仍能收完，不被切断');
+    });
+  } finally {
+    restoreFetch();
+    config.write(prev);
+  }
+});
+
 await test('生图：只发四个字段，url 结果原样透传', async () => {
   const calls = mockFetch([
     ['images/generations', jsonResponse({ created: 1, data: [{ url: 'https://example.com/a.png' }], points_consumed: 110 })],

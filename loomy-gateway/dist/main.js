@@ -317,6 +317,7 @@ const handlers = {
       apiKeyRequired: config.apiKeys().length > 0,
       strategy: config.strategy(),
       rejectCooldownMinutes: config.rejectCooldownMinutes(),
+      firstByteTimeoutSeconds: Math.round(config.firstByteTimeoutMs() / 1000),
       autoStart: cfg.autoStart !== false,
       accounts: all.length,
       loggedIn: all.filter((a) => a.valid !== 'invalid' && a.session).length,
@@ -503,6 +504,13 @@ const handlers = {
       }
       next.rejectCooldownMinutes = minutes;
     }
+    if (args && args.firstByteTimeoutSeconds !== undefined) {
+      const seconds = Number(args.firstByteTimeoutSeconds);
+      if (!Number.isInteger(seconds) || seconds < 0 || seconds > config.FIRST_BYTE_MAX_SECONDS) {
+        throw new Error(`首帧超时必须是 0-${config.FIRST_BYTE_MAX_SECONDS} 秒的整数（0 表示不限）`);
+      }
+      next.firstByteTimeoutSeconds = seconds;
+    }
     if (args && args.autoStart !== undefined) next.autoStart = args.autoStart !== false;
     if (!config.write(next)) throw new Error('设置保存失败，请检查插件数据目录后重试');
 
@@ -536,6 +544,7 @@ const handlers = {
       lan: next.lan === true,
       strategy: next.strategy,
       rejectCooldownMinutes: next.rejectCooldownMinutes,
+      firstByteTimeoutSeconds: next.firstByteTimeoutSeconds,
       restarted,
     };
   },

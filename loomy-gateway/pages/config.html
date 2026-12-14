@@ -292,6 +292,10 @@
         <aicode-field label="上游拒绝后的冷却（分钟）">
           <aicode-input v-model="cooldownText" type="number" min="1" max="1440" placeholder="10"></aicode-input>
         </aicode-field>
+        <aicode-field label="上游首帧超时（秒，0=不限）">
+          <aicode-input v-model="firstByteText" type="number" min="0" max="600" placeholder="45"></aicode-input>
+        </aicode-field>
+        <div class="hint" style="padding-top:0">对话按等上游响应头计时，生图按整次请求计时；到点就中断这次请求、冷却该账号并换号重试，避免卡死的请求占住账号队列。</div>
         <div class="row tight">
           <div class="grow"><div class="t">允许局域网访问</div><div class="s">监听 0.0.0.0，地址在「账号」页顶部复制</div></div>
           <aicode-switch v-model="lanAccess"></aicode-switch>
@@ -409,6 +413,7 @@ createApp({
     const strategy = ref('credit');
     const portText = ref('8947');
     const cooldownText = ref('10');
+    const firstByteText = ref('45');
     const lanAccess = ref(false);
 
     const strategyOptions = [
@@ -483,6 +488,9 @@ createApp({
       strategy.value = state.value.strategy || 'credit';
       portText.value = String(state.value.port || 8947);
       cooldownText.value = String(state.value.rejectCooldownMinutes || 10);
+      firstByteText.value = String(
+        state.value.firstByteTimeoutSeconds === undefined ? 45 : state.value.firstByteTimeoutSeconds,
+      );
       lanAccess.value = state.value.lan === true;
     }
 
@@ -772,6 +780,7 @@ createApp({
           lan: lanAccess.value,
           strategy: strategy.value,
           rejectCooldownMinutes: Number(cooldownText.value),
+          firstByteTimeoutSeconds: Number(firstByteText.value),
         });
         toast(r.restarted ? '已保存，网关已按新设置重启' : '已保存');
         await loadState();
@@ -826,7 +835,7 @@ createApp({
       phone, code, sessionText, codeSent, loginOpen, countdown, loginBusy, loginError, pasteOpen,
       modelsBusy, pointsBusy, refreshingUid,
       orderSheetOpen, orderAccount, removeOpen, removeName,
-      strategy, portText, cooldownText, lanAccess, clockNow,      strategyOptions, phoneOk, codeOk, sendLabel, runningText, sourceText,
+      strategy, portText, cooldownText, firstByteText, lanAccess, clockNow,      strategyOptions, phoneOk, codeOk, sendLabel, runningText, sourceText,
       totalCredit,
       fmt, creditText, cooldownRemaining, time, copy,
       loadState, loadAccounts, loadModels, loadLogs, refreshModels,

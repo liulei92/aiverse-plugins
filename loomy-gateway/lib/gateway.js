@@ -275,24 +275,65 @@ function applyDegrade(bodyText, reason) {
   return null;
 }
 
+/**
+ * 首帧计时包装：只在等上游响应头期间计时，拿到响应即撤销，不切断已开始输出的流。
+ * 运行时不支持 AbortSignal.any 或超时设为 0 时直接返回原信号（等于不限）。
+ */
+function firstByteGuard(signal, ms) {
+  if (!(ms > 0) || typeof AbortSignal.any !== 'function') {
+    return { signal, clear() {}, timedOut: () => false, seconds: Math.round(ms / 1000) };
+  }
+  const ctrl = new AbortController();
+  let fired = false;
+  const timer = setTimeout(() => {
+    fired = true;
+    ctrl.abort(new Error('上游首帧超时'));
+  }, ms);
+  const linked = signal ? AbortSignal.any([signal, ctrl.signal]) : ctrl.signal;
+  return {
+    signal: linked,
+    clear: () => clearTimeout(timer),
+    timedOut: () => fired,
+    seconds: Math.round(ms / 1000),
+  };
+}
+
+/** 首帧超时归一成一个带 code 的错误，便于上层区分「卡住」与「连不上」。 */
+function firstByteError(guard) {
+  return Object.assign(
+    new Error(`Loomy 上游 ${guard.seconds}s 内未返回响应（已中断并改试其它账号）`),
+    { code: 'first_byte_timeout' },
+  );
+}
+
 async function openUpstream(account, bodyText, signal) {
   let text = bodyText;
+  const budget = config.firstByteTimeoutMs();
   for (let attempt = 0; attempt < 3; attempt++) {
-    const upstream = await fetch(`${loomy.modelBase()}/chat/completions`, {
-      method: 'POST',
-      headers: Object.assign(
-        {
-          // charset=utf-8 是硬要求：上游对无 charset 的 body 按 GBK 解，中文会乱
-          'Content-Type': 'application/json;charset=utf-8',
-          Accept: 'text/event-stream',
-          token: account.session,
-          Authorization: `Bearer ${account.session}`,
-        },
-        loomy.clientHeaders(account),
-      ),
-      body: text,
-      signal,
-    });
+    const guard = firstByteGuard(signal, budget);
+    let upstream;
+    try {
+      upstream = await fetch(`${loomy.modelBase()}/chat/completions`, {
+        method: 'POST',
+        headers: Object.assign(
+          {
+            // charset=utf-8 是硬要求：上游对无 charset 的 body 按 GBK 解，中文会乱
+            'Content-Type': 'application/json;charset=utf-8',
+            Accept: 'text/event-stream',
+            token: account.session,
+            Authorization: `Bearer ${account.session}`,
+          },
+          loomy.clientHeaders(account),
+        ),
+        body: text,
+        signal: guard.signal,
+      });
+    } catch (e) {
+      if (guard.timedOut()) throw firstByteError(guard);
+      throw e;
+    } finally {
+      guard.clear();
+    }
     if (upstream.ok) return { upstream, bodyText: text };
     const raw = await upstream.text().catch(() => '');
     const reason = degradeReason(upstream.status, raw);
@@ -537,7 +578,8 @@ async function handleChat(req, res, rawBody) {
     } catch (e) {
       if (abort.signal.aborted) return;
       await cooldown(account.uid, NETWORK_COOLDOWN_MS);
-      if (fail(502, `连不上 Loomy 网关：${(e && e.message) || e}`, 'upstream_error')) continue;
+      const stalled = (e && e.code) === 'first_byte_timeout';
+      if (fail(502, stalled ? e.message : `连不上 Loomy 网关：${(e && e.message) || e}`, 'upstream_error')) continue;
       return;
     }
 
@@ -908,9 +950,20 @@ async function handleImages(req, res, rawBody) {
   }
   const releaseAccount = await accountLock.acquire(account.uid);
   const imageAbort = new AbortController();
-  const imageTimer = setTimeout(() => imageAbort.abort(), loomy.REQUEST_TIMEOUT);
+  const imageBudgetMs = config.firstByteTimeoutMs();
+  let imageTimedOut = false;
+  let imageClientGone = false;
+  const imageTimer = imageBudgetMs > 0
+    ? setTimeout(() => {
+        imageTimedOut = true;
+        imageAbort.abort();
+      }, imageBudgetMs)
+    : null;
   res.on('close', () => {
-    if (!res.writableEnded) imageAbort.abort();
+    if (!res.writableEnded) {
+      imageClientGone = true;
+      imageAbort.abort();
+    }
   });
   try {
   const latest = accounts.listAllCache().find((a) => String(a.uid) === String(account.uid)) || account;
@@ -940,11 +993,18 @@ async function handleImages(req, res, rawBody) {
       signal: imageAbort.signal,
     });
   } catch (e) {
-    if (res.destroyed || imageAbort.signal.aborted) return;
+    if (res.destroyed || imageClientGone) return;
     await cooldown(account.uid, NETWORK_COOLDOWN_MS);
     imageExcluded.add(String(account.uid));
     if (attempt < maxImageSwitches) continue;
-    return sendError(res, 502, `连不上 Loomy 网关：${(e && e.message) || e}`, 'upstream_error');
+    return sendError(
+      res,
+      502,
+      imageTimedOut
+        ? `Loomy 上游 ${Math.round(imageBudgetMs / 1000)}s 内未返回响应`
+        : `连不上 Loomy 网关：${(e && e.message) || e}`,
+      'upstream_error',
+    );
   }
 
   if (upstream.status === 401 || upstream.status === 403) {

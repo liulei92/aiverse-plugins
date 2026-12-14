@@ -25,9 +25,12 @@ const DEFAULTS = {
   strategy: 'credit',
   // 上游拒绝（非登录失效）后的账号冷却：分钟
   rejectCooldownMinutes: 10,
+  // 等上游响应头的上限：秒，0=不限。挂死的请求会占住该账号的 FIFO 队列，宁可断掉换号
+  firstByteTimeoutSeconds: 45,
 };
 
 const STRATEGIES = ['credit', 'roundrobin', 'order'];
+const FIRST_BYTE_MAX_SECONDS = 600;
 
 let cachedDir = null;
 
@@ -94,6 +97,16 @@ function rejectCooldownMinutes() {
     : DEFAULTS.rejectCooldownMinutes;
 }
 
+/** 上游首帧超时（毫秒）；0 表示不限，非法值回到默认。 */
+function firstByteTimeoutMs() {
+  const raw = Number(read().firstByteTimeoutSeconds);
+  if (raw === 0) return 0;
+  const sec = Number.isInteger(raw) && raw >= 1 && raw <= FIRST_BYTE_MAX_SECONDS
+    ? raw
+    : DEFAULTS.firstByteTimeoutSeconds;
+  return sec * 1000;
+}
+
 /**
  * 访问密钥。
  *
@@ -132,12 +145,14 @@ module.exports = {
   PLUGIN_ID,
   DEFAULTS,
   STRATEGIES,
+  FIRST_BYTE_MAX_SECONDS,
   dataDir,
   configFile,
   read,
   write,
   strategy,
   rejectCooldownMinutes,
+  firstByteTimeoutMs,
   apiKeys,
   generateApiKey,
   clearApiKeys,
