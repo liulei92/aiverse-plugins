@@ -18,6 +18,7 @@ const accounts = require('./accounts');
 const loomy = require('./loomy');
 const models = require('./models');
 const accountLock = require('./account-lock');
+const logs = require('./logs');
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 // 目录缓存有效期：超过就顺手刷一次，失败保留旧结果
@@ -569,6 +570,15 @@ async function handleChat(req, res, rawBody) {
         return true;
       }
       sendError(res, status, message, type, status, headers);
+      logs.pushCall({
+        model: entry.id,
+        stream: streaming,
+        status,
+        ms: Date.now() - startedAt,
+        account: String(account.uid).slice(-4),
+        switches: switched,
+        error: message,
+      });
       return false;
     };
 
@@ -645,6 +655,19 @@ async function handleChat(req, res, rawBody) {
         'info',
         `chat ${entry.id} 流式 ···${usedUid} ${elapsedText(Date.now() - startedAt)}${usageNote(usage)}${switched ? ' 换号' + switched : ''}`,
       );
+      logs.pushCall({
+        model: entry.id,
+        stream: true,
+        status: 200,
+        ms: Date.now() - startedAt,
+        ttftMs: firstFrameAt ? firstFrameAt - startedAt : 0,
+        account: usedUid,
+        switches: switched,
+        points: usage && usage.points_consumed,
+        tokens: usage && usage.total_tokens,
+        inputTokens: usage && usage.prompt_tokens,
+        outputTokens: usage && usage.completion_tokens,
+      });
       return;
     }
 
@@ -665,6 +688,18 @@ async function handleChat(req, res, rawBody) {
       return;
     }
     accounts.log('info', `chat ${entry.id} 非流式 ···${usedUid} ${elapsedText(Date.now() - startedAt)}${usageNote(parsed && parsed.usage)}`);
+    logs.pushCall({
+      model: entry.id,
+      stream: false,
+      status: 200,
+      ms: Date.now() - startedAt,
+      account: usedUid,
+      switches: switched,
+      points: parsed && parsed.usage && parsed.usage.points_consumed,
+      tokens: parsed && parsed.usage && parsed.usage.total_tokens,
+      inputTokens: parsed && parsed.usage && parsed.usage.prompt_tokens,
+      outputTokens: parsed && parsed.usage && parsed.usage.completion_tokens,
+    });
     return sendRaw(res, 200, contentType || 'application/json; charset=utf-8', raw);
     } finally {
       releaseAccount();
@@ -1063,6 +1098,14 @@ async function handleImages(req, res, rawBody) {
     return sendError(res, refusal.status, refusal.message, refusal.type);
   }
   accounts.log('info', `生图 ${model} ···${String(account.uid).slice(-4)} ${elapsedText(Date.now() - startedAt)}${usageNote({ points_consumed: parsed && parsed.points_consumed })}`);
+  logs.pushCall({
+    model,
+    type: 'image',
+    status: 200,
+    ms: Date.now() - startedAt,
+    account: String(account.uid).slice(-4),
+    points: parsed && parsed.points_consumed,
+  });
   return sendRaw(res, 200, 'application/json; charset=utf-8', text);
   } finally {
     clearTimeout(imageTimer);

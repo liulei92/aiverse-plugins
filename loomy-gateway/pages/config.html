@@ -317,6 +317,7 @@
         <button class="btn danger" @click="clearLogs">清空</button>
       </div>
       <div class="card-b">
+        <div class="hint" style="padding-top:0">日志除页面展示外还追加写进插件数据目录的 <span class="mono">calls.jsonl</span>（超 256 KB 只留尾部 1000 行），重载后仍能看到历史；只记模型、账号尾号、耗时与 token，不记 session 与回复正文。</div>
         <div v-if="!logs.length" class="empty">暂无日志</div>
         <div v-for="(l, i) in logs" :key="i" class="log" :class="l.level">
           <span class="tm">{{ time(l.t) }}</span>{{ l.message }}

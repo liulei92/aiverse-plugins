@@ -19,6 +19,7 @@ const models = require('../lib/models.js');
 const config = require('../lib/config.js');
 const gateway = require('../lib/gateway.js');
 const accountLock = require('../lib/account-lock.js');
+const calllog = require('../lib/logs.js');
 
 store.attachMemory();
 
@@ -1245,6 +1246,109 @@ await test('账号上限：100 个后拒绝新增', async () => {
   }
   await accounts.saveAll(list);
   eq((await accounts.listAll()).length, accounts.MAX_ACCOUNTS);
+});
+
+// ── 日志持久化 ────────────────────────────────────────────
+
+function readJsonl() {
+  try {
+    return fs.readFileSync(calllog.file(), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  } catch (e) {
+    return [];
+  }
+}
+
+await test('日志：页面行进环也落盘 calls.jsonl，权限 600', async () => {
+  calllog.__reset();
+  fs.rmSync(calllog.file(), { force: true });
+  calllog.push({ level: 'info', message: 'chat qwen3.8-flash 流式 ···1234 1.2s' });
+  eq(calllog.list().length, 1, '进页面环');
+  await calllog.flush();
+  const rows = readJsonl();
+  eq(rows.length, 1);
+  eq(rows[0].kind, 'log');
+  eq(rows[0].level, 'info');
+  assert(/qwen3\.8-flash/.test(rows[0].message), rows[0].message);
+  eq(fs.statSync(calllog.file()).mode & 0o777, 0o600, '日志文件不给同组与其它用户读');
+});
+
+await test('日志：请求行只落盘，不重复占页面环', async () => {
+  calllog.__reset();
+  fs.rmSync(calllog.file(), { force: true });
+  calllog.pushCall({ model: 'Kimi-k2.6', type: undefined, stream: true, status: 200, ms: 733, ttftMs: 620, account: '2345', tokens: 1200, points: 5 });
+  eq(calllog.list().length, 0, '页面环不出现请求行');
+  await calllog.flush();
+  const rows = readJsonl();
+  eq(rows.length, 1);
+  eq(rows[0].kind, 'call');
+  eq(rows[0].status, 200);
+  eq(rows[0].ttftMs, 620);
+});
+
+await test('日志：load 回填文本行，跳过请求行与坏行', async () => {
+  calllog.__reset();
+  const lines = [
+    JSON.stringify({ t: 1, kind: 'log', level: 'info', message: '一' }),
+    JSON.stringify({ t: 2, kind: 'call', model: 'x', status: 200 }),
+    '{坏行',
+    JSON.stringify({ t: 3, kind: 'log', level: 'warn', message: '二' }),
+  ];
+  fs.writeFileSync(calllog.file(), lines.join('\n') + '\n');
+  const n = calllog.load();
+  eq(n, 2, '只回填两条文本行');
+  eq(calllog.list().map((r) => r.message).join(''), '一二');
+});
+
+await test('日志：clear 等在途写完再截断，不会被旧批次写回', async () => {
+  calllog.__reset();
+  fs.rmSync(calllog.file(), { force: true });
+  for (let i = 0; i < 5; i++) calllog.push({ level: 'info', message: 'x' + i });
+  const inflight = calllog.flush();
+  await calllog.clear();
+  await inflight;
+  eq(calllog.list().length, 0);
+  eq(fs.readFileSync(calllog.file(), 'utf8'), '', '文件仍为空');
+});
+
+await test('日志：超 256 KB 裁到尾部 1000 行', async () => {
+  calllog.__reset();
+  const pad = 'y'.repeat(300);
+  const lines = [];
+  for (let i = 0; i < 1100; i++) lines.push(JSON.stringify({ t: i, kind: 'log', level: 'info', message: pad + i }));
+  fs.writeFileSync(calllog.file(), lines.join('\n') + '\n');
+  calllog.__reset();
+  calllog.push({ level: 'info', message: '最新一条' });
+  await calllog.flush();
+  const after = fs.readFileSync(calllog.file(), 'utf8').split('\n').filter(Boolean);
+  assert(after.length <= calllog.MAX_LINES + 1, `裁剪后 ${after.length} 行`);
+  assert(/最新一条/.test(after[after.length - 1]), '新写入的条目保留在尾部');
+  assert(fs.statSync(calllog.file()).size <= calllog.MAX_BYTES * 1.5, '文件回到上限附近');
+});
+
+await test('日志：对话成功后 jsonl 带 model / status / ms 请求行', async () => {
+  calllog.__reset();
+  fs.rmSync(calllog.file(), { force: true });
+  models.setLive([]);
+  mockFetch([['chat/completions', jsonResponse(COMPLETION)]]);
+  await accounts.saveAll([{ uid: 'u-log', session: 'session-log', name: '甲', valid: 'ok', enabled: true }]);
+  try {
+    await withChatGateway(async () => {
+      const r = await request(18951, 'POST', '/v1/chat/completions', {}, JSON.stringify({ model: 'qwen3.8-flash', messages: [] }));
+      eq(r.status, 200);
+      await calllog.flush();
+      const calls = readJsonl().filter((x) => x.kind === 'call');
+      eq(calls.length, 1, '一次请求一行');
+      eq(calls[0].model, 'qwen3.8-flash');
+      eq(calls[0].status, 200);
+      eq(calls[0].stream, false);
+      assert(Number(calls[0].ms) >= 0, '记耗时');
+      eq(calls[0].tokens, 4, 'usage 的 total_tokens 落盘');
+      assert(!JSON.stringify(calls).includes('session-log'), '不落盘 session');
+    });
+  } finally {
+    restoreFetch();
+    calllog.__reset();
+  }
 });
 
 // ── 收尾 ──────────────────────────────────────────────────────

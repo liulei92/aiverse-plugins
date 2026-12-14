@@ -182,6 +182,7 @@ python3 scripts/validate_index.py
 - 单个 Loomy 账号的 chat、生图与积分请求共用 FIFO 队列；上游 429 记账号级冷却，对 chat / 生图另记模型级冷却；上游首帧超时可在插件页设置（默认 45 秒，0=不限），避免卡死的请求占住账号队列；
 - `/v1/chat/completions` 支持非流式、SSE、工具调用透传、思考档折叠与旧版 DeepSeek 图片格式适配；
 - `/v1/images/generations` 仅转发 `model` / `prompt` / `n` / `size`，返回上游图片 URL；`/v1/images/edits` 固定 404。
+- 请求日志落盘：页面内存环 200 条，同时追加写进数据目录的 `calls.jsonl`（模型、账号尾号、状态码、耗时、首字、积分与 token 消耗，不含 session 与回复正文），超 256 KB 裁到尾部 1000 行，插件重载后回填历史；
 
 上手：
 

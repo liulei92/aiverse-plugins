@@ -17,6 +17,7 @@ const gateway = require('../lib/gateway');
 const loomy = require('../lib/loomy');
 const models = require('../lib/models');
 const points = require('../lib/points');
+const calllog = require('../lib/logs');
 
 // ── 宿主通道 ──────────────────────────────────────────────────
 
@@ -56,9 +57,6 @@ function handleHostResponse(msg) {
 
 // ── 日志 ──────────────────────────────────────────────────────
 
-const LOG_RING = [];
-const LOG_RING_MAX = 200;
-
 /**
  * 日志统一脱敏：session、手机号、验证码、Bearer 一律打码。
  * session 是账号口令，任何情况下都不进宿主日志与页面。
@@ -73,8 +71,7 @@ function scrubLog(text) {
 
 function log(level, message) {
   const msg = scrubLog(message);
-  LOG_RING.push({ t: Date.now(), level: String(level || 'info'), message: msg });
-  if (LOG_RING.length > LOG_RING_MAX) LOG_RING.splice(0, LOG_RING.length - LOG_RING_MAX);
+  calllog.push({ t: Date.now(), level: String(level || 'info'), message: msg });
   try {
     send({ jsonrpc: '2.0', id: 'log-' + ++hostSeq, method: 'host.log', params: { level, message: msg } });
   } catch (e) {
@@ -136,6 +133,8 @@ async function markInvalidAccount(uid) {
   log('info', `账号 ···${String(uid).slice(-4)} 登录态已失效，已标红待重登`);
 }
 
+// 先把上次的日志读回环（进程被宿主重载后页面仍有历史），再接 accounts 的日志汇
+const restoredLogs = calllog.load();
 accounts.setLogSink((level, message) => log(level, message));
 
 // ── 登录流程 ──────────────────────────────────────────────────
@@ -559,10 +558,10 @@ const handlers = {
     return { ok: true, apiKey: key, apiKeyRequired: true };
   },
 
-  'ui.logs': async () => ({ logs: LOG_RING.slice(-200) }),
+  'ui.logs': async () => ({ logs: calllog.list(), persisted: restoredLogs }),
 
   'ui.clear_logs': async () => {
-    LOG_RING.length = 0;
+    await calllog.clear();
     return { ok: true };
   },
 
@@ -704,10 +703,11 @@ rl.on('line', (line) => {
 });
 
 function shutdown() {
-  gateway
-    .stop()
-    .catch(() => {})
-    .finally(() => process.exit(0));
+  // 退出前把末了 200ms 攒批里的日志刷盘，否则最后几条只有页面能看到
+  Promise.all([gateway.stop().catch(() => {}), calllog.flush().catch(() => {})]).then(
+    () => process.exit(0),
+    () => process.exit(0),
+  );
 }
 
 rl.on('close', shutdown);
