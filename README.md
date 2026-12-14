@@ -172,14 +172,14 @@ python3 scripts/validate_index.py
 | 插件 ID | `liulei92.loomy-gateway` |
 | 默认地址 | `http://127.0.0.1:8947/v1` |
 | 提供商 | `Loomy（插件内置）`，OpenAI 兼容 |
-| 工具 | `status` / `start` / `stop` / `checkin` / `points` |
+| 工具 | `status` / `start` / `stop` / `points` |
 | 凭据 | session 与手机号存宿主 `host.secrets` 加密区；页面与日志只显示掩码 |
 
 功能：
 
-- 账号页支持短信登录、session 粘贴、启停账号、单账号刷新积分与签到；`⋯` 菜单含排序、重登、删除与冷却解除；
-- 积分卡可刷新全部账号，分别展示每日赠送与永久积分；签到按调用前后每日余额变化判定，涨了才算领取；
-- 单个 Loomy 账号的 chat、生图、积分与签到请求共用 FIFO 队列；上游 429 记账号级冷却，对 chat / 生图另记模型级冷却；
+- 账号页支持短信登录、session 粘贴、启停账号、单账号刷新积分；`⋯` 菜单含排序、重登、删除与冷却解除；
+- 积分卡可刷新全部账号，分别展示每日赠送与永久积分；每日赠送积分由 Loomy 每日自动发放，北京时间零点重置，插件只展示与刷新余额；
+- 单个 Loomy 账号的 chat、生图与积分请求共用 FIFO 队列；上游 429 记账号级冷却，对 chat / 生图另记模型级冷却；
 - `/v1/chat/completions` 支持非流式、SSE、工具调用透传、思考档折叠与旧版 DeepSeek 图片格式适配；
 - `/v1/images/generations` 仅转发 `model` / `prompt` / `n` / `size`，返回上游图片 URL；`/v1/images/edits` 固定 404。
 
