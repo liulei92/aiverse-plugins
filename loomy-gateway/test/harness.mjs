@@ -563,82 +563,12 @@ await test('积分：响应无余额字段时报 unknown 而不是 0', async () 
   }
 });
 
-await test('签到：余额涨了判 claimed 并记当日领取量', async () => {
-  mockFetch([
-    [
-      'points/records',
-      jsonResponse({ code: '000000', data: { data: { dailyBalance: 100, balance: 500 } } }),
-    ],
-    ['points/first-login', jsonResponse({ code: '000000', data: { dailyBalance: 150 } })],
-  ]);
-  const account = { uid: 'u-ck', name: '甲', session: 'session-test', enabled: true, valid: 'ok' };
-  await accounts.saveAll([account]);
-  const checkinLib = require('../lib/checkin.js');
-  try {
-    const result = await checkinLib.applyCheckinResult(account, await checkinLib.checkinOne(account));
-    eq(result.outcome, 'claimed');
-    eq(result.credit, 50);
-    const stored = accounts.listAllCache().find((a) => a.uid === 'u-ck');
-    eq(stored.checkinCredit, 50);
-    eq(stored.lastCheckinDate, checkinLib.today());
-    eq(stored.valid, 'ok');
-  } finally {
-    restoreFetch();
-  }
-});
 
-await test('签到：余额没涨判 done，不谎报领取', async () => {
-  let reads = 0;
-  mockFetch([
-    [
-      'points/records',
-      () => {
-        reads += 1;
-        return jsonResponse({ code: '000000', data: { data: { dailyBalance: 100, balance: 500 } } });
-      },
-    ],
-    ['points/first-login', jsonResponse({ code: '000000' })],
-  ]);
-  const account = { uid: 'u-done', name: '乙', session: 'session-test', enabled: true, valid: 'ok' };
-  await accounts.saveAll([account]);
-  const checkinLib = require('../lib/checkin.js');
-  try {
-    const result = await checkinLib.checkinOne(account);
-    eq(result.outcome, 'done');
-    eq(result.credit, 0);
-    eq(reads, 2, 'first-login 没回余额，应回读一次');
-  } finally {
-    restoreFetch();
-  }
-});
 
-await test('签到：前置读不到余额就报 failed，不冒充已领', async () => {
-  mockFetch([[ 'points/records', jsonResponse({ code: '000001', desc: '服务忙' }) ]]);
-  const checkinLib = require('../lib/checkin.js');
-  try {
-    const result = await checkinLib.checkinOne({ uid: 'u-f', session: 'session-test' });
-    eq(result.outcome, 'failed');
-    assert(/未执行每日刷新/.test(result.message), result.message);
-  } finally {
-    restoreFetch();
-  }
-});
 
-await test('签到：登录失效时抛出带 signIn 的错，交上层标红', async () => {
-  mockFetch([[ 'points/records', jsonResponse({ code: '100002', desc: '登录已失效' }) ]]);
-  const checkinLib = require('../lib/checkin.js');
-  try {
-    await checkinLib.checkinOne({ uid: 'u-e', session: 'session-test' });
-    throw new Error('应当抛错');
-  } catch (e) {
-    eq(e.signIn, 'expired');
-  } finally {
-    restoreFetch();
-  }
-});
 
 await test('批量预算：超时账号标 skipped 而不是无限拖', async () => {
-  const checkinLib = require('../lib/checkin.js');
+  const checkinLib = require('../lib/points.js');
   const items = Array.from({ length: 3 }, (_, i) => ({ uid: 'x' + i, name: 'n' + i }));
   const results = await checkinLib.runWithBudget(items, async (item) => { await new Promise((r) => setTimeout(r, 20)); return { uid: item.uid, ok: true }; }, 15);
   eq(results[0].outcome === 'skipped', false, '预算内第一个能跑');
@@ -974,6 +904,46 @@ await test('对话：没有账号时 401 说清楚要去插件页登录', async 
   }
 });
 
+
+await test('调度：可用积分低于保留值的账号被跳过', async () => {
+  models.setLive([]);
+  const calls = mockFetch([['chat/completions', jsonResponse(COMPLETION)]]);
+  await accounts.saveAll([
+    { uid: 'u-res-a', session: 'session-a', name: '甲', valid: 'ok', enabled: true, credit: 1000, reserveCredit: 2000 },
+    { uid: 'u-res-b', session: 'session-b', name: '乙', valid: 'ok', enabled: true, credit: 1000, reserveCredit: 0 },
+  ]);
+  try {
+    await withChatGateway(async () => {
+      const r = await request(18951, 'POST', '/v1/chat/completions', {}, JSON.stringify({ model: 'qwen3.8-flash', messages: [] }));
+      eq(r.status, 200);
+      eq(calls.length, 1, '只请求一次');
+      eq(calls[0].init.headers.token, 'session-b', '用没被保留值挡住的账号');
+    });
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('调度：所有账号都低于保留值时返回 402 insufficient_quota', async () => {
+  models.setLive([]);
+  const calls = mockFetch([['chat/completions', jsonResponse(COMPLETION)]]);
+  await accounts.saveAll([
+    { uid: 'u-res-x', session: 'session-x', name: '甲', valid: 'ok', enabled: true, credit: 500, reserveCredit: 2000 },
+    { uid: 'u-res-y', session: 'session-y', name: '乙', valid: 'ok', enabled: true, credit: 100, reserveCredit: 100 },
+  ]);
+  try {
+    await withChatGateway(async () => {
+      const r = await request(18951, 'POST', '/v1/chat/completions', {}, JSON.stringify({ model: 'qwen3.8-flash', messages: [] }));
+      eq(r.status, 402);
+      eq(r.body.error.code, 'insufficient_quota');
+      assert(/低于保留值/.test(r.body.error.message), r.body.error.message);
+      eq(calls.length, 0, '全部被挡住，不访问上游');
+    });
+  } finally {
+    restoreFetch();
+  }
+});
+
 await test('对话：429 记账号级与模型级冷却，Retry-After 原样生效', async () => {
   mockFetch([['chat/completions', new Response('rate limited', { status: 429, headers: { 'retry-after': '60', 'content-type': 'text/plain' } })]]);
   await accounts.saveAll([{ uid: 'u-chat', session: 'session-chat', name: '甲', valid: 'ok', enabled: true }]);
@@ -1088,6 +1058,24 @@ await test('生图 429 记账号冷却并换到备用账号', async () => {
       eq(sent, ['session-A', 'session-B']);
       const a = accounts.listAllCache().find((x) => x.uid === 'img-a');
       assert(a.cooldownUntil > Date.now(), '首个账号写入账号级冷却');
+    });
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('生图：所有账号都低于保留值时返回 402 insufficient_quota', async () => {
+  let calls = 0;
+  mockFetch([['images/generations', () => { calls += 1; return jsonResponse({ created: 1, data: [{ url: 'https://example.com/x.png' }] }); }]]);
+  await accounts.saveAll([
+    { uid: 'img-res-a', session: 'session-RA', name: 'A', valid: 'ok', enabled: true, credit: 300, reserveCredit: 500 },
+  ]);
+  try {
+    await withChatGateway(async () => {
+      const r = await request(18951, 'POST', '/v1/images/generations', {}, JSON.stringify({ model: 'doubao-seedream-5-lite', prompt: 'test' }));
+      eq(r.status, 402);
+      eq(r.body.error.code, 'insufficient_quota');
+      eq(calls, 0, '被保留值挡住，不访问上游');
     });
   } finally {
     restoreFetch();

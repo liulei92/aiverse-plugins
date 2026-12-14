@@ -16,7 +16,7 @@ const accounts = require('../lib/accounts');
 const gateway = require('../lib/gateway');
 const loomy = require('../lib/loomy');
 const models = require('../lib/models');
-const checkin = require('../lib/checkin');
+const points = require('../lib/points');
 
 // ── 宿主通道 ──────────────────────────────────────────────────
 
@@ -273,11 +273,6 @@ const handlers = {
     return { ok: true, stopped: result.stopped };
   },
 
-  'tools.checkin': async (args) => {
-    // 与页面共用同一段判定逻辑：按前后余额判 claimed/done，失败不谎报
-    return handlers['ui.checkin'](args);
-  },
-
   'tools.points': async (args) => {
     return handlers['ui.points'](args);
   },
@@ -287,9 +282,6 @@ const handlers = {
     try {
       const info = await ensureGateway();
       log('info', `app.started：${JSON.stringify(info)}`);
-      if (config.read().autoCheckin !== false) {
-        checkin.ensureDaily().catch((e) => log('warn', `自动签到失败：${e.message}`));
-      }
       return info;
     } catch (e) {
       log('error', `app.started 启动网关失败：${e.message}`);
@@ -300,9 +292,6 @@ const handlers = {
   'hooks.request_started': async () => {
     try {
       const info = await ensureGateway();
-      if (config.read().autoCheckin !== false) {
-        checkin.ensureDaily().catch((e) => log('warn', `自动签到失败：${e.message}`));
-      }
       return info;
     } catch (e) {
       log('error', `request.started 启动网关失败：${e.message}`);
@@ -329,7 +318,6 @@ const handlers = {
       strategy: config.strategy(),
       rejectCooldownMinutes: config.rejectCooldownMinutes(),
       autoStart: cfg.autoStart !== false,
-      autoCheckin: cfg.autoCheckin !== false,
       accounts: all.length,
       loggedIn: all.filter((a) => a.valid !== 'invalid' && a.session).length,
       invalid: all.filter((a) => a.valid === 'invalid').length,
@@ -348,7 +336,6 @@ const handlers = {
         Object.assign(accounts.publicView(a), {
           loginDays: loginDaysOf(a),
           hasSession: !!a.session,
-          checkinToday: a.lastCheckinDate === checkin.today(),
           cooldownUntil: Number(a.cooldownUntil) || 0,
           cooldowns: accounts.sanitizeCooldowns(a.modelCooldowns),
         }),
@@ -357,42 +344,33 @@ const handlers = {
     };
   },
 
+  // 设置账号的保留积分（可用积分低于它时不再调度）
+  'ui.set_reserve': async (args) => {
+    const uid = String((args && args.uid) || '');
+    if (!uid) throw new Error('缺少账号 uid');
+    const reserve = Number(args && args.reserve);
+    if (!Number.isInteger(reserve) || reserve < 0 || reserve > 1000000000) {
+      throw new Error('保留积分必须是 0 或正整数');
+    }
+    await accounts.update((list) => {
+      const target = accounts.find(list, uid);
+      if (!target) throw new Error('账号不存在');
+      target.reserveCredit = reserve;
+    });
+    return { ok: true, uid, reserve };
+  },
+
   // 单账号或全部：传 uid 刷单个，留空刷全部有 session 的账号
   'ui.points': async (args) => {
     const uid = String((args && args.uid) || '');
     const list = (await accounts.listAll()).filter((a) => (uid ? String(a.uid) === uid : true) && a.session);
-    const results = await checkin.runWithBudget(list, async (account) => {
+    const results = await points.runWithBudget(list, async (account) => {
       try {
-        const p = await checkin.refreshPoints(account);
+        const p = await points.refreshPoints(account);
         return { uid: account.uid, name: account.name, ok: true, credit: p.credit, daily: p.daily, permanent: p.permanent, message: p.text };
       } catch (e) {
         if (e && e.signIn === 'expired') await markInvalidAccount(account.uid);
         return { uid: account.uid, name: account.name, ok: false, message: messageOf(e) };
-      }
-    });
-    return { results };
-  },
-
-  // 单账号或全部：每日刷新，按前后余额判 claimed/done，失败不谎报成功
-  'ui.checkin': async (args) => {
-    const uid = String((args && args.uid) || '');
-    const list = (await accounts.listAll()).filter((a) =>
-      uid ? String(a.uid) === uid : a.enabled !== false && a.valid !== 'invalid',
-    ).filter((a) => a.session);
-    const results = await checkin.runWithBudget(list, async (account) => {
-      try {
-        const result = await checkin.applyCheckinResult(account, await checkin.checkinOne(account));
-        return {
-          uid: account.uid,
-          name: account.name,
-          ok: result.outcome !== 'failed',
-          outcome: result.outcome,
-          credit: result.credit,
-          message: result.message,
-        };
-      } catch (e) {
-        if (e && e.signIn === 'expired') await markInvalidAccount(account.uid);
-        return { uid: account.uid, name: account.name, ok: false, outcome: 'failed', message: messageOf(e) };
       }
     });
     return { results };
@@ -525,7 +503,6 @@ const handlers = {
       }
       next.rejectCooldownMinutes = minutes;
     }
-    if (args && args.autoCheckin !== undefined) next.autoCheckin = args.autoCheckin !== false;
     if (args && args.autoStart !== undefined) next.autoStart = args.autoStart !== false;
     if (!config.write(next)) throw new Error('设置保存失败，请检查插件数据目录后重试');
 
@@ -559,7 +536,6 @@ const handlers = {
       lan: next.lan === true,
       strategy: next.strategy,
       rejectCooldownMinutes: next.rejectCooldownMinutes,
-      autoCheckin: next.autoCheckin !== false,
       restarted,
     };
   },
@@ -603,7 +579,7 @@ const handlers = {
     return { ok: true, uid, enabled };
   },
 
-  // 顺序即「顺序」策略的取号顺序，也是签到与刷新的批次顺序
+  // 顺序即「顺序」策略的取号顺序
   'ui.move_account': async (args) => {
     const uid = String((args && args.uid) || '');
     const direction = String((args && args.direction) || '');

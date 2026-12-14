@@ -4,7 +4,7 @@
  * 账号池持久化。
  *
  * 整池 JSON 存 `host.secrets` 的 `accounts` 键（加密落盘，卸载即清除）；
- * 进程内缓存一份，避免每次请求都解一次 Keystore。写入串行化，登录与签到
+ * 进程内缓存一份，避免每次请求都解一次 Keystore。写入串行化，登录
  * 同时落库不会互相覆盖。
  *
  * session 只在存储里；对页面、工具、日志、网关响应一律只出掩码与尾号。
@@ -49,7 +49,7 @@ async function listAll() {
   }
 }
 
-/** 同步读内存快照：签到与调度这类高频路径用，启动预热后才有内容。 */
+/** 同步读内存快照：调度这类高频路径用，启动预热后才有内容。 */
 function listAllCache() {
   return cache ? cache.map((a) => Object.assign({}, a)) : [];
 }
@@ -148,11 +148,9 @@ function makeAccount(info) {
     creditPermanent: null,
     creditText: '',
     creditAt: 0,
-    lastCheckinDate: '',
-    checkinAt: 0,
-    checkinCredit: 0,
     cooldownUntil: 0,
     modelCooldowns: {},
+    reserveCredit: 0,
   };
 }
 
@@ -177,12 +175,10 @@ function publicView(account) {
       a.creditPermanent === null || a.creditPermanent === undefined ? null : Number(a.creditPermanent),
     creditText: a.creditText || '',
     creditAt: a.creditAt || 0,
-    lastCheckinDate: a.lastCheckinDate || '',
-    checkinAt: a.checkinAt || 0,
-    checkinCredit: Number(a.checkinCredit) || 0,
     signedInAt: a.signedInAt || 0,
     addedAt: a.addedAt || 0,
     invalidAt: a.invalidAt || 0,
+    reserveCredit: Number(a.reserveCredit) || 0,
     modelCooldowns: sanitizeCooldowns(a.modelCooldowns),
   };
 }

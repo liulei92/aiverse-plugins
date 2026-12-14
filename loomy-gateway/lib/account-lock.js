@@ -1,6 +1,6 @@
 'use strict';
 
-/** 插件运行期的账号级 FIFO 队列；模型、图片、积分、签到共用。 */
+/** 插件运行期的账号级 FIFO 队列；模型、图片、积分共用。 */
 const tails = new Map();
 
 async function acquire(uid) {

@@ -153,7 +153,7 @@
         <div class="row tight">
           <div class="grow">
             <div class="t">{{ totalCredit === null ? '积分未刷新' : (totalCredit + ' 可用积分') }}</div>
-            <div class="s">{{ checkedInToday }} / {{ accounts.length }} 个账号今日已刷新 · 每日额度按北京时间零点重置</div>
+            <div class="s">每日额度按北京时间零点重置</div>
           </div>
         </div>
       </div>
@@ -215,22 +215,17 @@
               <span v-if="a.cooldownUntil > clockNow" class="pill warn">账号冷却 {{ cooldownRemaining(a.cooldownUntil, clockNow) }}</span>
             </div>
             <div class="s">
-              {{ creditText(a) }} · {{ a.checkinToday ? '今日已刷新' : '今日未刷新' }}
+              {{ creditText(a) }}<template v-if="a.reserveCredit"> · 保留 {{ a.reserveCredit }}</template>
               · {{ a.uidSuffix }}<template v-if="a.loginDays"> · 第 {{ a.loginDays }} 天</template>
               <template v-if="a.source === 'paste'"> · 粘贴登录</template>
             </div>
           </div>
           <div class="actions">
             <button v-if="a.valid === 'invalid' && a.canRelogin" class="btn" @click="relogin(a)">重登</button>
-            <button v-else-if="a.hasSession" class="btn" :disabled="checkinBusy" @click="checkinAccount(a)">签到</button>
+            <button v-else-if="a.hasSession" class="btn" :disabled="refreshingUid === String(a.uid)" @click="refreshOne(a)">{{ refreshingUid === String(a.uid) ? '刷新中' : '刷新' }}</button>
             <aicode-switch :model-value="a.enabled" @update:model-value="(v) => toggle(a, v)"></aicode-switch>
             <button class="btn ghost" @click="openOrder(a)">⋯</button>
           </div>
-        </div>
-        <div class="pad" v-if="accounts.length">
-          <button class="btn ghost wide" :disabled="checkinBusy" @click="checkinAll()">
-            {{ checkinBusy ? '签到中…' : '立即签到（全部启用）' }}
-          </button>
         </div>
       </div>
     </div>
@@ -302,10 +297,6 @@
           <aicode-switch v-model="lanAccess"></aicode-switch>
         </div>
         <div class="hint" v-if="lanAccess && !state.apiKeyRequired">局域网已开但没设访问密钥，同网设备都能用你的账号额度；建议生成一枚。</div>
-        <div class="row tight">
-          <div class="grow"><div class="t">每日自动刷新积分</div><div class="s">App 启动或聊天请求时按北京时间日去重</div></div>
-          <aicode-switch v-model="autoCheckin"></aicode-switch>
-        </div>
         <div class="pad" style="padding-top:8px">
           <button class="btn primary wide" @click="saveConfig">保存设置</button>
         </div>
@@ -342,11 +333,20 @@
       <button class="sheet-item" @click="doMove('top')">置顶</button>
       <button class="sheet-item" @click="doMove('up')">上移</button>
       <button class="sheet-item" @click="doMove('down')">下移</button>
-      <button class="sheet-item" @click="refreshFromSheet">刷新积分</button>
+      <button class="sheet-item" @click="openReserve">保留积分</button>
       <button class="sheet-item" v-if="orderAccount && orderAccount.cooldownUntil > clockNow" @click="resetCooldownFromSheet">解除账号冷却</button>
-      <button class="sheet-item" v-if="orderAccount && orderAccount.hasSession" @click="checkinFromSheet">签到</button>
       <button class="sheet-item" v-if="orderAccount && orderAccount.valid === 'invalid' && orderAccount.canRelogin" @click="reloginFromSheet">重新登录</button>
       <button class="sheet-item danger" @click="removeFromSheet">删除账号</button>
+    </div>
+  </aicode-bottom-sheet>
+
+  <aicode-bottom-sheet v-model="reserveOpen" :title="reserveTitle">
+    <div class="sheet-list">
+      <div class="hint" style="padding:2px 4px 10px">可用积分低于这个数时不再使用该账号；留 0 表示不保留。</div>
+      <aicode-input v-model="reserveText" type="number" min="0" placeholder="0"></aicode-input>
+      <div class="pad" style="padding-top:10px">
+        <button class="btn primary wide" @click="saveReserve">保存</button>
+      </div>
     </div>
   </aicode-bottom-sheet>
 
@@ -397,17 +397,19 @@ createApp({
     const pasteOpen = ref(false);
     const modelsBusy = ref(false);
     const pointsBusy = ref(false);
-    const checkinBusy = ref(false);
+    const refreshingUid = ref('');
     const clockNow = ref(Date.now());
     const orderSheetOpen = ref(false);
     const orderAccount = ref(null);
     const removeOpen = ref(false);
+    const reserveOpen = ref(false);
+    const reserveText = ref('0');
+    const reserveTitle = ref('保留积分');
     const removeName = ref('');
     const strategy = ref('credit');
     const portText = ref('8947');
     const cooldownText = ref('10');
     const lanAccess = ref(false);
-    const autoCheckin = ref(true);
 
     const strategyOptions = [
       { value: 'credit', label: '积分优先' },
@@ -439,7 +441,6 @@ createApp({
       if (!known.length) return null;
       return known.reduce((sum, a) => sum + Number(a.credit || 0), 0);
     });
-    const checkedInToday = computed(() => accounts.value.filter((a) => a.checkinToday).length);
 
     function fmt(n) {
       const v = Number(n) || 0;
@@ -483,7 +484,6 @@ createApp({
       portText.value = String(state.value.port || 8947);
       cooldownText.value = String(state.value.rejectCooldownMinutes || 10);
       lanAccess.value = state.value.lan === true;
-      autoCheckin.value = state.value.autoCheckin !== false;
     }
 
     async function loadAccounts() {
@@ -621,6 +621,33 @@ createApp({
       }
     }
 
+    function openReserve() {
+      const a = orderAccount.value;
+      if (!a) return;
+      orderSheetOpen.value = false;
+      reserveText.value = String(a.reserveCredit || 0);
+      reserveTitle.value = '保留积分 · ' + a.name;
+      reserveOpen.value = true;
+    }
+
+    async function saveReserve() {
+      const a = orderAccount.value;
+      if (!a) return;
+      const reserve = Number(reserveText.value);
+      if (!Number.isInteger(reserve) || reserve < 0) {
+        toast('保留积分必须是 0 或正整数');
+        return;
+      }
+      reserveOpen.value = false;
+      try {
+        await invoke('ui.set_reserve', { uid: a.uid, reserve });
+        toast(reserve > 0 ? `已设置 ${a.name} 保留 ${reserve} 积分` : `已取消 ${a.name} 的保留值`);
+        await loadAccounts();
+      } catch (e) {
+        toast(e.message || '保存失败');
+      }
+    }
+
     async function remove(a) {
       removeName.value = a.name;
       orderAccount.value = a;
@@ -641,7 +668,7 @@ createApp({
       }
     }
 
-    // ── 积分与签到 ──
+    // ── 积分刷新 ──
 
     async function refreshAllPoints() {
       pointsBusy.value = true;
@@ -660,7 +687,7 @@ createApp({
     }
 
     async function refreshOne(a) {
-      pointsBusy.value = true;
+      refreshingUid.value = String(a.uid);
       try {
         const r = await invoke('ui.points', { uid: a.uid });
         const first = (r.results || [])[0];
@@ -669,47 +696,7 @@ createApp({
       } catch (e) {
         toast(e.message || '刷新失败');
       } finally {
-        pointsBusy.value = false;
-      }
-    }
-
-    async function checkinAccount(a) {
-      checkinBusy.value = true;
-      try {
-        const r = await invoke('ui.checkin', { uid: a.uid });
-        const first = (r.results || [])[0];
-        if (!first) toast('没有可签到的账号');
-        else if (first.outcome === 'claimed') toast('首登奖励 +' + first.credit);
-        else if (first.outcome === 'done') toast('今日已领过');
-        else toast(first.message || '签到失败');
-        await Promise.all([loadState(), loadAccounts()]);
-      } catch (e) {
-        toast(e.message || '签到失败');
-      } finally {
-        checkinBusy.value = false;
-      }
-    }
-
-    async function checkinAll() {
-      checkinBusy.value = true;
-      try {
-        const r = await invoke('ui.checkin', {});
-        const list = r.results || [];
-        const claimed = list.filter((x) => x.outcome === 'claimed').length;
-        const done = list.filter((x) => x.outcome === 'done').length;
-        const failed = list.filter((x) => x.outcome === 'failed').length;
-        const skipped = list.filter((x) => x.outcome === 'skipped').length;
-        const parts = [];
-        if (claimed) parts.push(`领取 ${claimed}`);
-        if (done) parts.push(`已领过 ${done}`);
-        if (failed) parts.push(`失败 ${failed}`);
-        if (skipped) parts.push(`跳过 ${skipped}`);
-        toast(parts.length ? '签到：' + parts.join('，') : '没有可签到的账号');
-        await Promise.all([loadState(), loadAccounts()]);
-      } catch (e) {
-        toast(e.message || '签到失败');
-      } finally {
-        checkinBusy.value = false;
+        refreshingUid.value = '';
       }
     }
 
@@ -730,20 +717,6 @@ createApp({
       } catch (e) {
         toast(e.message || '调整顺序失败');
       }
-    }
-
-    async function refreshFromSheet() {
-      const a = orderAccount.value;
-      if (!a) return;
-      orderSheetOpen.value = false;
-      await refreshOne(a);
-    }
-
-    async function checkinFromSheet() {
-      const a = orderAccount.value;
-      if (!a) return;
-      orderSheetOpen.value = false;
-      await checkinAccount(a);
     }
 
     async function resetCooldownFromSheet() {
@@ -799,7 +772,6 @@ createApp({
           lan: lanAccess.value,
           strategy: strategy.value,
           rejectCooldownMinutes: Number(cooldownText.value),
-          autoCheckin: autoCheckin.value,
         });
         toast(r.restarted ? '已保存，网关已按新设置重启' : '已保存');
         await loadState();
@@ -842,7 +814,6 @@ createApp({
       }
       timer = setInterval(() => {
         clockNow.value = Date.now();
-        loadState().catch(() => {});
       }, 1000);
     });
     onUnmounted(() => {
@@ -853,15 +824,15 @@ createApp({
     return {
       tab, state, accounts, models, logs,
       phone, code, sessionText, codeSent, loginOpen, countdown, loginBusy, loginError, pasteOpen,
-      modelsBusy, pointsBusy, checkinBusy,
+      modelsBusy, pointsBusy, refreshingUid,
       orderSheetOpen, orderAccount, removeOpen, removeName,
-      strategy, portText, cooldownText, lanAccess, autoCheckin, clockNow,      strategyOptions, phoneOk, codeOk, sendLabel, runningText, sourceText,
-      totalCredit, checkedInToday,
+      strategy, portText, cooldownText, lanAccess, clockNow,      strategyOptions, phoneOk, codeOk, sendLabel, runningText, sourceText,
+      totalCredit,
       fmt, creditText, cooldownRemaining, time, copy,
       loadState, loadAccounts, loadModels, loadLogs, refreshModels,
-      refreshAllPoints, refreshOne, checkinAccount, checkinAll,
+      refreshAllPoints, refreshOne,
       sendCode, relogin, verifyCode, pasteLogin, toggle, remove, removeConfirmed,
-      openOrder, doMove, refreshFromSheet, checkinFromSheet, resetCooldownFromSheet, reloginFromSheet, removeFromSheet,
+      openOrder, doMove, resetCooldownFromSheet, reloginFromSheet, removeFromSheet, openReserve, saveReserve, reserveOpen, reserveText, reserveTitle,
       startGw, stopGw, saveConfig, toggleKey, clearLogs,
     };
   },

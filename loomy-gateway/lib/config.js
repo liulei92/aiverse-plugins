@@ -21,7 +21,6 @@ const DEFAULTS = {
   // 宿主提供商必须填一个非空 Key，否则连 /v1/models 都拉不出来；首次启动自动生成一个
   apiKeys: [],
   autoStart: true,
-  autoCheckin: true,
   // credit=可用积分最高优先 / roundrobin=轮转 / order=按添加顺序
   strategy: 'credit',
   // 上游拒绝（非登录失效）后的账号冷却：分钟

@@ -130,10 +130,20 @@ function stripOwnerSuffix(raw) {
   return at > 0 ? text.slice(0, at) : text;
 }
 
+/** 可用积分低于账号保留值时不再调度；余额未知不拦截。 */
+function reservedOff(account) {
+  const reserve = Number(account && account.reserveCredit) || 0;
+  if (reserve <= 0) return false;
+  const credit = account && account.credit;
+  if (credit === null || credit === undefined) return false;
+  return Number(credit) - reserve <= 0;
+}
+
 function isPickable(account, now, model) {
   if (!account || account.enabled === false) return false;
   if (account.valid === 'invalid') return false;
   if (!account.session) return false;
+  if (reservedOff(account)) return false;
   if (Number(account.cooldownUntil) > now) return false;
   const cooldowns = account.modelCooldowns && typeof account.modelCooldowns === 'object' ? account.modelCooldowns : {};
   if (model && Number(cooldowns[model]) > now) return false;
@@ -153,7 +163,7 @@ function pickable(model) {
 /** 策略：credit 可用积分降序（未知排最后）/ roundrobin / order。 */
 function pickAccount(excluded, model, includeCooldown = false) {
   const list = (includeCooldown
-    ? accounts.listAllCache().filter((a) => a.enabled !== false && a.valid !== 'invalid' && a.session && !isPickableCooldown(a, model))
+    ? accounts.listAllCache().filter((a) => a.enabled !== false && a.valid !== 'invalid' && a.session && !isPickableCooldown(a, model) && !reservedOff(a))
     : pickable(model)
   ).filter((a) => !excluded.has(String(a.uid)))
   if (!list.length) return null;
@@ -207,6 +217,14 @@ function rateLimitCooldownMs(retryAfter) {
     return Math.min(RATE_LIMIT_MAX_MS, Math.max(RATE_LIMIT_MIN_MS, fromUpstream));
   }
   return Math.max(RATE_LIMIT_MIN_MS, config.rejectCooldownMinutes() * 60 * 1000);
+}
+
+function reservedText(list) {
+  const detail = list
+    .slice(0, 3)
+    .map((a) => `${a.name || '···' + String(a.uid).slice(-4)} 保留 ${Number(a.reserveCredit)}（可用 ${a.credit === null || a.credit === undefined ? '未知' : a.credit}）`)
+    .join('，');
+  return `账号可用积分已低于保留值，暂不使用：${detail}。可调低保留值或刷新积分后再试`;
 }
 
 function formatWait(seconds) {
@@ -297,6 +315,55 @@ function sendRaw(res, status, contentType, body) {
   res.end(buf);
 }
 
+const STREAM_TAIL_BYTES = 8 * 1024;
+
+/** 从尾部文本里抠出最后一个 usage 对象（SSE 末尾的 usage 帧）。 */
+function extractUsage(text) {
+  const at = text.lastIndexOf('"usage":');
+  if (at < 0) return null;
+  const start = text.indexOf('{', at);
+  if (start < 0) return null;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        try {
+          return JSON.parse(text.slice(start, i + 1));
+        } catch (e) {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function elapsedText(ms) {
+  const seconds = Number(ms) / 1000;
+  return seconds >= 10 ? Math.round(seconds) + 's' : seconds.toFixed(1) + 's';
+}
+
+/** 日志尾巴：+185积分 / +1积分 40t，无数据就返回空串。 */
+function usageNote(usage) {
+  if (!usage || typeof usage !== 'object') return '';
+  const parts = [];
+  if (usage.points_consumed != null) parts.push('+' + usage.points_consumed + '积分');
+  if (usage.total_tokens != null) parts.push(usage.total_tokens + 't');
+  return parts.length ? ' ' + parts.join(' ') : '';
+}
+
 /** 把上游 SSE 按字节透传给客户端；客户端断开时取消上游，不继续扣积分。 */
 async function pipeStream(upstream, res) {
   res.writeHead(200, {
@@ -307,9 +374,10 @@ async function pipeStream(upstream, res) {
   });
   if (!upstream.body) {
     res.end();
-    return;
+    return null;
   }
   const reader = upstream.body.getReader();
+  let tail = Buffer.alloc(0);
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -318,13 +386,17 @@ async function pipeStream(upstream, res) {
         await reader.cancel().catch(() => {});
         break;
       }
-      res.write(Buffer.from(value));
+      const buf = Buffer.from(value);
+      res.write(buf);
+      tail = Buffer.concat([tail, buf]);
+      if (tail.length > STREAM_TAIL_BYTES) tail = tail.subarray(tail.length - STREAM_TAIL_BYTES);
     }
   } catch (e) {
     // 中断不写脏帧，客户端会按截断处理
   } finally {
     if (!res.writableEnded) res.end();
   }
+  return extractUsage(tail.toString('utf8'));
 }
 
 /** 上游 200 但响应体是业务码拒绝：登录失效→401，其它→502。 */
@@ -410,6 +482,10 @@ async function handleChat(req, res, rawBody) {
           'rate_limit_exceeded',
           { 'Retry-After': String(retryAfter) },
         );
+      }
+      const reserved = serviceable.filter(reservedOff);
+      if (reserved.length === serviceable.length) {
+        return sendError(res, 402, reservedText(serviceable), 'insufficient_quota', 'insufficient_quota');
       }
     }
     let reason = '没有可用账号，请先在插件里登录 Loomy 账号';
@@ -522,10 +598,10 @@ async function handleChat(req, res, rawBody) {
 
     if (isStream) {
       firstFrameAt = firstFrameAt || Date.now();
-      await pipeStream(upstream, res);
+      const usage = await pipeStream(upstream, res);
       accounts.log(
         'info',
-        `chat ${entry.id} 流式 200 ···${usedUid} ${Date.now() - startedAt}ms${switched ? ' 换号' + switched : ''}`,
+        `chat ${entry.id} 流式 ···${usedUid} ${elapsedText(Date.now() - startedAt)}${usageNote(usage)}${switched ? ' 换号' + switched : ''}`,
       );
       return;
     }
@@ -546,7 +622,7 @@ async function handleChat(req, res, rawBody) {
       if (fail(refusal.status, refusal.message, refusal.type)) continue;
       return;
     }
-    accounts.log('info', `chat ${entry.id} 非流式 200 ···${usedUid} ${Date.now() - startedAt}ms`);
+    accounts.log('info', `chat ${entry.id} 非流式 ···${usedUid} ${elapsedText(Date.now() - startedAt)}${usageNote(parsed && parsed.usage)}`);
     return sendRaw(res, 200, contentType || 'application/json; charset=utf-8', raw);
     } finally {
       releaseAccount();
@@ -660,6 +736,7 @@ async function handleMe(req, res) {
     accounts: list.map((a) => accounts.publicView(a)),
   });
 }
+
 
 const ROUTES = {
   'GET /health': handleHealth,
@@ -806,6 +883,10 @@ async function handleImages(req, res, rawBody) {
   const candidates = accounts.listAllCache().filter((a) => a.session && a.enabled !== false && a.valid !== 'invalid');
   let account = pickAccount(new Set(), model, true);
   if (!account || !account.session) {
+    const reservedCandidates = candidates.filter(reservedOff);
+    if (candidates.length && reservedCandidates.length === candidates.length) {
+      return sendError(res, 402, reservedText(candidates), 'insufficient_quota', 'insufficient_quota');
+    }
     if (candidates.length) {
       const times = candidates.flatMap((a) => [
         Number(a.cooldownUntil) || 0,
@@ -921,7 +1002,7 @@ async function handleImages(req, res, rawBody) {
     }
     return sendError(res, refusal.status, refusal.message, refusal.type);
   }
-  accounts.log('info', `生图 ${model} 200 ···${String(account.uid).slice(-4)} ${Date.now() - startedAt}ms`);
+  accounts.log('info', `生图 ${model} ···${String(account.uid).slice(-4)} ${elapsedText(Date.now() - startedAt)}${usageNote({ points_consumed: parsed && parsed.points_consumed })}`);
   return sendRaw(res, 200, 'application/json; charset=utf-8', text);
   } finally {
     clearTimeout(imageTimer);

@@ -15,7 +15,6 @@
  *   POST {gateway}/api/v1/chat/completions   对话
  *   POST {gateway}/api/v1/images/generations 生图
  *   GET  {gateway}/api/v2/points/records     积分记录（含双钱包余额）
- *   POST {gateway}/api/v1/points/first-login 每日首登（签到）
  */
 
 const crypto = require('crypto');
@@ -470,14 +469,6 @@ async function fetchPoints(session) {
   };
 }
 
-/** 每日首登（客户端自己也会发单请求）：服务端按「当天是否第一次」刷回每日额度。 */
-async function firstLogin(session) {
-  const payload = await tokenRequest('POST', '/api/v1/points/first-login', session, {});
-  const code = codeOf(payload);
-  if (AUTH_CODES.has(code)) throw expired(messageOf(payload) || `code=${code}`);
-  if (code !== OK) throw new Error(`每日刷新失败：${messageOf(payload) || 'code=' + code}`);
-  return payload;
-}
 
 module.exports = {
   INTEGRATION_BASE: integrationBase,
@@ -513,7 +504,6 @@ module.exports = {
   catalogEntry,
   fetchCatalog,
   fetchPoints,
-  firstLogin,
   POINTS_PATH,
   toNum,
 };
