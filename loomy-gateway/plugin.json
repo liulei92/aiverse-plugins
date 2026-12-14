@@ -1,0 +1,142 @@
+{
+  "manifestVersion": 1,
+  "id": "liulei92.loomy-gateway",
+  "name": {
+    "default": "Loomy Gateway",
+    "zh-CN": "Loomy 网关"
+  },
+  "version": "1.0.0",
+  "publisher": "liulei92",
+  "repository": "https://github.com/liulei92/aiverse-plugins",
+  "description": {
+    "default": "Self-hosted OpenAI-compatible gateway for Loomy accounts: SMS sign-in, session paste, account pool, model catalog, chat, image generation, points and daily refresh. Request shapes ported from the Loomy client and aimod-cc/agent2api (MIT).",
+    "zh-CN": "把 Loomy 账号接成本地 OpenAI 兼容网关：短信登录、session 粘贴、账号池、模型目录、对话、生图、积分与每日刷新。请求形态移植自 Loomy 客户端与 aimod-cc/agent2api（MIT）。"
+  },
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": {
+    "pluginApi": "^1.0.0"
+  },
+  "runtime": {
+    "type": "javascript",
+    "entry": "dist/main.js",
+    "resident": true
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "loomy-local",
+        "name": {
+          "default": "Loomy (Plugin)",
+          "zh-CN": "Loomy（插件内置）"
+        },
+        "description": {
+          "default": "Gateway served by this plugin on 127.0.0.1:8947 (LAN access can be enabled in the plugin page). Start it from the plugin page.",
+          "zh-CN": "由本插件提供的网关，默认监听 127.0.0.1:8947，可在插件页面开启局域网访问。在插件页面配置并启动。"
+        },
+        "format": "openai",
+        "baseUrl": "http://127.0.0.1:8947/v1"
+      }
+    ],
+    "tools": [
+      {
+        "id": "status",
+        "title": {
+          "default": "Gateway status",
+          "zh-CN": "网关状态"
+        },
+        "description": {
+          "default": "Report gateway state, listen port and account counts.",
+          "zh-CN": "查看网关运行状态、监听端口与账号数。"
+        },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.status"
+      },
+      {
+        "id": "start",
+        "title": {
+          "default": "Start gateway",
+          "zh-CN": "启动网关"
+        },
+        "description": {
+          "default": "Start the local HTTP gateway.",
+          "zh-CN": "启动本地 HTTP 网关。"
+        },
+        "inputSchema": "schemas/start.input.json",
+        "handler": "tools.start"
+      },
+      {
+        "id": "stop",
+        "title": {
+          "default": "Stop gateway",
+          "zh-CN": "停止网关"
+        },
+        "description": {
+          "default": "Stop the local HTTP gateway.",
+          "zh-CN": "停止本地 HTTP 网关。"
+        },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.stop"
+      },
+      {
+        "id": "checkin",
+        "title": {
+          "default": "Daily refresh",
+          "zh-CN": "每日刷新积分"
+        },
+        "description": {
+          "default": "Press Loomy's daily first-login grant for one account or all enabled accounts; the result is decided by the daily balance before and after the call.",
+          "zh-CN": "对一个或全部启用账号执行 Loomy 每日首登刷新；结果按调用前后每日余额判定（涨了才算领取）。"
+        },
+        "inputSchema": "schemas/checkin.input.json",
+        "handler": "tools.checkin"
+      },
+      {
+        "id": "points",
+        "title": {
+          "default": "Refresh points",
+          "zh-CN": "刷新积分"
+        },
+        "description": {
+          "default": "Read each account's daily and permanent credit balances.",
+          "zh-CN": "读取各账号的每日赠送积分与永久积分余额。"
+        },
+        "inputSchema": "schemas/checkin.input.json",
+        "handler": "tools.points"
+      }
+    ],
+    "uiEntries": [
+      {
+        "id": "console",
+        "title": {
+          "default": "Loomy Gateway",
+          "zh-CN": "Loomy 网关"
+        },
+        "slot": "settings.ai",
+        "page": "pages/config.html",
+        "icon": "zap"
+      }
+    ],
+    "configPage": "pages/config.html",
+    "hooks": [
+      {
+        "id": "app_boot",
+        "event": "app.started",
+        "handler": "hooks.app_started",
+        "mode": "observe"
+      },
+      {
+        "id": "req_boot",
+        "event": "agent.request.started",
+        "handler": "hooks.request_started",
+        "mode": "observe"
+      },
+      {
+        "id": "enabled_boot",
+        "event": "plugin.enabled",
+        "handler": "hooks.app_started",
+        "mode": "observe"
+      }
+    ]
+  }
+}

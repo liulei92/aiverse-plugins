@@ -1,0 +1,871 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Loomy 网关</title>
+<link rel="stylesheet" href="/__aicode/theme.css">
+<link rel="stylesheet" href="/__aicode/ui.css">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; }
+  body {
+    background: var(--aiverse-page-bg, #f2f2f6);
+    color: var(--aiverse-on-surface, #1b1b1f);
+    font-family: var(--aiverse-font-sans, system-ui, -apple-system, sans-serif);
+    font-size: calc(14px * var(--aiverse-font-scale, 1));
+    padding: 8px 12px 74px;
+  }
+  .head { display: flex; align-items: center; gap: 8px; padding: 6px 2px 10px; }
+  .head h1 { font-size: calc(17px * var(--aiverse-font-scale, 1)); margin: 0; font-weight: 700; flex: 1; min-width: 0; }
+  .url { font-size: .72em; color: var(--aiverse-subtle-text, #8a8a99); }
+  .card {
+    background: var(--aiverse-card-surface, #fff);
+    border: 1px solid var(--aiverse-subtle-border, #eeeef4);
+    border-radius: 14px; margin-bottom: 10px; overflow: hidden;
+  }
+  .card-h {
+    display: flex; align-items: center; gap: 8px; padding: 10px 13px 4px;
+    font-size: calc(12px * var(--aiverse-font-scale, 1));
+    color: var(--aiverse-on-surface-variant, #6b6b74);
+  }
+  .card-h .grow { flex: 1; min-width: 0; }
+  .addr { display: flex; align-items: center; gap: 8px; padding: 4px 13px 2px; }
+  .addr:first-child { padding-top: 8px; }
+  .addr .url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .78em; }
+  .card-b { padding: 2px 0 10px; }
+  .row { display: flex; align-items: center; gap: 9px; padding: 9px 13px; border-top: 1px solid var(--aiverse-subtle-border, #f4f4f8); }
+  .row:first-child { border-top: none; }
+  .row.tight { padding: 7px 13px; }
+  .grow { flex: 1; min-width: 0; }
+  .t { font-size: .95em; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .s { margin-top: 2px; font-size: .76em; color: var(--aiverse-on-surface-variant, #7a7a84); line-height: 1.45; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .actions { display: flex; gap: 6px; flex: none; align-items: center; }
+  .pad { padding: 6px 13px 2px; }
+  .hint { padding: 2px 13px 8px; font-size: .76em; color: var(--aiverse-on-surface-variant, #7a7a84); line-height: 1.55; }
+  .hint.err { color: var(--aiverse-error, #d2453d); }
+  .btn {
+    font-family: inherit; font-size: .82em; font-weight: 600; line-height: 1;
+    border: 0; border-radius: 9px; padding: 9px 12px; cursor: pointer;
+    background: var(--aiverse-primary-soft, #eef1ff); color: var(--aiverse-primary, #3b6cf6);
+    white-space: nowrap;
+  }
+  .btn.primary { background: var(--aiverse-primary, #3b6cf6); color: var(--aiverse-on-primary, #fff); }
+  .btn.danger { background: rgba(210,69,61,.12); color: var(--aiverse-error, #d2453d); }
+  .btn.ghost { background: var(--aiverse-surface-variant, #f2f2f6); color: var(--aiverse-on-surface, #333); }
+  .btn:disabled { opacity: .45; }
+  .btn.wide { width: 100%; padding: 11px; font-size: .86em; }
+  .pill { font-size: .68em; padding: 2px 7px; border-radius: 6px; background: var(--aiverse-surface-variant, #f2f2f6); color: var(--aiverse-on-surface-variant, #666); vertical-align: 1px; }
+  .pill.ok { background: var(--aiverse-success-soft, #e8f8ee); color: var(--aiverse-success, #1f8a4c); }
+  .pill.warn { background: var(--aiverse-warning-soft, #fff4e5); color: var(--aiverse-warning, #a86a12); }
+  .pill.bad { background: rgba(210,69,61,.12); color: var(--aiverse-error, #d2453d); }
+  .keyline { display: flex; align-items: center; gap: 6px; padding: 8px 13px 2px; }
+  .keybox {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    background: var(--aiverse-surface-variant, #f4f4f8); border-radius: 8px; padding: 7px 10px; font-size: .78em;
+  }
+  .log { padding: 4px 13px; font-size: .72em; line-height: 1.5; color: var(--aiverse-on-surface-variant, #6b6b74); word-break: break-all; }
+  .log .tm { color: var(--aiverse-subtle-text, #a0a0aa); margin-right: 6px; }
+  .log.warn { color: var(--aiverse-warning, #a86a12); }
+  .log.error { color: var(--aiverse-error, #c8372d); }
+  /* 账号操作弹层 */
+  .sheet-list { padding: 4px 12px 12px; }
+  .sheet-item {
+    display: block; width: 100%; border: 0; text-align: left; cursor: pointer;
+    background: transparent; color: var(--aiverse-on-surface, #1b1b1f);
+    font-family: inherit; font-size: .92em; padding: 13px 8px; border-radius: 10px;
+  }
+  .sheet-item:active { background: var(--aiverse-surface-variant, #f2f2f6); }
+  .sheet-item:disabled { color: var(--aiverse-subtle-text, #b0b0ba); cursor: default; }
+  .sheet-item.danger { color: var(--aiverse-error, #d2453d); }
+
+  .empty { padding: 16px 13px; text-align: center; font-size: .8em; color: var(--aiverse-on-surface-variant, #999); }
+  #tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 55;
+    display: flex; background: var(--aiverse-card-surface, #fff);
+    border-top: 1px solid var(--aiverse-subtle-border, #eeeef4);
+    padding-bottom: env(safe-area-inset-bottom, 0);
+  }
+  #tabbar button {
+    flex: 1; border: 0; background: transparent; font-family: inherit;
+    padding: 12px 0 11px; font-size: .82em; font-weight: 500;
+    color: var(--aiverse-on-surface-variant, #666); cursor: pointer;
+  }
+  #tabbar button.on { color: var(--aiverse-primary, #3b6cf6); font-weight: 700; }
+  .aicode-outlined-field { margin: 6px 12px 8px; }
+  .aicode-field { padding: 8px 12px; gap: 4px; }
+  .aicode-input, .aicode-select, .aicode-textarea {
+    min-height: 40px; padding: 10px 12px;
+    border-radius: var(--aicode-radius-sm); font-size: calc(14px * var(--aicode-font-scale));
+  }
+  .aicode-textarea { min-height: 72px; }
+  .aicode-segmented { height: 34px; border-radius: var(--aicode-radius-sm); }
+  .aicode-switch { transform: scale(.86); transform-origin: right center; }
+  #toast {
+    position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%);
+    background: rgba(24,24,30,.94); color: #fff; font-size: .78em;
+    padding: 9px 16px; border-radius: 18px; opacity: 0; transition: opacity .18s;
+    pointer-events: none; max-width: 86vw; text-align: center; z-index: 90;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="head">
+    <h1>Loomy 网关</h1>
+    <span class="pill" :class="state.running ? 'ok' : 'bad'">{{ state.running ? '运行中' : '已停止' }}</span>
+  </div>
+
+  <main v-show="tab === 'accounts'">
+    <div class="card">
+      <div class="card-h"><span class="grow">网关</span></div>
+      <div class="card-b">
+        <div class="addr">
+          <span class="mono url">{{ state.baseUrl }}</span>
+          <button class="btn sm" @click="copy(state.baseUrl)">复制</button>
+        </div>
+        <div class="addr" v-if="state.lan && state.lanUrl">
+          <span class="mono url">{{ state.lanUrl }}</span>
+          <button class="btn sm" @click="copy(state.lanUrl)">复制</button>
+        </div>
+        <div class="row tight">
+          <div class="grow">
+            <div class="t">{{ state.accounts || 0 }} 个账号 · {{ state.models || 0 }} 个模型</div>
+            <div class="s">{{ runningText }}</div>
+          </div>
+          <div class="actions">
+            <button class="btn primary" :disabled="state.running" @click="startGw">启动</button>
+            <button class="btn ghost" :disabled="!state.running" @click="stopGw">停止</button>
+          </div>
+        </div>
+        <div class="hint err" v-if="state.storageError">账号池读写异常：{{ state.storageError }}</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">
+        <span class="grow">积分</span>
+        <button class="btn" :disabled="pointsBusy || !accounts.length" @click="refreshAllPoints()">{{ pointsBusy ? '刷新中…' : '刷新全部' }}</button>
+      </div>
+      <div class="card-b">
+        <div class="row tight">
+          <div class="grow">
+            <div class="t">{{ totalCredit === null ? '积分未刷新' : (totalCredit + ' 可用积分') }}</div>
+            <div class="s">{{ checkedInToday }} / {{ accounts.length }} 个账号今日已刷新 · 每日额度按北京时间零点重置</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><span class="grow">登录</span>
+        <span class="url" v-if="!loginOpen">{{ accounts.length ? accounts.length + ' 个账号' : '未登录' }}</span>
+        <button class="btn ghost" @click="loginOpen = !loginOpen">{{ loginOpen ? '收起' : '添加账号' }}</button>
+      </div>
+      <div class="card-b" v-show="loginOpen">
+        <aicode-field label="手机号（中国大陆 11 位）">
+          <aicode-input v-model="phone" type="tel" placeholder="13800000000"></aicode-input>
+        </aicode-field>
+        <div class="pad">
+          <button class="btn wide" :disabled="loginBusy || !phoneOk || countdown > 0" @click="sendCode">
+            {{ sendLabel }}
+          </button>
+        </div>
+        <template v-if="codeSent">
+          <aicode-field label="6 位验证码">
+            <aicode-input v-model="code" inputmode="numeric" maxlength="6" placeholder="123456"></aicode-input>
+          </aicode-field>
+          <div class="pad">
+            <button class="btn primary wide" :disabled="loginBusy || !codeOk" @click="verifyCode">
+              {{ loginBusy ? '验证中…' : '确认登录' }}
+            </button>
+          </div>
+          <div class="hint">验证码 5 分钟内有效，页面不会保存它；同一手机号重新登录会覆盖原记录。</div>
+        </template>
+        <div class="hint err" v-if="loginError">{{ loginError }}</div>
+        <div class="pad">
+          <button class="btn ghost wide" @click="pasteOpen = !pasteOpen">
+            {{ pasteOpen ? '收起粘贴 session' : '粘贴 session（兜底）' }}
+          </button>
+        </div>
+        <template v-if="pasteOpen">
+          <aicode-field label="session（token 头的值，14 天有效）">
+            <aicode-textarea v-model="sessionText" placeholder="随便粘一段会话值"></aicode-textarea>
+          </aicode-field>
+          <div class="pad">
+            <button class="btn wide" :disabled="loginBusy || !sessionText.trim()" @click="pasteLogin">验证并添加</button>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><span class="grow">账号</span><span class="url">{{ accounts.length }} 个</span></div>
+      <div class="card-b">
+        <div v-if="!accounts.length" class="empty">还没有账号，先在上面登录</div>
+        <div v-for="a in accounts" :key="a.uid" class="row">
+          <div class="grow">
+            <div class="t">
+              {{ a.name }}
+              <span v-if="a.valid === 'invalid'" class="pill bad">登录失效</span>
+              <span v-else-if="!a.enabled" class="pill">已停用</span>
+              <span v-else-if="!a.hasSession" class="pill warn">无登录态</span>
+              <span v-if="a.cooldownUntil > clockNow" class="pill warn">账号冷却 {{ cooldownRemaining(a.cooldownUntil, clockNow) }}</span>
+            </div>
+            <div class="s">
+              {{ creditText(a) }} · {{ a.checkinToday ? '今日已刷新' : '今日未刷新' }}
+              · {{ a.uidSuffix }}<template v-if="a.loginDays"> · 第 {{ a.loginDays }} 天</template>
+              <template v-if="a.source === 'paste'"> · 粘贴登录</template>
+            </div>
+          </div>
+          <div class="actions">
+            <button v-if="a.valid === 'invalid' && a.canRelogin" class="btn" @click="relogin(a)">重登</button>
+            <button v-else-if="a.hasSession" class="btn" :disabled="checkinBusy" @click="checkinAccount(a)">签到</button>
+            <aicode-switch :model-value="a.enabled" @update:model-value="(v) => toggle(a, v)"></aicode-switch>
+            <button class="btn ghost" @click="openOrder(a)">⋯</button>
+          </div>
+        </div>
+        <div class="pad" v-if="accounts.length">
+          <button class="btn ghost wide" :disabled="checkinBusy" @click="checkinAll()">
+            {{ checkinBusy ? '签到中…' : '立即签到（全部启用）' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <main v-show="tab === 'models'">
+    <div class="card">
+      <div class="card-h">
+        <span class="grow">模型清单（{{ models.length }}）</span>
+        <button class="btn sm" :disabled="modelsBusy" @click="refreshModels">{{ modelsBusy ? '刷新中…' : '重新拉取' }}</button>
+      </div>
+      <div class="card-b">
+        <div class="hint" style="padding-top:6px">
+          来源 {{ sourceText }}。聊天模型去「设置 → 默认模型」选；生图模型去「生图模型」里选 Loomy 的 image 模型。
+        </div>
+        <div v-if="!models.length" class="empty">模型清单未加载</div>
+        <div v-for="m in models" :key="m.id" class="row">
+          <div class="grow">
+            <div class="t">{{ m.name || m.id }}</div>
+            <div class="s mono" v-if="m.name && m.name !== m.id">{{ m.id }}</div>
+            <div class="s">
+              <template v-if="m.context">上下文 {{ fmt(m.context) }} · 输出 {{ fmt(m.output) }}</template>
+              <template v-else>图像模型</template>
+              <span v-if="m.toolCall" class="pill">工具</span>
+              <span v-if="m.reasoning" class="pill">推理</span>
+              <span v-if="m.vision" class="pill">识图</span>
+              <span v-if="m.rate" class="pill">{{ m.rate }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <main v-show="tab === 'settings'">
+    <div class="card">
+      <div class="card-h"><span class="grow">访问密钥</span></div>
+      <div class="card-b">
+        <div class="hint" style="padding-top:6px">
+          {{ state.apiKeyRequired
+            ? '宿主提供商里的 API Key 要填这个，否则拉不到模型列表。'
+            : '未启用访问校验：宿主提供商里填任意非空值（如 loomy）即可。' }}
+        </div>
+        <div class="keyline" v-if="state.apiKeyRequired">
+          <span class="keybox mono">{{ state.apiKey }}</span>
+          <button class="btn" @click="copy(state.apiKey)">复制</button>
+        </div>
+        <div class="pad">
+          <button class="btn ghost wide" @click="toggleKey">{{ state.apiKeyRequired ? '关闭访问校验' : '生成随机密钥' }}</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><span class="grow">调度与端口</span></div>
+      <div class="card-b">
+        <aicode-field label="调度策略">
+          <aicode-segmented v-model="strategy" :options="strategyOptions"></aicode-segmented>
+        </aicode-field>
+        <div class="hint" style="padding-top:0">积分优先按「每日剩余 + 永久」排；账号列表顺序就是「顺序」策略的取号顺序。</div>
+        <aicode-field label="端口">
+          <aicode-input v-model="portText" type="number" placeholder="8947"></aicode-input>
+        </aicode-field>
+        <aicode-field label="上游拒绝后的冷却（分钟）">
+          <aicode-input v-model="cooldownText" type="number" min="1" max="1440" placeholder="10"></aicode-input>
+        </aicode-field>
+        <div class="row tight">
+          <div class="grow"><div class="t">允许局域网访问</div><div class="s">监听 0.0.0.0，地址在「账号」页顶部复制</div></div>
+          <aicode-switch v-model="lanAccess"></aicode-switch>
+        </div>
+        <div class="hint" v-if="lanAccess && !state.apiKeyRequired">局域网已开但没设访问密钥，同网设备都能用你的账号额度；建议生成一枚。</div>
+        <div class="row tight">
+          <div class="grow"><div class="t">每日自动刷新积分</div><div class="s">App 启动或聊天请求时按北京时间日去重</div></div>
+          <aicode-switch v-model="autoCheckin"></aicode-switch>
+        </div>
+        <div class="pad" style="padding-top:8px">
+          <button class="btn primary wide" @click="saveConfig">保存设置</button>
+        </div>
+        <div class="hint">保存时若端口或监听模式有变动且网关在运行，会自动重启网关。</div>
+      </div>
+    </div>
+  </main>
+
+  <main v-show="tab === 'logs'">
+    <div class="card">
+      <div class="card-h">
+        <span class="grow">日志</span>
+        <button class="btn" @click="loadLogs">刷新</button>
+        <button class="btn danger" @click="clearLogs">清空</button>
+      </div>
+      <div class="card-b">
+        <div v-if="!logs.length" class="empty">暂无日志</div>
+        <div v-for="(l, i) in logs" :key="i" class="log" :class="l.level">
+          <span class="tm">{{ time(l.t) }}</span>{{ l.message }}
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div id="tabbar">
+    <button :class="{ on: tab === 'accounts' }" @click="tab = 'accounts'">账号</button>
+    <button :class="{ on: tab === 'models' }" @click="tab = 'models'; loadModels()">模型</button>
+    <button :class="{ on: tab === 'settings' }" @click="tab = 'settings'">设置</button>
+    <button :class="{ on: tab === 'logs' }" @click="tab = 'logs'; loadLogs()">日志</button>
+  </div>
+
+  <aicode-bottom-sheet v-model="orderSheetOpen" :title="orderAccount ? orderAccount.name : '账号操作'">
+    <div class="sheet-list">
+      <button class="sheet-item" @click="doMove('top')">置顶</button>
+      <button class="sheet-item" @click="doMove('up')">上移</button>
+      <button class="sheet-item" @click="doMove('down')">下移</button>
+      <button class="sheet-item" @click="refreshFromSheet">刷新积分</button>
+      <button class="sheet-item" v-if="orderAccount && orderAccount.cooldownUntil > clockNow" @click="resetCooldownFromSheet">解除账号冷却</button>
+      <button class="sheet-item" v-if="orderAccount && orderAccount.hasSession" @click="checkinFromSheet">签到</button>
+      <button class="sheet-item" v-if="orderAccount && orderAccount.valid === 'invalid' && orderAccount.canRelogin" @click="reloginFromSheet">重新登录</button>
+      <button class="sheet-item danger" @click="removeFromSheet">删除账号</button>
+    </div>
+  </aicode-bottom-sheet>
+
+  <aicode-dialog
+    v-model="removeOpen"
+    title="删除账号"
+    :message="removeName ? ('删除「' + removeName + '」后需要重新登录，继续吗？') : '删除后需要重新登录，继续吗？'"
+    confirm-text="删除"
+    @confirm="removeConfirmed"
+  ></aicode-dialog>
+
+  <div id="toast"></div>
+</div>
+
+<script src="/__aicode/aicode.js"></script>
+<script src="/__aicode/vue.global.prod.js"></script>
+<script src="/__aicode/aicode-ui-vue.js"></script>
+<script>
+const { createApp, ref, computed, watch, onMounted, onUnmounted } = Vue;
+
+function toast(text) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+async function invoke(handler, args) {
+  return await aicode.invoke(handler, args || {});
+}
+
+createApp({
+  setup() {
+    const tab = ref('accounts');
+    const state = ref({});
+    const accounts = ref([]);
+    const models = ref([]);
+    const logs = ref([]);
+    const phone = ref('');
+    const code = ref('');
+    const sessionText = ref('');
+    const codeSent = ref(false);
+    const loginOpen = ref(false);
+    const countdown = ref(0);
+    const loginBusy = ref(false);
+    const loginError = ref('');
+    const pasteOpen = ref(false);
+    const modelsBusy = ref(false);
+    const pointsBusy = ref(false);
+    const checkinBusy = ref(false);
+    const clockNow = ref(Date.now());
+    const orderSheetOpen = ref(false);
+    const orderAccount = ref(null);
+    const removeOpen = ref(false);
+    const removeName = ref('');
+    const strategy = ref('credit');
+    const portText = ref('8947');
+    const cooldownText = ref('10');
+    const lanAccess = ref(false);
+    const autoCheckin = ref(true);
+
+    const strategyOptions = [
+      { value: 'credit', label: '积分优先' },
+      { value: 'roundrobin', label: '轮转' },
+      { value: 'order', label: '顺序' },
+    ];
+
+    const phoneOk = computed(() => /^1[3-9]\d{9}$/.test(phone.value.replace(/[\s-]/g, '')));
+    const codeOk = computed(() => /^\d{6}$/.test(code.value.trim()));
+    const sendLabel = computed(() => {
+      if (loginBusy.value) return '处理中…';
+      if (countdown.value > 0) return '重新发送 ' + countdown.value + 's';
+      return codeSent.value ? '重新发送验证码' : '发送验证码';
+    });
+    const runningText = computed(() => {
+      const s = state.value || {};
+      if (!s.running) return '未运行，聊天与拉模型都会失败';
+      return s.lan ? '监听 0.0.0.0（局域网可访问）' : '只监听本机回环';
+    });
+    const sourceText = computed(() => {
+      const s = state.value || {};
+      if (!s.modelsSource) return '未加载';
+      if (s.modelsSource === 'live') return '实时目录';
+      return '静态表（未登录）';
+    });
+    // 合计只算已知余额，未知的不当 0
+    const totalCredit = computed(() => {
+      const known = accounts.value.filter((a) => a.credit !== null && a.credit !== undefined);
+      if (!known.length) return null;
+      return known.reduce((sum, a) => sum + Number(a.credit || 0), 0);
+    });
+    const checkedInToday = computed(() => accounts.value.filter((a) => a.checkinToday).length);
+
+    function fmt(n) {
+      const v = Number(n) || 0;
+      if (v >= 1000000) return (v / 1000000).toFixed(v % 1000000 ? 1 : 0) + 'M';
+      if (v >= 1000) return Math.round(v / 1000) + 'K';
+      return String(v);
+    }
+
+    function creditText(a) {
+      if (a.credit === null || a.credit === undefined) return '积分未刷新';
+      const parts = ['可用 ' + a.credit];
+      if (a.creditDaily !== null && a.creditDaily !== undefined) parts.push('每日 ' + a.creditDaily);
+      if (a.creditPermanent !== null && a.creditPermanent !== undefined) parts.push('永久 ' + a.creditPermanent);
+      return parts.join(' · ');
+    }
+
+    function cooldownRemaining(until, now) {
+      const seconds = Math.max(0, Math.ceil((Number(until) - Number(now || clockNow.value)) / 1000));
+      if (seconds >= 60) return Math.ceil(seconds / 60) + ' 分钟';
+      return seconds + ' 秒';
+    }
+
+    function time(ts) {
+      const d = new Date(ts);
+      const p = (n) => String(n).padStart(2, '0');
+      return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+    }
+
+    async function copy(text) {
+      try {
+        await aicode.clipboard.write(text);
+        toast('已复制');
+      } catch (e) {
+        toast('复制失败');
+      }
+    }
+
+    async function loadState() {
+      state.value = await invoke('ui.state');
+      strategy.value = state.value.strategy || 'credit';
+      portText.value = String(state.value.port || 8947);
+      cooldownText.value = String(state.value.rejectCooldownMinutes || 10);
+      lanAccess.value = state.value.lan === true;
+      autoCheckin.value = state.value.autoCheckin !== false;
+    }
+
+    async function loadAccounts() {
+      const r = await invoke('ui.accounts');
+      accounts.value = r.accounts || [];
+    }
+
+    async function loadModels() {
+      modelsBusy.value = true;
+      try {
+        models.value = await invoke('ui.models');
+      } catch (e) {
+        toast(e.message || '模型清单加载失败');
+      } finally {
+        modelsBusy.value = false;
+      }
+    }
+
+    async function loadLogs() {
+      const r = await invoke('ui.logs');
+      logs.value = (r.logs || []).slice().reverse();
+    }
+
+    async function refreshModels() {
+      modelsBusy.value = true;
+      try {
+        const r = await invoke('ui.refresh_models');
+        toast(r.message || '已刷新');
+        models.value = await invoke('ui.models');
+        await loadState();
+      } catch (e) {
+        toast(e.message || '刷新失败');
+      } finally {
+        modelsBusy.value = false;
+      }
+    }
+
+    async function sendCode() {
+      loginError.value = '';
+      loginBusy.value = true;
+      try {
+        const r = await invoke('ui.send_code', { phone: phone.value });
+        codeSent.value = true;
+        startCountdown(r.resendAfter || 60);
+        toast('验证码已发送到 ' + r.maskedPhone);
+      } catch (e) {
+        loginError.value = e.message || '发送失败';
+      } finally {
+        loginBusy.value = false;
+      }
+    }
+
+    async function relogin(a) {
+      loginError.value = '';
+      loginOpen.value = true;
+      loginBusy.value = true;
+      try {
+        const r = await invoke('ui.relogin_send', { uid: a.uid });
+        codeSent.value = true;
+        code.value = '';
+        startCountdown(r.resendAfter || 60);
+        toast('验证码已发送到 ' + r.maskedPhone);
+      } catch (e) {
+        loginError.value = e.message || '发送失败';
+      } finally {
+        loginBusy.value = false;
+      }
+    }
+
+    let cdTimer = null;
+    function startCountdown(seconds) {
+      countdown.value = Number(seconds) || 60;
+      if (cdTimer) clearInterval(cdTimer);
+      cdTimer = setInterval(() => {
+        countdown.value -= 1;
+        if (countdown.value <= 0) clearInterval(cdTimer);
+      }, 1000);
+    }
+
+    async function verifyCode() {
+      loginError.value = '';
+      loginBusy.value = true;
+      try {
+        const r = await invoke('ui.verify_code', { code: code.value });
+        toast((r.updated ? '已更新 ' : '已添加 ') + r.name);
+        phone.value = '';
+        code.value = '';
+        codeSent.value = false;
+        loginOpen.value = accounts.value.length > 0;
+        countdown.value = 0;
+        await Promise.all([loadState(), loadAccounts()]);
+        // 进程在后台拉实时目录，给它几秒再刷模型页
+        setTimeout(() => {
+          loadModels().catch(() => {});
+          loadState().catch(() => {});
+        }, 3000);
+      } catch (e) {
+        loginError.value = e.message || '验证失败';
+      } finally {
+        loginBusy.value = false;
+      }
+    }
+
+    // 填满 6 位自动提交，省一次点击
+    watch(code, (value) => {
+      if (/^\d{6}$/.test(String(value || '').trim()) && !loginBusy.value) verifyCode();
+    });
+
+    async function pasteLogin() {
+      loginError.value = '';
+      loginBusy.value = true;
+      try {
+        const r = await invoke('ui.login_with_session', { session: sessionText.value });
+        toast((r.updated ? '已更新 ' : '已添加 ') + r.name);
+        sessionText.value = '';
+        pasteOpen.value = false;
+        await Promise.all([loadState(), loadAccounts()]);
+        setTimeout(() => {
+          loadModels().catch(() => {});
+          loadState().catch(() => {});
+        }, 3000);
+      } catch (e) {
+        loginError.value = e.message || '添加失败';
+      } finally {
+        loginBusy.value = false;
+      }
+    }
+
+    async function toggle(a, enabled) {
+      try {
+        await invoke('ui.toggle_account', { uid: a.uid, enabled: enabled });
+        await loadAccounts();
+      } catch (e) {
+        toast(e.message || '操作失败');
+      }
+    }
+
+    async function remove(a) {
+      removeName.value = a.name;
+      orderAccount.value = a;
+      orderSheetOpen.value = false;
+      removeOpen.value = true;
+    }
+
+    async function removeConfirmed() {
+      const a = orderAccount.value;
+      if (!a) return;
+      removeOpen.value = false;
+      try {
+        await invoke('ui.remove_account', { uid: a.uid });
+        toast('已删除 ' + a.name);
+        await Promise.all([loadState(), loadAccounts()]);
+      } catch (e) {
+        toast(e.message || '删除失败');
+      }
+    }
+
+    // ── 积分与签到 ──
+
+    async function refreshAllPoints() {
+      pointsBusy.value = true;
+      try {
+        const r = await invoke('ui.points', {});
+        const list = r.results || [];
+        const ok = list.filter((x) => x.ok).length;
+        const bad = list.length - ok;
+        toast(bad ? `已刷新 ${ok} 个，${bad} 个失败` : `已刷新 ${ok} 个账号积分`);
+        await loadAccounts();
+      } catch (e) {
+        toast(e.message || '刷新失败');
+      } finally {
+        pointsBusy.value = false;
+      }
+    }
+
+    async function refreshOne(a) {
+      pointsBusy.value = true;
+      try {
+        const r = await invoke('ui.points', { uid: a.uid });
+        const first = (r.results || [])[0];
+        toast(first ? (first.ok ? '已刷新：' + (first.message || '') : '刷新失败：' + first.message) : '没有可刷新的账号');
+        await loadAccounts();
+      } catch (e) {
+        toast(e.message || '刷新失败');
+      } finally {
+        pointsBusy.value = false;
+      }
+    }
+
+    async function checkinAccount(a) {
+      checkinBusy.value = true;
+      try {
+        const r = await invoke('ui.checkin', { uid: a.uid });
+        const first = (r.results || [])[0];
+        if (!first) toast('没有可签到的账号');
+        else if (first.outcome === 'claimed') toast('首登奖励 +' + first.credit);
+        else if (first.outcome === 'done') toast('今日已领过');
+        else toast(first.message || '签到失败');
+        await Promise.all([loadState(), loadAccounts()]);
+      } catch (e) {
+        toast(e.message || '签到失败');
+      } finally {
+        checkinBusy.value = false;
+      }
+    }
+
+    async function checkinAll() {
+      checkinBusy.value = true;
+      try {
+        const r = await invoke('ui.checkin', {});
+        const list = r.results || [];
+        const claimed = list.filter((x) => x.outcome === 'claimed').length;
+        const done = list.filter((x) => x.outcome === 'done').length;
+        const failed = list.filter((x) => x.outcome === 'failed').length;
+        const skipped = list.filter((x) => x.outcome === 'skipped').length;
+        const parts = [];
+        if (claimed) parts.push(`领取 ${claimed}`);
+        if (done) parts.push(`已领过 ${done}`);
+        if (failed) parts.push(`失败 ${failed}`);
+        if (skipped) parts.push(`跳过 ${skipped}`);
+        toast(parts.length ? '签到：' + parts.join('，') : '没有可签到的账号');
+        await Promise.all([loadState(), loadAccounts()]);
+      } catch (e) {
+        toast(e.message || '签到失败');
+      } finally {
+        checkinBusy.value = false;
+      }
+    }
+
+    // ── 账号操作菜单 ──
+
+    function openOrder(a) {
+      orderAccount.value = a;
+      orderSheetOpen.value = true;
+    }
+
+    async function doMove(direction) {
+      const a = orderAccount.value;
+      if (!a) return;
+      orderSheetOpen.value = false;
+      try {
+        await invoke('ui.move_account', { uid: a.uid, direction });
+        await loadAccounts();
+      } catch (e) {
+        toast(e.message || '调整顺序失败');
+      }
+    }
+
+    async function refreshFromSheet() {
+      const a = orderAccount.value;
+      if (!a) return;
+      orderSheetOpen.value = false;
+      await refreshOne(a);
+    }
+
+    async function checkinFromSheet() {
+      const a = orderAccount.value;
+      if (!a) return;
+      orderSheetOpen.value = false;
+      await checkinAccount(a);
+    }
+
+    async function resetCooldownFromSheet() {
+      const a = orderAccount.value;
+      if (!a) return;
+      orderSheetOpen.value = false;
+      try {
+        await invoke('ui.reset_cooldown', { uid: a.uid });
+        toast('已解除账号与模型冷却');
+        await loadAccounts();
+      } catch (e) {
+        toast(e.message || '解除冷却失败');
+      }
+    }
+
+    async function reloginFromSheet() {
+      const a = orderAccount.value;
+      if (!a) return;
+      orderSheetOpen.value = false;
+      await relogin(a);
+    }
+
+    function removeFromSheet() {
+      const a = orderAccount.value;
+      if (!a) return;
+      remove(a);
+    }
+
+    async function startGw() {
+      try {
+        await invoke('tools.start', {});
+        toast('网关已启动');
+        await loadState();
+      } catch (e) {
+        toast(e.message || '启动失败');
+      }
+    }
+
+    async function stopGw() {
+      try {
+        await invoke('tools.stop', {});
+        toast('网关已停止');
+        await loadState();
+      } catch (e) {
+        toast(e.message || '停止失败');
+      }
+    }
+
+    async function saveConfig() {
+      try {
+        const r = await invoke('ui.save_config', {
+          port: Number(portText.value),
+          lan: lanAccess.value,
+          strategy: strategy.value,
+          rejectCooldownMinutes: Number(cooldownText.value),
+          autoCheckin: autoCheckin.value,
+        });
+        toast(r.restarted ? '已保存，网关已按新设置重启' : '已保存');
+        await loadState();
+      } catch (e) {
+        toast(e.message || '保存失败');
+      }
+    }
+
+    async function toggleKey() {
+      try {
+        const mode = state.value.apiKeyRequired ? 'clear' : 'generate';
+        const r = await invoke('ui.set_api_key', { mode });
+        toast(mode === 'clear' ? '已关闭访问校验' : '已生成新密钥，请复制到宿主提供商');
+        await loadState();
+        if (r.apiKey) await copy(r.apiKey);
+      } catch (e) {
+        toast(e.message || '操作失败');
+      }
+    }
+
+    async function clearLogs() {
+      try {
+        await invoke('ui.clear_logs');
+        logs.value = [];
+        toast('日志已清空');
+      } catch (e) {
+        toast(e.message || '清空失败');
+      }
+    }
+
+    let timer = null;
+    onMounted(async () => {
+      try {
+        await Promise.all([loadState(), loadAccounts(), loadModels()]);
+        // 一个账号都没有时直接展开登录区，不让用户去找按钮
+        if (!accounts.value.length) loginOpen.value = true;
+      } catch (e) {
+        loginOpen.value = true;
+        toast(e.message || '初始化失败');
+      }
+      timer = setInterval(() => {
+        clockNow.value = Date.now();
+        loadState().catch(() => {});
+      }, 1000);
+    });
+    onUnmounted(() => {
+      if (timer) clearInterval(timer);
+      if (cdTimer) clearInterval(cdTimer);
+    });
+
+    return {
+      tab, state, accounts, models, logs,
+      phone, code, sessionText, codeSent, loginOpen, countdown, loginBusy, loginError, pasteOpen,
+      modelsBusy, pointsBusy, checkinBusy,
+      orderSheetOpen, orderAccount, removeOpen, removeName,
+      strategy, portText, cooldownText, lanAccess, autoCheckin, clockNow,      strategyOptions, phoneOk, codeOk, sendLabel, runningText, sourceText,
+      totalCredit, checkedInToday,
+      fmt, creditText, cooldownRemaining, time, copy,
+      loadState, loadAccounts, loadModels, loadLogs, refreshModels,
+      refreshAllPoints, refreshOne, checkinAccount, checkinAll,
+      sendCode, relogin, verifyCode, pasteLogin, toggle, remove, removeConfirmed,
+      openOrder, doMove, refreshFromSheet, checkinFromSheet, resetCooldownFromSheet, reloginFromSheet, removeFromSheet,
+      startGw, stopGw, saveConfig, toggleKey, clearLogs,
+    };
+  },
+}).use(AicodeUI).mount('#app');
+</script>
+</body>
+</html>

@@ -81,6 +81,26 @@
       "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/teleai-gateway/assets/icon.png"
     },
     {
+      "id": "liulei92.loomy-gateway",
+      "name": {
+        "default": "Loomy Gateway",
+        "zh-CN": "Loomy 网关"
+      },
+      "description": {
+        "default": "Self-hosted OpenAI-compatible gateway for Loomy accounts: SMS sign-in, session paste, account pool, model catalog, chat, image generation, points and daily refresh. Request shapes ported from the Loomy client and aimod-cc/agent2api (MIT).",
+        "zh-CN": "把 Loomy 账号接成本地 OpenAI 兼容网关：短信登录、session 粘贴、账号池、模型目录、对话、生图、积分与每日刷新。请求形态移植自 Loomy 客户端与 aimod-cc/agent2api（MIT）。"
+      },
+      "author": "liulei92",
+      "repository": "https://github.com/liulei92/aiverse-plugins",
+      "version": "1.0.0",
+      "license": "MIT",
+      "tags": [
+        "provider",
+        "tool"
+      ],
+      "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/loomy-gateway/assets/icon.png"
+    },
+    {
       "id": "liulei92.sv-parser",
       "name": {
         "default": "Jiying",
