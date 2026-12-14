@@ -29,8 +29,9 @@ git tag -l "<目录>-v$ver"
 
 2. `python3 scripts/sync-dev.py <目录>`，`node <目录>/test/harness.mjs` 全绿，`python3 scripts/package.py <目录>` 通过清单校验；
 3. 根 `index.json` 里该插件的 `version` 改成同一版本（漏改时商店仍指旧版），`python3 scripts/validate_index.py` 通过；
-4. `git add -A && git commit`，`git tag <目录>-v<版本>`，`git push && git push --tags`；
-5. `release.yml` 校验 tag 与清单版本一致后自动出包 `{id}_{version}.zip`。
+4. 文案同步：改动碰到 `plugin.json` 的贡献项（`contributes.tools` / `uiEntries` / `hooks`）或删除某个功能时，两份 README 一起改——插件目录那份（打进 zip，`package.py` 只收它）与仓库根 `## <目录>` 章节那份。按 `contributes.tools` 的 id 列表逐项核工具表和功能行；loomy-gateway 1.0.1 删了签到只改了前者，根 README 的 `checkin` 挂了一个版本才清掉；
+5. `git add -A && git commit`，`git tag <目录>-v<版本>`，`git push && git push --tags`；
+6. `release.yml` 校验 tag 与清单版本一致后自动出包 `{id}_{version}.zip`。
 
 ## 网关双写与发布续传
 
@@ -45,7 +46,9 @@ git ls-remote --tags origin 'refs/tags/<已有 tag>'
 
 ## 商店
 
-后台上传 zip（默认，通过后自动展开源码、更新索引）；需要控制索引字段时改走 PR。审核：单文件 ≤ 2 MiB、解压 ≤ 16 MiB、禁可执行/脚本、`publisher` 等于 id 首段。索引 `repository` 与包内清单一致。
+本仓库 `https://github.com/liulei92/aiverse-plugins` 已在官方地址池里：根 `index.json` 有条目、tag 推上去由 workflow 出 Release 资产，商店就能装到——**发版即分发**，不用逐个上传 zip。loomy / gpt / teleai / dumate 几个网关从没走过上传，都是这么上的。
+
+只有这两种情况才单独处理：需要控制索引字段或抢先出条目（走 [yhdmgf/aiverseRules](https://github.com/yhdmgf/aiverseRules) 的 PR 流程），或把 zip 递宿主后台上传。后台上传那条线的审核限制：单文件 ≤ 2 MiB、解压 ≤ 16 MiB、禁可执行/脚本、`publisher` 等于 id 首段，`sources/` 与 `packages/` 由商店自己展开。索引 `repository` 与包内清单一致，这条两条路都适用。
 
 ## 索引（index.json）
 
