@@ -1,0 +1,31 @@
+{
+  "manifestVersion": 1,
+  "id": "liulei92.doubao-jie-gateway",
+  "name": { "default": "Doubao Jie Gateway", "zh-CN": "豆包姐网关" },
+  "version": "1.0.0",
+  "publisher": "liulei92",
+  "repository": "https://github.com/liulei92/aiverse-plugins",
+  "description": { "default": "OpenAI-compatible local gateway for Doubao Work accounts with chat, Responses, quota, account strategies, SSE and Seedream image generation.", "zh-CN": "豆包工作账号的本地 OpenAI 兼容网关，支持 WebView 与 Cookie 登录、聊天（/v1/chat/completions）、Responses（/v1/responses）、额度查询、账号策略与 Seedream 绘画（/v1/images/generations）。" },
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": { "pluginApi": "^1.1.0" },
+  "runtime": { "type": "javascript", "entry": "dist/main.js", "resident": true },
+  "contributes": {
+    "providers": [
+      { "id": "doubao-jie-local", "name": { "default": "Doubao Jie (Plugin)", "zh-CN": "豆包姐网关（插件内置）" }, "description": { "default": "OpenAI-compatible Doubao Work gateway on port 6768.", "zh-CN": "由豆包姐网关插件提供的本地 OpenAI 兼容接口，默认端口 6768。" }, "format": "openai", "baseUrl": "http://127.0.0.1:6768/v1" }
+    ],
+    "tools": [
+      { "id": "status", "title": { "default": "Gateway status", "zh-CN": "网关状态" }, "description": { "default": "Report gateway state and account counts.", "zh-CN": "查看网关运行状态与账号数。" }, "inputSchema": "schemas/empty.input.json", "handler": "tools.status" },
+      { "id": "start", "title": { "default": "Start gateway", "zh-CN": "启动网关" }, "description": { "default": "Start the local HTTP gateway.", "zh-CN": "启动本地 HTTP 网关。" }, "inputSchema": "schemas/start.input.json", "handler": "tools.start" },
+      { "id": "quota", "title": { "default": "Check quota", "zh-CN": "查看额度" }, "description": { "default": "Query Doubao Work subscription, gift, enterprise windows and check-in status.", "zh-CN": "查看豆包工作订阅额度、活动赠送、企业窗口与签到状态（只读）。" }, "inputSchema": "schemas/empty.input.json", "handler": "tools.quota" },
+      { "id": "stop", "title": { "default": "Stop gateway", "zh-CN": "停止网关" }, "description": { "default": "Stop the local HTTP gateway.", "zh-CN": "停止本地 HTTP 网关。" }, "inputSchema": "schemas/empty.input.json", "handler": "tools.stop" }
+    ],
+    "uiEntries": [ { "id": "console", "slot": "settings.ai", "title": { "default": "Doubao Jie Gateway", "zh-CN": "豆包姐网关" }, "page": "pages/config.html", "icon": "zap" } ],
+    "configPage": "pages/config.html",
+    "hooks": [
+      { "id": "app_boot", "event": "app.started", "handler": "hooks.app_started", "mode": "observe" },
+      { "id": "request_boot", "event": "agent.request.started", "handler": "hooks.request_started", "mode": "observe" },
+      { "id": "enabled_boot", "event": "plugin.enabled", "handler": "hooks.app_started", "mode": "observe" }
+    ]
+  }
+}

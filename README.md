@@ -7,6 +7,7 @@
 | 插件 | 目录 | 插件 ID | 说明 |
 |---|---|---|---|
 | 百度搭子网关 | [`dumate-gateway/`](dumate-gateway/) | `liulei92.dumate-gateway` | 把百度搭子账号的模型积分接成本地 OpenAI 兼容网关 |
+| 豆包姐网关 | [`doubao-jie-gateway/`](doubao-jie-gateway/) | `liulei92.doubao-jie-gateway` | 把豆包工作账号接成本地 OpenAI 兼容网关：聊天 / Responses / 额度 / Seedream 绘画 |
 | 剪贴板助手 | [`clip/`](clip/) | `liulei92.clip` | 写入或读取系统剪贴板，生成文本后主动复制并弹提示条 |
 | GPT 网关 | [`gpt-gateway/`](gpt-gateway/) | `liulei92.gpt-gateway` | 把 begamob 反代模型与 goatchat 生图接成本地 OpenAI 兼容网关 |
 | 星辰文生图网关 | [`teleai-gateway/`](teleai-gateway/) | `liulei92.teleai-gateway` | 把星辰 MaaS 的 Xing-Image2.0 文生图接成本地 OpenAI 兼容网关 |
@@ -76,6 +77,44 @@ python3 scripts/validate_index.py
 - 上游没有单请求积分明细接口；页面展示账号刷新快照间的估算净减少，不代表单条请求的精确消耗。
 
 协议核心移植自 [R227BOUT/magpie-dumate](https://github.com/R227BOUT/magpie-dumate)（MIT），许可与来源声明见 [`dumate-gateway/LICENSE`](dumate-gateway/LICENSE)。
+
+## doubao-jie-gateway（豆包姐网关）
+
+把豆包工作（Doubao Work）账号接成本地 OpenAI 兼容网关，供 AiVerse 的聊天与生图直接调用。
+
+| 项 | 值 |
+|---|---|
+| 插件 ID | `liulei92.doubao-jie-gateway` |
+| 默认地址 | `http://127.0.0.1:6768/v1` |
+| 提供商格式 | OpenAI 兼容 |
+| 访问密钥 | 默认关闭；生成后校验 `Authorization: Bearer` |
+| 模型 | 工作模式模型动态目录（16 个基线 + 账号菜单并集）+ `doubao-draw`（Seedream 5.5） |
+| 工具 | `status` / `start` / `stop` / `quota` |
+
+功能：
+
+- 多账号池：显示顺序 / 轮转 / 额度优先三种调度；同账号 FIFO 串行；401 标记失效，429 / 403 / 5xx / 超时按账号或模型冷却，冷却可在账号行展开并重置；
+- 端点：`/v1/models`、`/v1/chat/completions`（非流式与 SSE，reasoning / 工具调用 / usage）、`/v1/responses`、`/v1/images/generations`、`/v1/quota`、`/health`；
+- 带 tools 的流式请求先判形态：纯文本立刻逐块转发，工具 JSON 收完整再解析；上游首字节超时默认 300 秒（1–900 可配）；
+- 额度只读查询（订阅、活动赠送、企业窗口、额度卡、签到状态）；不代签；
+- 凭据只存宿主 `host.secrets`；WebView 登录与粘贴 Cookie 两种入库方式；
+- 账号「更多」抽屉：置顶 / 上移 / 下移 / 复检账号 / 复制登录凭证 / 删除账号；
+- 设置页：端口、局域网访问、自动启动、调度策略、冷却时长、首字节超时、访问密钥；
+- 日志：系统 / 请求两页，JSONL 持久化；请求日志含耗时与首字耗时（ttftMs）。
+
+上手：
+
+1. 插件页「添加账号」→ WebView 登录，或粘贴含 `sessionid` 的 Cookie；
+2. 宿主提供商选「豆包姐网关（插件内置）」（默认 6768）；
+3. 拉取模型列表。
+
+已知限制：
+
+- 模型上下文取豆包工作菜单声明值（多数 300K / 豆包系 256K），与模型标称上限可能不同；
+- 上游没有逐请求积分明细；额度只读，不代签；
+- 图片输入上传、会话复用尚未接入。
+
+协议核心移植自 [miaocell/magpie-doubao-work-auth](https://github.com/miaocell/magpie-doubao-work-auth)（MIT），许可与来源声明见 [`doubao-jie-gateway/LICENSE`](doubao-jie-gateway/LICENSE)。
 
 ## clip（剪贴板助手）
 

@@ -1,0 +1,86 @@
+'use strict';
+const config = require('./config');
+const accounts = require('./accounts');
+
+let roundRobinCursor = 0;
+
+function cooldownUntilOf(account, model) {
+  const modelUntil = model && account.modelCooldowns && typeof account.modelCooldowns === 'object'
+    ? Number(account.modelCooldowns[model]) || 0 : 0;
+  return Math.max(Number(account.networkCooldownUntil) || 0, modelUntil);
+}
+
+function eligible(account, model, excluded = new Set(), now = Date.now()) {
+  if (!account || excluded.has(String(account.uid))) return false;
+  if (account.enabled === false || account.valid === 'invalid') return false;
+  if (!account.cookies || !Object.keys(account.cookies).length) return false;
+  return cooldownUntilOf(account, model) <= now;
+}
+
+function ordered(model, excluded = new Set()) {
+  const list = accounts.listAll().filter((account) => eligible(account, model, excluded));
+  if (list.length < 2) return list;
+  const strategy = config.strategy();
+  if (strategy === 'credit') {
+    const credit = (account) => {
+      if (account.credit === null || account.credit === undefined || account.credit === '') return -1;
+      const value = Number(account.credit);
+      return Number.isFinite(value) && value >= 0 ? value : -1;
+    };
+    return list.slice().sort((a, b) => (credit(b) - credit(a)) || ((Number(a.lastUsedAt) || 0) - (Number(b.lastUsedAt) || 0)));
+  }
+  if (strategy === 'roundrobin') {
+    const start = roundRobinCursor % list.length;
+    roundRobinCursor = (roundRobinCursor + 1) % list.length;
+    return list.slice(start).concat(list.slice(0, start));
+  }
+  return list;
+}
+
+async function markCooldown(uid, { model = '', reason = '', minutes, seconds, network = false } = {}) {
+  const suppliedSeconds = Number(seconds);
+  const ms = Number.isFinite(suppliedSeconds) && suppliedSeconds > 0
+    ? suppliedSeconds * 1000
+    : (Number(minutes) || config.rateLimitCooldownMinutes()) * 60 * 1000;
+  const until = Date.now() + ms;
+  return accounts.update((list) => {
+    const account = accounts.find(list, uid);
+    if (!account) return false;
+    if (model && !network) {
+      account.modelCooldowns = account.modelCooldowns && typeof account.modelCooldowns === 'object' ? account.modelCooldowns : {};
+      account.modelCooldowns[model] = Math.max(Number(account.modelCooldowns[model]) || 0, until);
+    } else {
+      account.networkCooldownUntil = Math.max(Number(account.networkCooldownUntil) || 0, until);
+    }
+    account.cooldownReason = String(reason || '');
+    account.cooldownAt = Date.now();
+    return true;
+  });
+}
+
+async function touch(uid, model = '') {
+  return accounts.update((list) => {
+    const account = accounts.find(list, uid);
+    if (!account) return false;
+    account.lastUsedAt = Date.now();
+    account.networkCooldownUntil = 0;
+    account.cooldownReason = '';
+    if (model && account.modelCooldowns && typeof account.modelCooldowns === 'object') delete account.modelCooldowns[model];
+    return true;
+  });
+}
+
+function nextCooldownAt(model) {
+  const now = Date.now();
+  let earliest = 0;
+  for (const account of accounts.listAll()) {
+    if (account.enabled === false || account.valid === 'invalid' || !account.cookies || !Object.keys(account.cookies).length) continue;
+    const until = cooldownUntilOf(account, model);
+    if (until > now && (!earliest || until < earliest)) earliest = until;
+  }
+  return earliest;
+}
+
+function resetForTest() { roundRobinCursor = 0; }
+
+module.exports = { ordered, eligible, cooldownUntilOf, nextCooldownAt, markCooldown, touch, resetForTest };
