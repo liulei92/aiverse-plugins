@@ -341,6 +341,7 @@
       <button class="sheet-item" @click="openReserve">保留积分</button>
       <button class="sheet-item" v-if="orderAccount && orderAccount.cooldownUntil > clockNow" @click="resetCooldownFromSheet">解除账号冷却</button>
       <button class="sheet-item" v-if="orderAccount && orderAccount.valid === 'invalid' && orderAccount.canRelogin" @click="reloginFromSheet">重新登录</button>
+      <button class="sheet-item" @click="copyCredentials">复制登录凭证</button>
       <button class="sheet-item danger" @click="removeFromSheet">删除账号</button>
     </div>
   </aicode-bottom-sheet>
@@ -754,6 +755,19 @@ createApp({
       remove(a);
     }
 
+    async function copyCredentials() {
+      const a = orderAccount.value;
+      orderSheetOpen.value = false;
+      if (!a) return;
+      try {
+        const r = await invoke('ui.copy_credentials', { uid: a.uid });
+        await aicode.clipboard.write(String((r && r.cookie) || ''));
+        toast('登录凭证已复制');
+      } catch (e) {
+        toast(e.message || '复制失败');
+      }
+    }
+
     async function startGw() {
       try {
         await invoke('tools.start', {});
@@ -842,7 +856,7 @@ createApp({
       loadState, loadAccounts, loadModels, loadLogs, refreshModels,
       refreshAllPoints, refreshOne,
       sendCode, relogin, verifyCode, pasteLogin, toggle, remove, removeConfirmed,
-      openOrder, doMove, resetCooldownFromSheet, reloginFromSheet, removeFromSheet, openReserve, saveReserve, reserveOpen, reserveText, reserveTitle,
+      openOrder, doMove, resetCooldownFromSheet, reloginFromSheet, removeFromSheet, copyCredentials, openReserve, saveReserve, reserveOpen, reserveText, reserveTitle,
       startGw, stopGw, saveConfig, toggleKey, clearLogs,
     };
   },

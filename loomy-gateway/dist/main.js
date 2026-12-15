@@ -565,6 +565,16 @@ const handlers = {
     return { ok: true };
   },
 
+  'ui.copy_credentials': async (args) => {
+    const uid = String((args && args.uid) || '');
+    const account = accounts.find(await accounts.listAll(), uid);
+    if (!account) throw new Error('账号不存在');
+    const session = String(account.session || '');
+    if (!session.trim()) throw new Error('该账号没有可复制的登录凭证');
+    log('info', `账号 ···${uid.slice(-4)} 登录凭证已复制`);
+    return { ok: true, cookie: session };
+  },
+
   'ui.remove_account': async (args) => {
     const uid = String((args && args.uid) || '');
     await accounts.update((list) => {

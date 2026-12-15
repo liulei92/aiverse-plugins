@@ -469,6 +469,17 @@ await test('粘贴登录的账号标为不可一键重登', () => {
   eq(view.source, 'paste');
 });
 
+await test('页面：账号操作抽屉可复制登录凭证', () => {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const html = fs.readFileSync(path.join(root, 'pages/config.html'), 'utf8');
+  const main = fs.readFileSync(path.join(root, 'dist/main.js'), 'utf8');
+  assert(html.includes('<button class="sheet-item" @click="copyCredentials">复制登录凭证</button>'), '页面应有复制登录凭证按钮');
+  assert(html.includes("invoke('ui.copy_credentials', { uid: a.uid })"), '页面应调用 ui.copy_credentials');
+  assert(html.includes('copyCredentials,'), 'copyCredentials 应暴露给模板');
+  assert(main.includes("'ui.copy_credentials': async"), 'runtime 应注册 ui.copy_credentials');
+  assert(main.includes('该账号没有可复制的登录凭证'), '空凭据应返回可读错误');
+});
+
 await test('重登覆盖：按原 uid 归位，不新增条目', async () => {
   const list = [];
   accounts.upsert(list, { uid: '1001', userId: '1001', phone: '13800138000', name: '138****8000', session: 's-old' });
