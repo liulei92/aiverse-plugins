@@ -761,6 +761,16 @@ await test('账号顺序：top/up/down 生效且端点不越界', () => {
   eq(accountsLib.move(list, 'c', 'sideways'), { ok: false, reason: 'bad_direction' });
 });
 
+await test('页面：账号操作抽屉可复制登录凭证', () => {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const html = fs.readFileSync(path.join(root, 'pages/config.html'), 'utf8');
+  const main = fs.readFileSync(path.join(root, 'dist/main.js'), 'utf8');
+  assert(html.includes('<button class="sheet-item" @click="copyCredentials">复制登录凭证</button>'), '页面应有复制登录凭证按钮');
+  assert(html.includes("invoke('ui.copy_credentials', { uid: target.uid })"), '页面应调用 ui.copy_credentials');
+  assert(html.includes('copyCredentials,'), 'copyCredentials 应暴露给模板');
+  assert(main.includes("'ui.copy_credentials': async"), 'runtime 应注册 ui.copy_credentials');
+});
+
 await test('批量预算：超预算的账号标 skipped 而不是拖超时', async () => {
   let ran = 0;
   const items = [{ uid: 'a' }, { uid: 'b' }, { uid: 'c' }];

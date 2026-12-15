@@ -376,6 +376,7 @@
       <button class="sheet-item" :disabled="orderIndex <= 0" @click="moveAccount('top')">置顶</button>
       <button class="sheet-item" :disabled="orderIndex <= 0" @click="moveAccount('up')">上移</button>
       <button class="sheet-item" :disabled="orderIndex < 0 || orderIndex >= accounts.length - 1" @click="moveAccount('down')">下移</button>
+      <button class="sheet-item" @click="copyCredentials">复制登录凭证</button>
       <button class="sheet-item danger" @click="removeFromSheet">删除账号</button>
     </div>
   </aicode-bottom-sheet>
@@ -775,6 +776,19 @@ createApp({
       if (target) askRemove(target);
     }
 
+    async function copyCredentials() {
+      const target = orderTarget.value;
+      orderSheetOpen.value = false;
+      if (!target) return;
+      try {
+        const r = await invoke('ui.copy_credentials', { uid: target.uid });
+        await aicode.clipboard.write(String((r && r.cookie) || ''));
+        toast('登录凭证已复制');
+      } catch (e) {
+        toast(e.message || '复制失败');
+      }
+    }
+
     async function removeConfirmed() {
       const target = removeTarget.value;
       removeOpen.value = false;
@@ -898,7 +912,7 @@ createApp({
       strategyOptions, totalCredit, checkedInToday, removeName, baseUrlText, runningText,
       fmt, time, ago, sessionText, poolNote, callText, callClass, activeModelCooldowns, cooldownRemaining, cooldownOpenUid, toggleCooldowns, resetModelCooldown, start, stop, toggleKey, copyKey, copyUrl, webLogin, pasteLogin, toggle, checkinOne, checkinAll,
       refreshAllPoints, pointsBusy, askRemove, removeConfirmed, saveConfig, loadModels, loadLogs, clearLogs,
-      openOrder, moveAccount, removeFromSheet,
+      openOrder, moveAccount, removeFromSheet, copyCredentials,
     };
   },
 }).use(AicodeUI).mount('#app');

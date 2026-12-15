@@ -509,6 +509,23 @@ const handlers = {
     return saveAccountFromCookies(cookies);
   },
 
+  'ui.copy_credentials': async (args) => {
+    const uid = String((args && args.uid) || '');
+    const account = accounts.find(accounts.listAll(), uid);
+    if (!account) throw new Error('账号不存在');
+    const cookie = (Array.isArray(account.cookies) ? account.cookies : [])
+      .map((item) => ({
+        name: String((item && item.name) || '').trim(),
+        value: item && item.value != null ? String(item.value) : '',
+      }))
+      .filter((item) => item.name && item.value !== '')
+      .map((item) => `${item.name}=${item.value}`)
+      .join('; ');
+    if (!cookie) throw new Error('该账号没有可复制的登录凭证');
+    accounts.log('info', `账号 ···${String(account.uid || '').slice(-4)} 登录凭证已复制`);
+    return { ok: true, cookie };
+  },
+
   'ui.checkin': async (args) => handlers['tools.checkin'](args),
 
   'ui.points': async (args) => handlers['tools.points'](args),
