@@ -4,8 +4,9 @@
  * 模型目录：静态表 + 实时目录 + 图像模型并集。
  *
  * 静态表是未登录时给选择器用的（上游 2026-10-16 实抓的 chat 模型），
- * 登录后以 `/api/v1/models` 为准。图像模型只从实时目录来，未登录时
- * 靠内置三条兜底——否则宿主的「生图模型」选择器里永远选不到。
+ * 登录后以 `/api/v1/models` 为准，目录没列的静态 id 不再给出。图像模型
+ * 只从实时目录的 `type` 认，未登录时靠内置三条兜底——否则宿主的「生图
+ * 模型」选择器里永远选不到。视频模型本网关不转发，拉目录时就滤掉。
  *
  * id 用上游原始 id（宿主拿它发请求），显示名另放 name，倍率拆到 rate。
  */
@@ -43,16 +44,33 @@ function imageEntries() {
   return IMAGE.map((m) => Object.assign({ modelType: 'image', source: 'image' }, m));
 }
 
-/** 合并：静态 → 实时覆盖同 id / 追加新 id → 图像模型并集（实时优先）。 */
+/**
+ * 合并：静态 → 实时覆盖同 id / 追加新 id → 图像模型并集（实时优先）。
+ *
+ * 实时目录非空时，静态表里目录没点名的 id 去掉：Loomy 对已下线的 id 不报错，
+ * 而是悄悄用 spark-x2.6-low 回答（上游 plugins#2273），留着它就是一个挂着
+ * 其它名字、实际跑另一个模型的选项。`auto` 是 Loomy 自己的路由，从不在目录
+ * 里列出，保留；目录为空或没读到（传 []）时不动，静态表继续给选择器兼底。
+ */
 function merge(liveEntries) {
+  const live = Array.isArray(liveEntries) ? liveEntries : [];
   const byId = new Map();
   for (const entry of staticEntries()) byId.set(entry.id, entry);
-  for (const entry of liveEntries || []) {
+  for (const raw of live) {
+    const entry = Object.assign({}, raw);
+    if (!entry.modelType) delete entry.modelType; // 目录没声明类型就给默认 chat
     const existing = byId.get(entry.id);
     byId.set(
       entry.id,
       Object.assign({ modelType: 'chat', source: 'live' }, existing || {}, entry, { source: 'live' }),
     );
+  }
+  if (live.length) {
+    // 大小写归一比对：上游同一个模型有过大小写两种写法，不能当成下线
+    const listed = new Set(live.map((m) => String(m && m.id).toLowerCase()));
+    for (const entry of STATIC) {
+      if (entry.id !== 'auto' && !listed.has(entry.id.toLowerCase())) byId.delete(entry.id);
+    }
   }
   for (const entry of imageEntries()) {
     const existing = byId.get(entry.id);
@@ -64,6 +82,11 @@ function merge(liveEntries) {
 function setLive(entries) {
   liveCache = { at: Date.now(), entries: Array.isArray(entries) ? entries : [] };
   return liveCache;
+}
+
+/** 回到未拉过目录的状态（登录前/测试用）。 */
+function __reset() {
+  liveCache = null;
 }
 
 function liveInfo() {
@@ -136,6 +159,7 @@ module.exports = {
   imageEntries,
   merge,
   setLive,
+  __reset,
   liveInfo,
   current,
   staleView,

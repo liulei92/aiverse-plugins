@@ -136,6 +136,9 @@ function makeAccount(info) {
     // 手机号只随账号池存在 Keystore 加密区，为的是失效后能一键重登；对外一律掩码
     phone: String(i.phone || ''),
     session: String(i.session || ''),
+    // 网页会话 loomy_web_session：每日签到用，与网关 session 两套独立凭证
+    webSession: String(i.webSession || ''),
+    lastCheckinDate: String(i.lastCheckinDate || ''),
     deviceId: String(i.deviceId || ''),
     enabled: true,
     valid: 'ok',
@@ -167,6 +170,9 @@ function publicView(account) {
     phoneMask: a.phone ? maskPhoneLocal(a.phone) : '',
     canRelogin: !!a.phone,
     source: a.phone ? 'sms' : 'paste',
+    // 网页会话只出「有没有填」，值不进页面与工具返回
+    hasWebSession: !!String(a.webSession || '').trim(),
+    lastCheckinDate: String(a.lastCheckinDate || ''),
     enabled: a.enabled !== false,
     valid: a.valid || '',
     credit: a.credit === null || a.credit === undefined ? null : Number(a.credit),
@@ -231,6 +237,7 @@ function upsert(list, incoming) {
     (incoming.session ? items.find((a) => String(a.session) === String(incoming.session)) : null);
   if (target) {
     target.session = incoming.session;
+    target.webSession = incoming.webSession || target.webSession;
     target.userId = incoming.userId || target.userId;
     target.deviceId = incoming.deviceId || target.deviceId;
     target.phone = incoming.phone || target.phone;

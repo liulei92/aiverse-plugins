@@ -6,15 +6,16 @@
  * 请求形态移植自：
  *   - Loomy 2.0 桌面客户端的模型请求头与账号域签名（见下）
  *   - aimod-cc/agent2api 的 providers/loomy（MIT）
- *   - magpie-community/plugins packages/loomy@0.1.14（固定提交 b2116249）
+ *   - magpie-community/plugins packages/loomy@0.1.19（提交 e1a7017，对照树 b2116249）
  *
- * 端点（全部由固定提交核实）：
+ * 端点（全部由上游提交核实）：
  *   POST {account}/login/phone/sendMsgCode   发短信验证码（HMAC-SHA1 签名）
  *   POST {account}/login/phone/checkCode     校验验证码换 session（14 天）
  *   GET  {gateway}/api/v1/models             模型目录
  *   POST {gateway}/api/v1/chat/completions   对话
  *   POST {gateway}/api/v1/images/generations 生图
  *   GET  {gateway}/api/v2/points/records     积分记录（含双钱包余额）
+ *   POST {web}/api/workspace/points/daily-check-in  每日签到（要网页会话 Cookie）
  */
 
 const crypto = require('crypto');
@@ -29,6 +30,8 @@ const env = (name, fallback) => {
 const integrationBase = () => env('LOOMY_POINTS_BASE_URL', 'https://loomyad.xunfei.cn');
 // 账号域（讯飞 CAccount）；签名常量是客户端安装包内置值，只在此处使用
 const xfyunBase = () => env('LOOMY_XFYUN_BASE_URL', 'https://account.xfinfr.com');
+// 网页域：上游 0.1.19 把每日签到接口接在这里（本地已核实每日额度不靠它，见下面注释）
+const webBase = () => env('LOOMY_WEB_BASE_URL', 'https://loomy.xunfei.cn');
 const accessKeyId = () => env('LOOMY_XFYUN_ACCESS_KEY_ID', '2thryby66wxi53sk');
 const accessKeySecret = () => env('LOOMY_XFYUN_ACCESS_KEY_SECRET', 'zsak6eadrbawz683wf5r3m2snrwj868r');
 const appId = () => env('LOOMY_XFYUN_APP_ID', 'GM3LOOMY');
@@ -151,6 +154,11 @@ function deniedText(status, said) {
 function beijingDate(ts) {
   const d = new Date((ts || Date.now()) + 8 * 3600e3);
   return `${d.getUTCMonth() + 1} 月 ${d.getUTCDate()} 日`;
+}
+
+/** 北京时间的 YYYY-MM-DD；签到接口的 businessDate 要它，与本机时区无关。 */
+function businessDate(ts) {
+  return new Date((ts || Date.now()) + 8 * 3600e3).toISOString().slice(0, 10);
 }
 
 /** 失效提示里带上这次登录的日期；粘贴登录不知道日期就不提。 */
@@ -294,7 +302,140 @@ async function tokenRequest(method, path, session, body, options) {
   return payload;
 }
 
-// ── 请求体适配（纯函数，可离线测） ────────────────────────────
+
+
+// ── 每日签到（网页域）───────────────────────────────────
+
+const CHECKIN_PATH = '/api/workspace/points/daily-check-in';
+
+// 上游 plugins#2489 称网关 first-login 回成功却不发当日积分、入账靠下面这个网页接口。
+// 本账号池不成立：2026-12-18 用户确认 Loomy 客户端多日未开、插件（1.0.1 起）也从没
+// 发过签到请求，而每日赠送积分每天自己回到 5000——这跟上游签到回答里的
+// `amount: 5000` 与目录里的 `dailyLimitPoints: 5000` 是同一个数，说明厂商按日自动
+// 重置，上游把「调用前后无差」误读成了「这个接口不发积分」。上游旧版正是拿余额差
+// 判 claimed/done，当天已自动入账时差值恒为 0。
+// first-login 依旧不调（无论有没有用都是多余的一次写请求）；下面的网页签到保留为
+// 手动入口：幂等、无 cookie 不发请求、失败不动登录态，但它在自动额度之外还会不会
+// 另给一笔尚未验证（验证法：零点后刷新看到 5000 → 点签到 → 再刷一次看是不是变 10000）。
+const NO_WEB_SESSION =
+  '未签到：Loomy 的每日签到要用网页会话 loomy_web_session，这个账号没有。请在 loomy.xunfei.cn 网页登录，从浏览器 Cookie 复制 loomy_web_session 的值，再在账号菜单里填入（客户端登录的 session 不能代替它）';
+
+/**
+ * 归一网页会话：允许粘整串 Cookie 或只粘值；含空白、分号、引号与控制
+ * 字符的不当合法值（避免把整段 Cookie 头当值发出去）。
+ */
+function webSessionOf(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return '';
+  const named = /(?:^|;\s*)loomy_web_session=([^;]*)/.exec(s);
+  const v = (named ? named[1] : s).trim();
+  if (!v || /[\s;,"\\\x00-\x1f\x7f]/.test(v)) return '';
+  return v;
+}
+
+/** 签到被拒时回答里说了什么：有结构化字段就拼字段，否则取正文前 200 字。 */
+function webSaid(payload, text) {
+  const e = payload && payload.error;
+  const words = [
+    typeof e === 'string' ? e : e && e.code,
+    e && e.message,
+    payload && payload.code,
+    payload && payload.message,
+    payload && payload.msg,
+  ]
+    .filter((x) => (typeof x === 'string' && x.trim()) || typeof x === 'number')
+    .map((x) => String(x).trim());
+  if (words.length) return [...new Set(words)].join(' ');
+  const said = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+  return said.length > 200 ? `${said.slice(0, 200).trimEnd()}…` : said;
+}
+
+/**
+ * 发一次网页签到，返回原始回答（判定交给 checkinOutcome，便于离线测）。
+ * redirect 手动跟随：跳到登录页本身就是「会话失效」的回答。
+ */
+async function dailyCheckIn(webSession, options) {
+  const o = options || {};
+  const cookie = webSessionOf(webSession);
+  if (!cookie) {
+    const err = new Error(NO_WEB_SESSION);
+    err.code = 'no_web_session';
+    throw err;
+  }
+  const date = o.businessDate || businessDate();
+  let res;
+  try {
+    res = await fetch(webBase() + CHECKIN_PATH, {
+      method: 'POST',
+      headers: { Cookie: `loomy_web_session=${cookie}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ businessDate: date }),
+      redirect: 'manual',
+      signal: o.signal || AbortSignal.timeout(REQUEST_TIMEOUT),
+    });
+  } catch (e) {
+    if (e && (e.name === 'AbortError' || e.name === 'TimeoutError')) throw e;
+    throw new Error(`连不上 Loomy 网页签到接口：${(e && e.message) || e}`);
+  }
+  const text = await res.text().catch(() => '');
+  let payload = null;
+  try {
+    payload = JSON.parse(text);
+  } catch (e) {
+    payload = null;
+  }
+  return {
+    status: res.status,
+    redirected: res.status >= 300 && res.status < 400,
+    payload,
+    text,
+    date,
+  };
+}
+
+/**
+ * 签到回答 → 结果。只有 `success:true` 且 `data.dailyCheckIn` 是
+ * `status:"claimed"`、日期对得上，才算今天已签到。这个接口幂等，重复
+ * 调用回答一模一样，分不出这一次是不是新领的，所以从不报 claimed。
+ * 网页会话过期不影响网关 session（对话照走），这里只把签到报失败。
+ */
+function checkinOutcome(answer) {
+  const a = answer || {};
+  const payload = a.payload;
+  const said = webSaid(payload, a.text);
+  if (a.status === 401 || a.redirected) {
+    return {
+      outcome: 'failed',
+      webSessionDead: true,
+      message: `未签到：Loomy 网页签到返回 HTTP ${a.status}${a.redirected ? '（跳登录页）' : ''}，网页会话 loomy_web_session 多半已失效，请在网页重新登录后重新填入${said ? `（${said}）` : ''}`,
+    };
+  }
+  if (a.status < 200 || a.status >= 300) {
+    return { outcome: 'failed', message: `未签到：Loomy 网页签到返回 HTTP ${a.status}${said ? `：${said}` : ''}` };
+  }
+  const day = payload && payload.data ? payload.data.dailyCheckIn : null;
+  if (payload && payload.success !== true) {
+    return {
+      outcome: 'failed',
+      message: `未确认今日（${a.date}）签到：Loomy 回答 ${String(a.text || '').replace(/\s+/g, ' ').trim().slice(0, 200) || '空'}`,
+    };
+  }
+  if (!day || day.status !== 'claimed' || day.businessDate !== a.date) {
+    return {
+      outcome: 'failed',
+      message: `未确认今日（${a.date}）签到：Loomy 回答 ${String(a.text || '').replace(/\s+/g, ' ').trim().slice(0, 200) || '空'}`,
+    };
+  }
+  const amount = toNum(day.amount);
+  return {
+    outcome: 'done',
+    date: a.date,
+    amount,
+    until: typeof day.resetsAt === 'string' && day.resetsAt ? day.resetsAt : '',
+    message: `今日（${a.date}）签到已确认${amount != null ? `：每日赠送 ${amount} 积分` : ''}`,
+  };
+}
+
+// ── 请求体适配（纯函数，可离线测） ────────────────────────
 
 /** 思考档折进客户端的 low / medium / high；更宽或未知的档位直接删掉。 */
 function foldReasoning(body) {
@@ -394,6 +535,31 @@ const toNum = (v) => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** 目录行里声明的模态：嵌套的 `capabilities.input_modalities` 优先，扁平的 `input_modalities` 只补不减。 */
+function modalitiesOf(entry) {
+  const list = (...values) => {
+    const v = values.find(Array.isArray);
+    if (!v) return undefined;
+    return [...new Set(v.filter((k) => typeof k === 'string').map((k) => k.trim().toLowerCase()).filter(Boolean))];
+  };
+  const inputs = list(
+    entry && entry.capabilities && entry.capabilities.input_modalities,
+    entry && entry.modalities && entry.modalities.input,
+    entry && entry.architecture && entry.architecture.input_modalities,
+  );
+  const added = inputs ? undefined : list(entry && entry.input_modalities);
+  const type = typeof (entry && entry.type) === 'string' ? String(entry.type).trim().toLowerCase() : '';
+  const outputs =
+    list(
+      entry && entry.capabilities && entry.capabilities.output_modalities,
+      entry && entry.modalities && entry.modalities.output,
+      entry && entry.architecture && entry.architecture.output_modalities,
+    ) ??
+    (['image', 'video'].includes(type) ? [type] : undefined) ??
+    list(entry && entry.output_modalities);
+  return { inputs, outputs, added, type };
+}
+
 /** 上游目录条目 → 中间结构（models.js 再拼成 OpenAI 形状）。 */
 function catalogEntry(entry) {
   const id = String((entry && entry.id) || '').trim();
@@ -402,6 +568,8 @@ function catalogEntry(entry) {
   const split = splitRateSuffix((entry && (entry.name || entry.display_name)) || id);
   const context = toNum(entry && (entry.context_window || entry.context_length));
   const output = toNum(entry && (entry.max_tokens || entry.max_output_tokens));
+  const { inputs, added, type } = modalitiesOf(entry);
+  const takes = [...new Set([...(inputs || []), ...(added || [])])];
   return {
     id,
     name: split.name || id,
@@ -410,11 +578,13 @@ function catalogEntry(entry) {
     output: output == null ? null : output,
     toolCall: caps.function_calling === true,
     reasoning: caps.reasoning === true,
-    vision: caps.vision === true,
+    // 能力位与模态列表取并：上游扁平的 input_modalities 会把能读图的 qwen-3.8-max 标成纯文本
+    vision: caps.vision === true || takes.includes('image'),
+    modelType: type === 'image' ? 'image' : type === 'video' ? 'video' : '',
   };
 }
 
-/** 拉实时目录；200 + 业务码非 0 视为拒绝（返回 null 由调用方保留缓存）。 */
+/** 拉实时目录；200 + 业务码非 0 视为拒绝（返回 null 由调用方保留缓存）。视频模型不收（本网关不转发 /videos）。 */
 async function fetchCatalog(session) {
   const payload = await tokenRequest('GET', '/api/v1/models', session);
   const code = codeOf(payload);
@@ -423,7 +593,7 @@ async function fetchCatalog(session) {
   const entries = [];
   for (const item of list) {
     const entry = catalogEntry(item);
-    if (entry) entries.push(entry);
+    if (entry && entry.modelType !== 'video') entries.push(entry);
   }
   return entries;
 }
@@ -473,6 +643,7 @@ async function fetchPoints(session) {
 module.exports = {
   INTEGRATION_BASE: integrationBase,
   XFYUN_BASE: xfyunBase,
+  WEB_BASE: webBase,
   modelBase,
   OK,
   AUTH_CODES,
@@ -487,6 +658,7 @@ module.exports = {
   signHeaders,
   makeBase,
   beijingDate,
+  businessDate,
   lapsedText,
   deniedText,
   signedPost,
@@ -497,10 +669,17 @@ module.exports = {
   deviceIdOf,
   clientHeaders,
   tokenRequest,
+  CHECKIN_PATH,
+  NO_WEB_SESSION,
+  webSessionOf,
+  webSaid,
+  dailyCheckIn,
+  checkinOutcome,
   foldReasoning,
   prefersTagFormat,
   rewriteImagesToTags,
   splitRateSuffix,
+  modalitiesOf,
   catalogEntry,
   fetchCatalog,
   fetchPoints,

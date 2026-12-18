@@ -215,6 +215,55 @@ function loginDaysOf(account) {
   return Math.max(1, Math.floor((Date.now() - at) / 86400000) + 1);
 }
 
+/** 登录时可选带的网页会话；填了不像值的内容当场报错，不默默丢弃。 */
+function webSessionArg(args) {
+  const raw = String((args && args.webSession) || '').trim();
+  if (!raw) return '';
+  const cookie = loomy.webSessionOf(raw);
+  if (!cookie) throw new Error('网页会话 loomy_web_session 看起来不对：只填 Cookie 里它的值，不要带空格与分号');
+  return cookie;
+}
+
+const CHECKIN_TIMEOUT_MS = 20 * 1000;
+
+/** 一个账号的签到：没填网页会话不发请求，确认入账后紧跟一次余额刷新。 */
+async function checkinOne(account) {
+  const base = { uid: account.uid, name: account.name || '' };
+  const cookie = loomy.webSessionOf(account.webSession);
+  if (!cookie) {
+    return Object.assign(base, { ok: false, outcome: 'failed', message: loomy.NO_WEB_SESSION });
+  }
+  let answer;
+  try {
+    answer = await loomy.dailyCheckIn(cookie, { signal: AbortSignal.timeout(CHECKIN_TIMEOUT_MS) });
+  } catch (e) {
+    return Object.assign(base, { ok: false, outcome: 'failed', message: messageOf(e) });
+  }
+  const r = loomy.checkinOutcome(answer);
+  if (r.outcome !== 'done') {
+    return Object.assign(base, { ok: false, outcome: r.outcome, message: r.message, webSessionDead: !!r.webSessionDead });
+  }
+  await accounts
+    .update((list) => {
+      const target = accounts.find(list, account.uid);
+      if (!target) return;
+      target.lastCheckinDate = r.date;
+      target.checkedAt = Date.now();
+    })
+    .catch(() => {});
+  const refreshed = await points.refreshPoints(account).catch(() => null);
+  log('info', `账号 ···${String(account.uid).slice(-4)} ${r.message}`);
+  return Object.assign(base, {
+    ok: true,
+    outcome: r.outcome,
+    message: r.message,
+    amount: r.amount,
+    until: r.until,
+    credit: refreshed ? refreshed.credit : null,
+    daily: refreshed ? refreshed.daily : null,
+  });
+}
+
 // ── handlers ──────────────────────────────────────────────────
 
 const handlers = {
@@ -331,11 +380,13 @@ const handlers = {
 
   'ui.accounts': async () => {
     const list = await accounts.listAll();
+    const today = loomy.businessDate();
     return {
       accounts: list.map((a) =>
         Object.assign(accounts.publicView(a), {
           loginDays: loginDaysOf(a),
           hasSession: !!a.session,
+          checkinToday: String(a.lastCheckinDate || '') === today,
           cooldownUntil: Number(a.cooldownUntil) || 0,
           cooldowns: accounts.sanitizeCooldowns(a.modelCooldowns),
         }),
@@ -358,6 +409,35 @@ const handlers = {
       target.reserveCredit = reserve;
     });
     return { ok: true, uid, reserve };
+  },
+
+  // 补填网页会话：已登录的账号不用为了签到重新跑一次短信验证；传空值即清除
+  'ui.set_web_session': async (args) => {
+    const uid = String((args && args.uid) || '');
+    if (!uid) throw new Error('缺少账号 uid');
+    const raw = String((args && args.webSession) || '').trim();
+    const cookie = loomy.webSessionOf(raw);
+    if (raw && !cookie) throw new Error('这不像 loomy_web_session 的值：只填 Cookie 里它的值，不要带空格与分号');
+    await accounts.update((list) => {
+      const target = accounts.find(list, uid);
+      if (!target) throw new Error('账号不存在');
+      target.webSession = cookie;
+    });
+    log('info', `账号 ···${uid.slice(-4)} ${cookie ? '已填入网页会话（每日签到可用）' : '已清除网页会话'}`);
+    return { ok: true, uid, hasWebSession: !!cookie };
+  },
+
+  // 每日签到：走网页接口，要账号填了 loomy_web_session；成功后顺手刷一次余额
+  'tools.checkin': async (args) => {
+    const uid = String((args && args.uid) || '');
+    const list = (await accounts.listAll()).filter((a) =>
+      uid ? String(a.uid) === uid : a.enabled !== false,
+    );
+    if (!list.length) throw new Error(uid ? '账号不存在' : '没有启用的账号');
+    const results = await points.runWithBudget(list, checkinOne);
+    const done = results.filter((r) => r.outcome === 'done').length;
+    log('info', `每日签到完成：已确认 ${done}、未确认 ${results.length - done}`);
+    return { results, today: loomy.businessDate() };
   },
 
   // 单账号或全部：传 uid 刷单个，留空刷全部有 session 的账号
@@ -403,6 +483,7 @@ const handlers = {
       throw new Error('验证码已过期，请重新发送');
     }
     const { phone, msgid, uid } = pendingLogin;
+    const webSession = webSessionArg(args);
     let answer;
     try {
       answer = await loomy.checkCode(phone, code, msgid);
@@ -418,6 +499,7 @@ const handlers = {
       name: loomy.maskPhone(phone),
       phone,
       session: answer.session,
+      webSession,
       signedInAt: answer.signedInAt,
       deviceId: loomy.deviceIdOf(userId),
     });
@@ -435,6 +517,7 @@ const handlers = {
   'ui.login_with_session': async (args) => {
     const session = String((args && args.session) || '').trim();
     if (session.length < 16) throw new Error('session 看起来不完整，请粘贴完整的值');
+    const webSession = webSessionArg(args);
     // 积分响应里带 userid 时用它当主键，让粘贴账号与短信账号归为同一条
     const userId = await probeUserId(session);
     const saved = await saveAccount({
@@ -442,6 +525,7 @@ const handlers = {
       userId,
       name: pastedName(session),
       session,
+      webSession,
       signedInAt: 0,
       deviceId: loomy.deviceIdOf(userId),
     });
@@ -564,6 +648,8 @@ const handlers = {
     await calllog.clear();
     return { ok: true };
   },
+
+  'ui.checkin': async (args) => handlers['tools.checkin'](args),
 
   'ui.copy_credentials': async (args) => {
     const uid = String((args && args.uid) || '');

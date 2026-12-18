@@ -25,6 +25,7 @@ const child = spawn(process.execPath, [path.join(root, 'dist/main.js')], {
     // 指向不可达域名，避免冒烟阶段误发真实请求
     LOOMY_XFYUN_BASE_URL: 'http://127.0.0.1:1',
     LOOMY_POINTS_BASE_URL: 'http://127.0.0.1:1',
+    LOOMY_WEB_BASE_URL: 'http://127.0.0.1:1',
   }),
   stdio: ['pipe', 'pipe', 'pipe'],
 });
@@ -164,6 +165,33 @@ async function main() {
   }).then((r) => r.json());
   check(Array.isArray(authorized.data) && authorized.data.length === 13, '带密钥拿到 13 个模型');
   check(authorized.data.some((m) => m.model_type === 'image'), '/v1/models 含图像模型');
+
+  // ── 每日签到（网页会话）──
+  const pasted = await call('ui.invoke', 'ui.login_with_session', { session: 'smoke-session-0123456789', webSession: 'smoke-web-cookie' });
+  check(pasted.result && pasted.result.ok === true, '粘贴 session 能入库（带网页会话）');
+  const uid = pasted.result && pasted.result.uid;
+  const listed = await call('ui.invoke', 'ui.accounts');
+  const row = (listed.result.accounts || []).find((a) => a.uid === uid);
+  check(!!row && row.hasWebSession === true, '账号行报告已填网页会话');
+  check(!!row && row.checkinToday === false, '未签到时 checkinToday 为假');
+  check(JSON.stringify(listed.result).indexOf('smoke-web-cookie') < 0, '网页会话不回显给页面');
+
+  const badWeb = await call('ui.invoke', 'ui.set_web_session', { uid, webSession: 'bad value; x=1' });
+  check(!!badWeb.error && /不像/.test(badWeb.error.message || ''), '不像 loomy_web_session 的值被拒');
+  const cleared = await call('ui.invoke', 'ui.set_web_session', { uid, webSession: '' });
+  check(cleared.result && cleared.result.hasWebSession === false, '传空值可清除网页会话');
+  const noCookie = await call('ui.invoke', 'ui.checkin', { uid });
+  const skipped = noCookie.result && (noCookie.result.results || [])[0];
+  check(!!skipped && skipped.ok === false && /要用网页会话/.test(skipped.message || ''), '没填网页会话时签到报缺且不请求上游');
+  const restored = await call('ui.invoke', 'ui.set_web_session', { uid, webSession: 'loomy_web_session=smoke-web-cookie' });
+  check(!!restored.result && restored.result.hasWebSession === true, '整串 Cookie 也能填进去');
+  const unreachable = await call('ui.invoke', 'ui.checkin', { uid }, 30000);
+  const got = unreachable.result && (unreachable.result.results || [])[0];
+  check(!!got && got.ok === false && /连不上/.test(got.message || ''), '网页域不可达时签到失败而不是挂住');
+  const toolCheckin = await call('tool.invoke', 'tools.checkin', {}, 30000);
+  check(!!toolCheckin.result && Array.isArray(toolCheckin.result.results), 'tools.checkin 走同一个入口');
+  check(!seen.logs.some((l) => /smoke-web-cookie/.test(String(l))), '宿主日志不含网页会话');
+  check(!seen.logs.some((l) => /smoke-session-0123456789/.test(String(l))), '宿主日志不含 session');
 
   child.kill('SIGTERM');
   await sleep(500);

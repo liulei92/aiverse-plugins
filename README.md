@@ -206,23 +206,25 @@ python3 scripts/validate_index.py
 
 ## loomy-gateway（Loomy 网关）
 
-把 Loomy 账号接成本地 OpenAI 兼容网关，支持短信验证码/粘贴 session 登录、多账号池、对话、文生图、双钱包积分与每日刷新。
+把 Loomy 账号接成本地 OpenAI 兼容网关，支持短信验证码/粘贴 session 登录、多账号池、对话、文生图、双钱包积分与每日刷新、网页端每日签到。
 
 | 项 | 值 |
 |---|---|
 | 插件 ID | `liulei92.loomy-gateway` |
 | 默认地址 | `http://127.0.0.1:8947/v1` |
 | 提供商 | `Loomy（插件内置）`，OpenAI 兼容 |
-| 工具 | `status` / `start` / `stop` / `points` |
-| 凭据 | session 与手机号存宿主 `host.secrets` 加密区；页面与日志只显示掩码 |
+| 工具 | `status` / `start` / `stop` / `checkin` / `points` |
+| 凭据 | session、网页会话与手机号存宿主 `host.secrets` 加密区；页面与日志只显示掩码 |
 
 功能：
 
-- 账号页支持短信登录、session 粘贴、启停账号、单账号刷新积分；`⋯` 菜单含排序、重登、删除与冷却解除；
-- 积分卡可刷新全部账号，分别展示每日赠送与永久积分；每日赠送积分由 Loomy 每日自动发放，北京时间零点重置，插件只展示与刷新余额；
+- 账号页支持短信登录、session 粘贴（两者可同时填可选的 `loomy_web_session` 网页会话）、启停账号、单账号刷新积分；`⋯` 菜单含排序、每日签到、填/改网页会话、复制登录凭证、重登、删除与冷却解除；
+- 积分卡可刷新全部账号，也能一键全部签到；分别展示每日赠送与永久积分；每日赠送实测**每天自动重置回 5000**（不开客户端、不签到也照样到账），上游「入账靠网页 daily-check-in」的说法在本账号池不适用；插件因此不调 `first-login`、不做后台自动签到，只留一个手动签到入口（是否会在 5000 之外另给一笔尚未验证）；
 - 单个 Loomy 账号的 chat、生图与积分请求共用 FIFO 队列；上游 429 记账号级冷却，对 chat / 生图另记模型级冷却；上游首帧超时可在插件页设置（默认 45 秒，0=不限），避免卡死的请求占住账号队列；
 - `/v1/chat/completions` 支持非流式、SSE、工具调用透传、思考档折叠与旧版 DeepSeek 图片格式适配；
 - `/v1/images/generations` 仅转发 `model` / `prompt` / `n` / `size`，返回上游图片 URL；`/v1/images/edits` 固定 404。
+- 请求体超上游 3 MiB 上限时按 413 `request_too_large` 报（带实际字节数与厂商原话），不拿同一份 body 换号重跑；
+- 实时目录读到后，静态表里目录没点名的 id 不再给出（Loomy 对已下线的 id 不报错，而是拿另一个模型回答）；
 - 请求日志落盘：页面内存环 200 条，同时追加写进数据目录的 `calls.jsonl`（模型、账号尾号、状态码、耗时、首字、积分与 token 消耗，不含 session 与回复正文），超 256 KB 裁到尾部 1000 行，插件重载后回填历史；
 
 上手：
@@ -235,7 +237,7 @@ python3 scripts/validate_index.py
 
 - session 无续期接口，失效后需重新登录；
 - 积分只显示在插件页，不进入宿主提供商用量面板；
-- 不支持 `/images/edits`；
+- 不支持 `/images/edits`；不转发视频（上游已接 Loomy 的 `/videos`，本插件未实现）；
 - 账号域签名复现自 Loomy 客户端内置行为，来源与边界见 [`loomy-gateway/README.md`](loomy-gateway/README.md)。
 
 ## sv-parser（汲影）

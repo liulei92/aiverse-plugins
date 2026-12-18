@@ -34,6 +34,16 @@ const RATE_LIMIT_MAX_MS = 1440 * 60 * 1000;
 const TOO_LONG_SAID = /内容太长(了)?|内容过长/;
 const TOO_LONG_REWORDED = 'maximum context length exceeded';
 
+/**
+ * 请求体上限：超了上游回 400 加「请求有误，请重试；若多次出现请更新应用版本」。
+ * 这句既不指上下文也不指参数错，照原话透传宿主只会当成普通 400。上游实测
+ * 计的是送给模型的全部内容（含 system 与工具 schema），按字节不按字符：
+ * 一条消息 3,145,476 字节能过、3,145,477 被拒。本网关量的是自己发出去的
+ * 整个 body，比上游数的多几百字节，故取 3 MiB 减 4096 留余量。
+ */
+const BODY_CAP = 3 * 1024 * 1024 - 4096;
+const CAP_SAID = /请求有误，请重试|若多次出现请更新应用版本/;
+
 let server = null;
 let listenPort = 0;
 let listenHost = '127.0.0.1';
@@ -280,6 +290,34 @@ function applyDegrade(bodyText, reason) {
  * 首帧计时包装：只在等上游响应头期间计时，拿到响应即撤销，不切断已开始输出的流。
  * 运行时不支持 AbortSignal.any 或超时设为 0 时直接返回原信号（等于不限）。
  */
+/** 上游 envelope 里自己说了什么；读不懂就取正文前 200 字。 */
+function vendorSaid(raw) {
+  let parsed = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    parsed = null;
+  }
+  const nested = parsed && parsed.error && parsed.error.message;
+  if (typeof nested === 'string' && nested.trim()) return nested.trim();
+  const said = loomy.messageOf(parsed);
+  if (said) return said;
+  const words = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
+  return words ? words.slice(0, 200) : '未说明原因';
+}
+
+/** 是不是请求体超限被拒；不是就返回 null（上游 0.1.19 同口径：状态码、体积、原话三个条件）。 */
+function bodyCapRefusal(status, raw, sent) {
+  if (![400, 413, 422].includes(Number(status))) return null;
+  if (!(sent > BODY_CAP)) return null;
+  if (!CAP_SAID.test(String(raw || ''))) return null;
+  return {
+    message: `request body is too large: the request is ${(sent / 1048576).toFixed(1)} MB, over the 3 MB Loomy takes in one request (Loomy said: ${vendorSaid(raw)})`,
+    bytes: sent,
+    vendorStatus: Number(status),
+  };
+}
+
 function firstByteGuard(signal, ms) {
   if (!(ms > 0) || typeof AbortSignal.any !== 'function') {
     return { signal, clear() {}, timedOut: () => false, seconds: Math.round(ms / 1000) };
@@ -621,6 +659,26 @@ async function handleChat(req, res, rawBody) {
 
     if (upstream.status >= 400) {
       const raw = opened.errorText != null ? opened.errorText : await upstream.text().catch(() => '');
+      // 请求体超上限：换号也是同一份 body 被同样拒，按本意报 413 直接返回
+      const capped = bodyCapRefusal(upstream.status, raw, Buffer.byteLength(opened.bodyText || '', 'utf8'));
+      if (capped) {
+        accounts.log('warn', `Loomy 请求体 ${(capped.bytes / 1048576).toFixed(1)} MB 超上游 3 MB 上限（原 HTTP ${capped.vendorStatus}），已按 413 报给宿主`);
+        logs.pushCall({
+          model: entry.id,
+          stream: streaming,
+          status: 413,
+          ms: Date.now() - startedAt,
+          account: usedUid,
+          switches: switched,
+          error: capped.message,
+        });
+        return sendJson(
+          res,
+          413,
+          { error: { message: capped.message, type: 'request_too_large', param: null, code: 413 } },
+          { 'x-loomy-vendor-status': String(capped.vendorStatus), 'x-loomy-body-bytes': String(capped.bytes) },
+        );
+      }
       // 超长：只把中文文案换成宿主认得的英文，状态码不动
       if ([400, 413, 422].includes(upstream.status) && TOO_LONG_SAID.test(raw)) {
         return sendRaw(res, upstream.status, 'application/json; charset=utf-8', raw.replace(TOO_LONG_SAID, TOO_LONG_REWORDED));
@@ -1125,6 +1183,8 @@ async function handleImageEdits(req, res) {
 
 module.exports = {
   MAX_BODY_BYTES,
+  BODY_CAP,
+  bodyCapRefusal,
   presentedKey,
   authorized,
   sendJson,

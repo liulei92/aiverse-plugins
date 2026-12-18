@@ -11,6 +11,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'loomy-harness-'));
 process.env.AICODE_DATA_DIR = tmp;
 process.env.LOOMY_XFYUN_BASE_URL = 'https://account.test';
 process.env.LOOMY_POINTS_BASE_URL = 'https://gw.test';
+process.env.LOOMY_WEB_BASE_URL = 'https://web.test';
 
 const store = require('../lib/store.js');
 const accounts = require('../lib/accounts.js');
@@ -482,13 +483,42 @@ await test('页面：账号操作抽屉可复制登录凭证', () => {
 
 await test('重登覆盖：按原 uid 归位，不新增条目', async () => {
   const list = [];
-  accounts.upsert(list, { uid: '1001', userId: '1001', phone: '13800138000', name: '138****8000', session: 's-old' });
+  accounts.upsert(list, { uid: '1001', userId: '1001', phone: '13800138000', name: '138****8000', session: 's-old', webSession: 'web-keep' });
   accounts.markInvalid(list, '1001');
   eq(accounts.find(list, '1001').valid, 'invalid');
   accounts.upsert(list, { uid: '1001', userId: '1001', phone: '13800138000', name: '138****8000', session: 's-new' });
   eq(list.length, 1, '重登不新增');
   eq(list[0].valid, 'ok');
   eq(list[0].session, 's-new');
+  eq(list[0].webSession, 'web-keep', '重登不带网页会话时保留已填的值');
+});
+
+await test('网页会话：随账号存、对外只出「有没有填」', () => {
+  const list = [];
+  accounts.upsert(list, { uid: '2002', session: 's-1', webSession: 'websecretvalue' });
+  const view = accounts.publicView(list[0]);
+  eq(view.hasWebSession, true);
+  eq(view.lastCheckinDate, '');
+  assert(JSON.stringify(view).indexOf('websecretvalue') < 0, 'publicView 不得回显网页会话');
+  accounts.upsert(list, { uid: '2002', session: 's-2' });
+  eq(list[0].webSession, 'websecretvalue');
+});
+
+await test('页面：登录时可填网页会话，抽屉里能签到与补填', () => {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const html = fs.readFileSync(path.join(root, 'pages/config.html'), 'utf8');
+  const main = fs.readFileSync(path.join(root, 'dist/main.js'), 'utf8');
+  assert(html.includes('loomy_web_session（可选，每日签到用）'), '登录区应有网页会话输入');
+  assert(html.includes("invoke('ui.checkin', { uid: a.uid })"), '页面应能单账号签到');
+  assert(html.includes("invoke('ui.checkin', {})"), '页面应能一键全部签到');
+  assert(html.includes("invoke('ui.set_web_session', { uid: a.uid, webSession: webSessionEdit.value })"), '抽屉应能补填网页会话');
+  assert(html.includes('@click="checkinFromSheet">每日签到</button>'), '抽屉应有签到项');
+  assert(html.includes('今日已签到</span>') && html.includes('未填网页会话</span>'), '账号行应显示签到状态');
+  assert(main.includes("'tools.checkin': async"), 'runtime 应注册 tools.checkin');
+  assert(main.includes("'ui.checkin': async"), 'runtime 应注册 ui.checkin');
+  assert(main.includes("'ui.set_web_session': async"), 'runtime 应注册 ui.set_web_session');
+  assert(main.includes('checkinToday:'), 'ui.accounts 应给出今日是否已签');
+  assert(!main.includes('api/v1/points/first-login'), '不得再引入 first-login');
 });
 
 // ── 模型目录 ──────────────────────────────────────────────────
@@ -530,6 +560,156 @@ await test('OpenAI 形状：上下文/能力/图像输出标记', () => {
   const image = list.find((m) => m.model_type === 'image');
   eq(image.capabilities.image_output, true);
   eq(image.context_length, undefined, '图像模型无上下文就不给字段');
+});
+
+// ── 模型目录 ────────────────────────────────────────────────
+
+await test('目录剔除：实时列出的留下、静态多余的走人，auto 与图像兜底不动', () => {
+  models.setLive([{ id: 'Kimi-k2.6', name: 'Kimi k2.6', context: 262144, output: 65536, toolCall: true }]);
+  const ids = models.current().entries.map((m) => m.id);
+  eq(ids, ['Kimi-k2.6', 'auto', 'doubao-seedream-5-lite', 'qwen-image-3.0-pro', 'Hy-Image-3.5-preview']);
+  models.__reset();
+});
+
+await test('目录剔除不看大小写：上游换个写法不算下线', () => {
+  models.setLive([{ id: 'deepseek-v4.1-flash', name: 'DeepSeek', context: 1, output: 1 }]);
+  const ids = models.current().entries.map((m) => m.id);
+  assert(ids.includes('DeepSeek-V4.1-Flash'), '静态那条不被误删');
+  assert(ids.includes('deepseek-v4.1-flash'), '实时写法也在');
+  models.__reset();
+});
+
+await test('目录条目：type 认图像与视频，模态只补不减', () => {
+  const image = loomy.catalogEntry({ id: 'seedream-new', type: 'image', capabilities: {} });
+  eq(image.modelType, 'image');
+  const video = loomy.catalogEntry({ id: 'seedance-2', type: 'video', capabilities: {} });
+  eq(video.modelType, 'video');
+  const chat = loomy.catalogEntry({ id: 'spark-x', type: 'chat', capabilities: { input_modalities: ['text', 'image'] } });
+  eq(chat.vision, true, 'input_modalities 里有 image 就当能识图');
+  const flat = loomy.catalogEntry({ id: 'qwen-3.8-max', type: 'chat', capabilities: {}, input_modalities: ['image'] });
+  eq(flat.vision, true, '扁平字段只补：上游把能读图的模型标成纯文本也不丢');
+  const plain = loomy.catalogEntry({ id: 'GLM-5.3-Flash', type: 'chat', capabilities: {} });
+  eq(plain.vision, false);
+  eq(plain.modelType, '', '没类型就给默认 chat');
+});
+
+await test('拉目录：视频模型不收（本网关不转发 /videos）', async () => {
+  const today = loomy.businessDate();
+  mockFetch([
+    [
+      '/api/v1/models',
+      jsonResponse({
+        code: '000000',
+        data: [
+          { id: 'Kimi-k2.6', type: 'chat', capabilities: {} },
+          { id: 'doubao-seedream-5-lite', type: 'image', capabilities: {} },
+          { id: 'Seedance-2.0', type: 'video', capabilities: {} },
+        ],
+      }),
+    ],
+  ]);
+  try {
+    const entries = await loomy.fetchCatalog('session-catalog');
+    eq(entries.map((m) => m.id), ['Kimi-k2.6', 'doubao-seedream-5-lite']);
+    assert(today, '时间基准可用');
+  } finally {
+    restoreFetch();
+  }
+});
+
+// ── 每日签到（网页会话）──────────────────────────────────────
+
+await test('网页会话归一：只粘值、粘整串 Cookie、非法值当没填', () => {
+  eq(loomy.webSessionOf('abcDEF123__cfduidzz'), 'abcDEF123__cfduidzz');
+  eq(loomy.webSessionOf('loomy_web_session=abc123'), 'abc123', '带名字的 Cookie');
+  eq(loomy.webSessionOf('a=1; loomy_web_session=abc123; b=2'), 'abc123', '整串 Cookie 里取那一段');
+  eq(loomy.webSessionOf('  '), '', '空不算填');
+  eq(loomy.webSessionOf('abc 123'), '', '带空格拒绝');
+  eq(loomy.webSessionOf('abc;id=2'), '', '带分号拒绝');
+});
+
+await test('业务日期按北京时间，与本机时区无关', () => {
+  // 2026-12-17T16:30Z 已是北京 12-18
+  eq(loomy.businessDate(Date.parse('2026-12-17T16:30:00Z')), '2026-12-18');
+  eq(loomy.businessDate(Date.parse('2026-12-17T15:30:00Z')), '2026-12-17');
+});
+
+await test('签到判定：只有 claimed + 日期对得上才算已确认', () => {
+  const today = loomy.businessDate();
+  const ok = loomy.checkinOutcome({
+    status: 200,
+    redirected: false,
+    date: today,
+    payload: { success: true, data: { dailyCheckIn: { status: 'claimed', businessDate: today, amount: 5000, resetsAt: '2026-12-19T00:00:00+08:00' } } },
+    text: '{"success":true}',
+  });
+  eq(ok.outcome, 'done');
+  eq(ok.amount, 5000);
+  eq(ok.until, '2026-12-19T00:00:00+08:00');
+  assert(/已确认/.test(ok.message) && /5000/.test(ok.message), ok.message);
+  // 幂等：重复调用回答一模一样，所以只能报 done，不能报本次新领
+  assert(!/claimed/.test(ok.message), '不拿厂商字段当本次入账');
+
+  eq(loomy.checkinOutcome({ status: 401, redirected: false, date: today, payload: null, text: '' }).webSessionDead, true, '401 是网页会话失效');
+  eq(loomy.checkinOutcome({ status: 302, redirected: true, date: today, payload: null, text: '' }).webSessionDead, true, '跳登录页也算网页会话失效');
+  eq(loomy.checkinOutcome({ status: 400, redirected: false, date: today, payload: { error: { code: 'INVALID_REQUEST', message: 'bad date' } }, text: '{}' }).outcome, 'failed');
+  eq(loomy.checkinOutcome({ status: 200, redirected: false, date: today, payload: { success: false }, text: '{"success":false}' }).outcome, 'failed');
+  eq(
+    loomy.checkinOutcome({
+      status: 200,
+      redirected: false,
+      date: today,
+      payload: { success: true, data: { dailyCheckIn: { status: 'claimed', businessDate: '2020-01-01' } } },
+      text: '{}',
+    }).outcome,
+    'failed',
+    '日期对不上不算今天',
+  );
+});
+
+await test('签到请求：发往网页域、带 Cookie 与业务日期、不自动跟随跳转', async () => {
+  const today = loomy.businessDate();
+  const calls = mockFetch([['daily-check-in', jsonResponse({ success: true, data: { dailyCheckIn: { status: 'claimed', businessDate: today, amount: 5000 } } })]]);
+  const answer = await loomy.dailyCheckIn('loomy_web_session=webabc', {});
+  eq(calls.length, 1);
+  eq(calls[0].url, 'https://web.test/api/workspace/points/daily-check-in');
+  eq(calls[0].init.method, 'POST');
+  eq(calls[0].init.headers.Cookie, 'loomy_web_session=webabc', '只发值不带 Cookie 名以外的内容');
+  eq(calls[0].init.redirect, 'manual', '登录页跳转本身是回答');
+  eq(JSON.parse(calls[0].init.body), { businessDate: today });
+  eq(loomy.checkinOutcome(answer).outcome, 'done');
+  restoreFetch();
+});
+
+await test('签到：没填网页会话不发任何请求', async () => {
+  const calls = mockFetch([['daily-check-in', jsonResponse({ success: true })]]);
+  let err = null;
+  try {
+    await loomy.dailyCheckIn('', {});
+  } catch (e) {
+    err = e;
+  }
+  restoreFetch();
+  assert(err, '要报错');
+  eq(err.code, 'no_web_session');
+  eq(calls.length, 0, '没 cookie 就不开口');
+  assert(/loomy_web_session/.test(err.message) && /不能代替/.test(err.message), err.message);
+});
+
+// ── 请求体上限 ────────────────────────────────────────────
+
+await test('上限判定：体积与原话两个条件缺一不可', () => {
+  const big = gateway.BODY_CAP + 1024;
+  const said = '{"error":{"message":"请求有误，请重试；若多次出现请更新应用版本"}}';
+  assert(gateway.bodyCapRefusal(400, said, big), '超限 + 原话 → 命中');
+  eq(gateway.bodyCapRefusal(400, said, 1024), null, 'body 没超就不算上限问题');
+  eq(gateway.bodyCapRefusal(400, '{"error":{"message":"内容太长了"}}', big), null, '「内容太长」走原有改写');
+  eq(gateway.bodyCapRefusal(500, said, big), null, '5xx 不归到这里');
+  const hit = gateway.bodyCapRefusal(400, said, 3.5 * 1024 * 1024);
+  assert(/request body is too large/.test(hit.message), hit.message);
+  assert(/3\.5 MB/.test(hit.message), '带上实际发出去的体积');
+  assert(/Loomy said: 请求有误/.test(hit.message), '把厂商原话也交给宿主');
+  eq(hit.vendorStatus, 400);
 });
 
 // ── 积分与每日刷新 ──────────────────────────────────────────
@@ -654,6 +834,7 @@ await test('网关：/v1/models 有账号时刷实时目录并带图像模型', 
       }),
     ],
   ]);
+  models.__reset();
   await accounts.saveAll([{ uid: 'u-test', session: 'session-test', name: '测试', valid: 'ok' }]);
   await gateway.start(18947);
   try {
@@ -662,8 +843,11 @@ await test('网关：/v1/models 有账号时刷实时目录并带图像模型', 
     eq(r.body.object, 'list');
     assert(r.body.data.some((m) => m.id === 'DeepSeek-V4.1-Flash'), '有实时模型');
     assert(r.body.data.some((m) => m.model_type === 'image'), '图像模型兜底在列表里');
+    assert(!r.body.data.some((m) => m.id === 'MiniMax-M3'), '目录没列的静态 id 不再给出');
+    assert(r.body.data.some((m) => m.id === 'auto'), 'auto 是上游自己的路由，保留');
   } finally {
     restoreFetch();
+    models.__reset();
     await gateway.stop();
   }
 });
@@ -950,6 +1134,69 @@ await test('调度：所有账号都低于保留值时返回 402 insufficient_qu
       eq(r.body.error.code, 'insufficient_quota');
       assert(/低于保留值/.test(r.body.error.message), r.body.error.message);
       eq(calls.length, 0, '全部被挡住，不访问上游');
+    });
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('对话：请求体超上游上限按 413 报，不换号重跑', async () => {
+  models.setLive([]);
+  const pad = 'a'.repeat(gateway.BODY_CAP + 8192);
+  const capBody = JSON.stringify({ error: { message: '请求有误，请重试；若多次出现请更新应用版本' } });
+  const calls = mockFetch([
+    ['chat/completions', new Response(capBody, { status: 400, headers: { 'content-type': 'application/json' } })],
+  ]);
+  await accounts.saveAll([
+    { uid: 'u-cap-a', session: 'session-cap-a', name: '甲', valid: 'ok', enabled: true },
+    { uid: 'u-cap-b', session: 'session-cap-b', name: '乙', valid: 'ok', enabled: true },
+  ]);
+  try {
+    await withChatGateway(async () => {
+      const r = await request(
+        18951,
+        'POST',
+        '/v1/chat/completions',
+        {},
+        JSON.stringify({ model: 'qwen3.8-flash', messages: [{ role: 'user', content: pad }] }),
+      );
+      eq(r.status, 413, '超限按本意报 413，不是原样的 400');
+      eq(r.body.error.type, 'request_too_large');
+      eq(r.body.error.code, 413);
+      assert(/over the 3 MB Loomy takes/.test(r.body.error.message), r.body.error.message);
+      assert(/请求有误，请重试/.test(r.body.error.message), '厂商原话一并带出去');
+      eq(r.headers['x-loomy-vendor-status'], '400');
+      assert(Number(r.headers['x-loomy-body-bytes']) > gateway.BODY_CAP, '头里记了发出去的字节数');
+      eq(calls.length, 1, '同一份 body 换号也是同样被拒，不重跑');
+    });
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('对话：没超上限的 400 仍按原样透传', async () => {
+  models.setLive([]);
+  mockFetch([
+    [
+      'chat/completions',
+      new Response(JSON.stringify({ error: { message: '请求有误，请重试；若多次出现请更新应用版本' } }), {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      }),
+    ],
+  ]);
+  await accounts.saveAll([{ uid: 'u-cap-c', session: 'session-cap-c', name: '甲', valid: 'ok', enabled: true }]);
+  try {
+    await withChatGateway(async () => {
+      const r = await request(
+        18951,
+        'POST',
+        '/v1/chat/completions',
+        {},
+        JSON.stringify({ model: 'qwen3.8-flash', messages: [{ role: 'user', content: 'hi' }] }),
+      );
+      eq(r.status, 400, '小 body 不该被改成 413');
+      assert(!r.body.error || r.body.error.type !== 'request_too_large');
     });
   } finally {
     restoreFetch();

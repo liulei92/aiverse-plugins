@@ -147,13 +147,14 @@
     <div class="card">
       <div class="card-h">
         <span class="grow">积分</span>
+        <button class="btn" :disabled="checkinBusy || !accounts.length" @click="checkinAll">{{ checkinBusy ? '签到中…' : '全部签到' }}</button>
         <button class="btn" :disabled="pointsBusy || !accounts.length" @click="refreshAllPoints()">{{ pointsBusy ? '刷新中…' : '刷新全部' }}</button>
       </div>
       <div class="card-b">
         <div class="row tight">
           <div class="grow">
             <div class="t">{{ totalCredit === null ? '积分未刷新' : (totalCredit + ' 可用积分') }}</div>
-            <div class="s">每日额度按北京时间零点重置</div>
+            <div class="s">每日赠送实测每天自动重置回 5000，不签到也到账；网页签到是手动入口（会不会在 5000 之外另给一笔未验证），今日已确认 {{ checkedInToday }} / {{ accounts.length }} 个账号</div>
           </div>
         </div>
       </div>
@@ -168,6 +169,12 @@
         <aicode-field label="手机号（中国大陆 11 位）">
           <aicode-input v-model="phone" type="tel" placeholder="13800000000"></aicode-input>
         </aicode-field>
+        <aicode-field label="网页会话 loomy_web_session（可选，每日签到用）">
+          <aicode-input v-model="webSessionText" type="password" placeholder="loomy.xunfei.cn 网页登录后从浏览器 Cookie 复制"></aicode-input>
+        </aicode-field>
+        <div class="hint" style="padding-top:0">
+          每日赠送积分实测每天自动到账，不点签到也有。这里填的网页会话只给「每日签到」这个手动入口用（上游称它还让当日积分入账，本地未证实；在自动的 5000 之外会不会另给一笔也尚未验证）。网关登录拿到的 session 不能代替它；不填不影响对话与生图，登录后也能在账号的 ⋯ 菜单里补填。
+        </div>
         <div class="pad">
           <button class="btn wide" :disabled="loginBusy || !phoneOk || countdown > 0" @click="sendCode">
             {{ sendLabel }}
@@ -213,6 +220,8 @@
               <span v-else-if="!a.enabled" class="pill">已停用</span>
               <span v-else-if="!a.hasSession" class="pill warn">无登录态</span>
               <span v-if="a.cooldownUntil > clockNow" class="pill warn">账号冷却 {{ cooldownRemaining(a.cooldownUntil, clockNow) }}</span>
+              <span v-if="a.checkinToday" class="pill">今日已签到</span>
+              <span v-else-if="!a.hasWebSession" class="pill warn">未填网页会话</span>
             </div>
             <div class="s">
               {{ creditText(a) }}<template v-if="a.reserveCredit"> · 保留 {{ a.reserveCredit }}</template>
@@ -341,6 +350,8 @@
       <button class="sheet-item" @click="openReserve">保留积分</button>
       <button class="sheet-item" v-if="orderAccount && orderAccount.cooldownUntil > clockNow" @click="resetCooldownFromSheet">解除账号冷却</button>
       <button class="sheet-item" v-if="orderAccount && orderAccount.valid === 'invalid' && orderAccount.canRelogin" @click="reloginFromSheet">重新登录</button>
+      <button class="sheet-item" @click="checkinFromSheet">每日签到</button>
+      <button class="sheet-item" @click="openWebSession">{{ orderAccount && orderAccount.hasWebSession ? '修改网页会话' : '填入网页会话' }}</button>
       <button class="sheet-item" @click="copyCredentials">复制登录凭证</button>
       <button class="sheet-item danger" @click="removeFromSheet">删除账号</button>
     </div>
@@ -352,6 +363,18 @@
       <aicode-input v-model="reserveText" type="number" min="0" placeholder="0"></aicode-input>
       <div class="pad" style="padding-top:10px">
         <button class="btn primary wide" @click="saveReserve">保存</button>
+      </div>
+    </div>
+  </aicode-bottom-sheet>
+
+  <aicode-bottom-sheet v-model="webSessionOpen" :title="webSessionTitle">
+    <div class="sheet-list">
+      <div class="hint" style="padding:2px 4px 10px">
+        在 loomy.xunfei.cn 网页登录，从浏览器开发者工具里复制 Cookie <span class="mono">loomy_web_session</span> 的值粘进来（只填值，不要带名字与分号）。每日签到要用它；清空即不再对这个账号签到。客户端登录的 session 不能当它用。每日赠送本身每天自动到账，不靠这一步。
+      </div>
+      <aicode-input v-model="webSessionEdit" type="password" placeholder="粘贴 loomy_web_session 的值"></aicode-input>
+      <div class="pad" style="padding-top:10px">
+        <button class="btn primary wide" @click="saveWebSession">保存</button>
       </div>
     </div>
   </aicode-bottom-sheet>
@@ -395,6 +418,7 @@ createApp({
     const phone = ref('');
     const code = ref('');
     const sessionText = ref('');
+    const webSessionText = ref('');
     const codeSent = ref(false);
     const loginOpen = ref(false);
     const countdown = ref(0);
@@ -403,6 +427,8 @@ createApp({
     const pasteOpen = ref(false);
     const modelsBusy = ref(false);
     const pointsBusy = ref(false);
+    const checkinBusy = ref(false);
+    const checkinUid = ref('');
     const refreshingUid = ref('');
     const clockNow = ref(Date.now());
     const orderSheetOpen = ref(false);
@@ -411,6 +437,9 @@ createApp({
     const reserveOpen = ref(false);
     const reserveText = ref('0');
     const reserveTitle = ref('保留积分');
+    const webSessionOpen = ref(false);
+    const webSessionEdit = ref('');
+    const webSessionTitle = ref('网页会话');
     const removeName = ref('');
     const strategy = ref('credit');
     const portText = ref('8947');
@@ -448,6 +477,7 @@ createApp({
       if (!known.length) return null;
       return known.reduce((sum, a) => sum + Number(a.credit || 0), 0);
     });
+    const checkedInToday = computed(() => accounts.value.filter((a) => a.checkinToday).length);
 
     function fmt(n) {
       const v = Number(n) || 0;
@@ -577,10 +607,11 @@ createApp({
       loginError.value = '';
       loginBusy.value = true;
       try {
-        const r = await invoke('ui.verify_code', { code: code.value });
+        const r = await invoke('ui.verify_code', { code: code.value, webSession: webSessionText.value });
         toast((r.updated ? '已更新 ' : '已添加 ') + r.name);
         phone.value = '';
         code.value = '';
+        webSessionText.value = '';
         codeSent.value = false;
         loginOpen.value = accounts.value.length > 0;
         countdown.value = 0;
@@ -606,9 +637,10 @@ createApp({
       loginError.value = '';
       loginBusy.value = true;
       try {
-        const r = await invoke('ui.login_with_session', { session: sessionText.value });
+        const r = await invoke('ui.login_with_session', { session: sessionText.value, webSession: webSessionText.value });
         toast((r.updated ? '已更新 ' : '已添加 ') + r.name);
         sessionText.value = '';
+        webSessionText.value = '';
         pasteOpen.value = false;
         await Promise.all([loadState(), loadAccounts()]);
         setTimeout(() => {
@@ -694,6 +726,68 @@ createApp({
       } finally {
         pointsBusy.value = false;
       }
+    }
+
+    // ── 每日签到（网页会话）──
+
+    async function checkinOne(a) {
+      checkinUid.value = String(a.uid);
+      try {
+        const r = await invoke('ui.checkin', { uid: a.uid });
+        const first = (r.results || [])[0];
+        toast(first ? (first.ok ? first.message || '今日已签到' : first.message || '签到失败') : '没有这个账号');
+        await loadAccounts();
+      } catch (e) {
+        toast(e.message || '签到失败');
+      } finally {
+        checkinUid.value = '';
+      }
+    }
+
+    async function checkinAll() {
+      checkinBusy.value = true;
+      try {
+        const r = await invoke('ui.checkin', {});
+        const list = r.results || [];
+        const done = list.filter((x) => x.outcome === 'done').length;
+        const noCookie = list.filter((x) => !x.ok && x.message && x.message.indexOf('要用网页会话') >= 0).length;
+        toast(`签到完成：已确认 ${done}、未确认 ${list.length - done}${noCookie ? `（其中 ${noCookie} 个没填网页会话）` : ''}`);
+        await Promise.all([loadAccounts(), loadState()]);
+      } catch (e) {
+        toast(e.message || '签到失败');
+      } finally {
+        checkinBusy.value = false;
+      }
+    }
+
+    function openWebSession() {
+      const a = orderAccount.value;
+      if (!a) return;
+      orderSheetOpen.value = false;
+      webSessionEdit.value = '';
+      webSessionTitle.value = '网页会话 · ' + a.name + (a.hasWebSession ? '（已填，保存新值会覆盖）' : '');
+      webSessionOpen.value = true;
+    }
+
+    async function saveWebSession() {
+      const a = orderAccount.value;
+      if (!a) return;
+      webSessionOpen.value = false;
+      try {
+        const r = await invoke('ui.set_web_session', { uid: a.uid, webSession: webSessionEdit.value });
+        toast(r.hasWebSession ? '网页会话已保存，可以签到了' : '已清除该账号的网页会话');
+        webSessionEdit.value = '';
+        await loadAccounts();
+      } catch (e) {
+        toast(e.message || '保存失败');
+      }
+    }
+
+    async function checkinFromSheet() {
+      const a = orderAccount.value;
+      if (!a) return;
+      orderSheetOpen.value = false;
+      await checkinOne(a);
     }
 
     async function refreshOne(a) {
@@ -847,14 +941,15 @@ createApp({
 
     return {
       tab, state, accounts, models, logs,
-      phone, code, sessionText, codeSent, loginOpen, countdown, loginBusy, loginError, pasteOpen,
-      modelsBusy, pointsBusy, refreshingUid,
+      phone, code, sessionText, webSessionText, codeSent, loginOpen, countdown, loginBusy, loginError, pasteOpen,
+      modelsBusy, pointsBusy, refreshingUid, checkinBusy, checkinUid,
       orderSheetOpen, orderAccount, removeOpen, removeName,
+      webSessionOpen, webSessionEdit, webSessionTitle,
       strategy, portText, cooldownText, firstByteText, lanAccess, clockNow,      strategyOptions, phoneOk, codeOk, sendLabel, runningText, sourceText,
-      totalCredit,
+      totalCredit, checkedInToday,
       fmt, creditText, cooldownRemaining, time, copy,
       loadState, loadAccounts, loadModels, loadLogs, refreshModels,
-      refreshAllPoints, refreshOne,
+      refreshAllPoints, refreshOne, checkinOne, checkinAll, openWebSession, saveWebSession, checkinFromSheet,
       sendCode, relogin, verifyCode, pasteLogin, toggle, remove, removeConfirmed,
       openOrder, doMove, resetCooldownFromSheet, reloginFromSheet, removeFromSheet, copyCredentials, openReserve, saveReserve, reserveOpen, reserveText, reserveTitle,
       startGw, stopGw, saveConfig, toggleKey, clearLogs,

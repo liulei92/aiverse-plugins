@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "uid": {
+      "type": "string",
+      "description": "账号 uid；留空表示全部启用账号"
+    }
+  },
+  "required": []
+}

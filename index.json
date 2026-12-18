@@ -87,12 +87,12 @@
         "zh-CN": "Loomy 网关"
       },
       "description": {
-        "default": "Self-hosted OpenAI-compatible gateway for Loomy accounts: SMS sign-in, session paste, account pool, model catalog, chat, image generation and points refresh. Request shapes ported from the Loomy client and aimod-cc/agent2api (MIT).",
-        "zh-CN": "把 Loomy 账号接成本地 OpenAI 兼容网关：短信登录、session 粘贴、账号池、模型目录、对话、生图、积分刷新。请求形态移植自 Loomy 客户端与 aimod-cc/agent2api（MIT）。"
+        "default": "Self-hosted OpenAI-compatible gateway for Loomy accounts: SMS sign-in, session paste, account pool, model catalog, chat, image generation, points refresh and the daily website check-in (needs the loomy_web_session cookie). Request shapes ported from the Loomy client and aimod-cc/agent2api (MIT).",
+        "zh-CN": "把 Loomy 账号接成本地 OpenAI 兼容网关：短信登录、session 粘贴、账号池、模型目录、对话、生图、积分刷新，以及网页端的每日签到（需填 loomy_web_session 网页会话）。请求形态移植自 Loomy 客户端与 aimod-cc/agent2api（MIT）。"
       },
       "author": "liulei92",
       "repository": "https://github.com/liulei92/aiverse-plugins",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "license": "MIT",
       "tags": [
         "provider",
