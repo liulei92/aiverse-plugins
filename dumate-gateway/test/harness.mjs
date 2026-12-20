@@ -506,6 +506,198 @@ await test('签到：接口报登录凭证错误（failed + signIn）', async ()
   }
 });
 
+await test('console：业务错误带 code（410105）', async () => {
+  mockFetch({
+    'points/loginBonus': jsonResponse({
+      code: 410105,
+      message: '您当前版本无法参加此活动，请更新成最新版本',
+      success: false,
+    }),
+  });
+  try {
+    const r = await dumate.consoleRequest(
+      'POST',
+      '/api/dumate/points/loginBonus',
+      dumate.parseCookieString('bce-sessionid=code'),
+      {},
+    ).then((ok) => ({ ok }), (e) => ({ err: e }));
+    assert(r.err && r.err.code === 410105, '业务错误应带上游 code');
+    assert(r.err.noRetry === true, '业务错误不应重试');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('签到：PC 端 410105 降级网页端领 200', async () => {
+  const calls = mockFetch({
+    'console.bce.baidu.com/api/dumate/points/loginBonusInfo': jsonResponse({
+      code: 0,
+      result: { hasIssued: false, totalPoints: '100' },
+    }),
+    'dumate.baidu.com/api/dumate/points/loginBonusInfo': [
+      jsonResponse({ code: 0, result: { hasIssued: false, totalPoints: '100' } }),
+      jsonResponse({ code: 0, result: { hasIssued: true, totalPoints: '300', totalTimes: 12 } }),
+    ],
+    'console.bce.baidu.com/api/dumate/points/loginBonus': jsonResponse({
+      code: 410105,
+      message: '您当前版本无法参加此活动，请更新成最新版本',
+      success: false,
+      result: false,
+    }),
+    'dumate.baidu.com/api/dumate/points/loginBonus': jsonResponse({ code: 0, result: {} }),
+  });
+  try {
+    const r = await dumate.checkin(dumate.parseCookieString('bce-sessionid=dual; BDUSS=bd'));
+    eq(r.outcome, 'claimed');
+    eq(r.delta, 200);
+    assert(r.message.includes('+200'), '消息应带网页端到账积分');
+    assert(r.message.includes('网页端'), '消息应注明网页端');
+    assert(r.message.includes('PC 端补领 300 受限'), '消息应注明 PC 端受限');
+    assert(r.message.includes('当前版本无法参加此活动'), '消息应带 PC 端错误原文');
+    const post = calls.find(
+      (c) => c.url.includes('dumate.baidu.com/api/dumate/points/loginBonus') && c.init.method === 'POST',
+    );
+    assert(post, '应实际 POST 网页端 loginBonus');
+    const h = post.init.headers;
+    assert(!('dumate-version' in h), '网页端不应带 dumate-version 头');
+    eq(h['X-Dumate-Client-Type'], 'web');
+    eq(h.Origin, 'https://dumate.baidu.com');
+    eq(h.Referer, 'https://dumate.baidu.com/app');
+    assert(h.Cookie.includes('bce-sessionid=dual') && h.Cookie.includes('BDUSS=bd'), '网页端应带 baidu 域 Cookie');
+    const body = JSON.parse(post.init.body);
+    const rc = body && body.riskContext;
+    assert(rc, '网页端签到 body 应带 riskContext');
+    eq(rc.app, 'universe');
+    eq(rc.js_env, 'h5');
+    eq(rc.ver, '');
+    assert(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rc.c), 'riskContext.c 应是 uuid');
+    assert(String(rc.ua).includes('Chrome'), 'riskContext.ua 应是浏览器 UA');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('签到：PC 端 410105 且网页端已签（done）', async () => {
+  const calls = mockFetch({
+    'console.bce.baidu.com/api/dumate/points/loginBonusInfo': jsonResponse({
+      code: 0,
+      result: { hasIssued: false },
+    }),
+    'console.bce.baidu.com/api/dumate/points/loginBonus': jsonResponse({
+      code: 410105,
+      message: '您当前版本无法参加此活动，请更新成最新版本',
+      success: false,
+    }),
+    'dumate.baidu.com/api/dumate/points/loginBonusInfo': jsonResponse({
+      code: 0,
+      result: { hasIssued: true, totalTimes: 5 },
+    }),
+  });
+  try {
+    const r = await dumate.checkin(dumate.parseCookieString('bce-sessionid=dual-done'));
+    eq(r.outcome, 'done');
+    assert(r.message.includes('网页端已签'), '消息应注明网页端已签');
+    assert(r.message.includes('PC 端补领 300 受限'), '消息应注明 PC 端受限');
+    assert(
+      !calls.some((c) => c.init && c.init.method === 'POST' && c.url.includes('dumate.baidu.com')),
+      '网页端已签不应再 POST',
+    );
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('签到：网页端 POST 未到账报 inactive 不谎报', async () => {
+  mockFetch({
+    'console.bce.baidu.com/api/dumate/points/loginBonusInfo': jsonResponse({
+      code: 0,
+      result: { hasIssued: false, totalPoints: '100' },
+    }),
+    'dumate.baidu.com/api/dumate/points/loginBonusInfo': jsonResponse({
+      code: 0,
+      result: { hasIssued: false, totalPoints: '100' },
+    }),
+    'console.bce.baidu.com/api/dumate/points/loginBonus': jsonResponse({
+      code: 410105,
+      message: '您当前版本无法参加此活动，请更新成最新版本',
+      success: false,
+    }),
+    'dumate.baidu.com/api/dumate/points/loginBonus': jsonResponse({ code: 0, result: {} }),
+  });
+  try {
+    const r = await dumate.checkin(dumate.parseCookieString('bce-sessionid=dual-inactive'));
+    eq(r.outcome, 'inactive');
+    assert(r.message.includes('尚未到账'), '应说明未到账');
+    assert(!r.message.includes('签到成功'), '未到账不能报成功');
+    assert(r.message.includes('PC 端补领 300 受限'), '应说明 PC 端受限');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('签到：PC 端 410105 且网页端 401 判登录失效', async () => {
+  mockFetch({
+    'console.bce.baidu.com/api/dumate/points/loginBonusInfo': jsonResponse({
+      code: 0,
+      result: { hasIssued: false },
+    }),
+    'console.bce.baidu.com/api/dumate/points/loginBonus': jsonResponse({
+      code: 410105,
+      message: '您当前版本无法参加此活动，请更新成最新版本',
+      success: false,
+    }),
+    'dumate.baidu.com/api/dumate/points/loginBonusInfo': jsonResponse(
+      { code: 10001, message: '登录已经过期' },
+      401,
+    ),
+  });
+  try {
+    const r = await dumate.checkin(dumate.parseCookieString('bce-sessionid=dual-401')).then(
+      (ok) => ({ ok }),
+      (e) => ({ err: e }),
+    );
+    assert(r.err && r.err.signIn === 'expired', '网页端 401 应抛 signIn 错误');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('签到：PC 410105 且网页端业务错误给出合并提示', async () => {
+  mockFetch({
+    'console.bce.baidu.com/api/dumate/points/loginBonusInfo': jsonResponse({
+      code: 0,
+      result: { hasIssued: false },
+    }),
+    'dumate.baidu.com/api/dumate/points/loginBonusInfo': jsonResponse({
+      code: 0,
+      result: { hasIssued: false },
+    }),
+    'console.bce.baidu.com/api/dumate/points/loginBonus': jsonResponse({
+      code: 410105,
+      message: '您当前版本无法参加此活动，请更新成最新版本',
+      success: false,
+    }),
+    'dumate.baidu.com/api/dumate/points/loginBonus': jsonResponse({
+      code: 50001,
+      message: '活动太火爆了',
+      success: false,
+    }),
+  });
+  try {
+    const r = await dumate.checkin(dumate.parseCookieString('bce-sessionid=dual-err')).then(
+      (ok) => ({ ok }),
+      (e) => ({ err: e }),
+    );
+    assert(r.err, '两端都失败应抛错');
+    assert(r.err.noRetry === true, '业务错误不应重试');
+    assert(r.err.message.includes('网页端签到失败'), '应注明网页端失败');
+    assert(r.err.message.includes('活动太火爆了'), '应带网页端错误原文');
+    assert(r.err.message.includes('PC 端补领 300 受限'), '应带 PC 端受限提示');
+  } finally {
+    restoreFetch();
+  }
+});
+
 // ── 对话与 401 自愈 ───────────────────────────────────────────
 
 await test('openChat：上游 400 不认 stream_options 时剥掉重试并记住', async () => {

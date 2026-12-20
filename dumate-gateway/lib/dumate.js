@@ -15,9 +15,17 @@
  *   POST dumate-svc.baidu.com/gateway/apis/v1/chat/completions  对话（OpenAI 兼容 SSE）
  */
 
+const { randomUUID } = require('crypto');
 const config = require('./config');
 
 const CONSOLE_BASE = 'https://console.bce.baidu.com';
+const WEB_BASE = 'https://dumate.baidu.com';
+// 网页端 H5 用浏览器 UA；故意不带 DuMate/<version>，否则会命中“当前版本无法参加活动”
+const WEB_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+// 网页端签到用的设备标识（H5 localStorage 同款格式）：进程内固定，riskContext.c 只放 uuid 部分
+const WEB_DEVICE_ID = '1|web.' + randomUUID();
+const WEB_DEVICE_UUID = WEB_DEVICE_ID.slice(6);
 const LOGIN_URL =
   'https://login.bce.baidu.com/?from=oa_dumate&redirect=https%3A%2F%2Fconsole.bce.baidu.com%2F';
 const GATEWAY_BASE = 'https://dumate-svc.baidu.com/gateway/apis/v1';
@@ -174,33 +182,12 @@ function isHtmlLoginPage(text) {
  * 关键点：全部 `redirect: "manual"`，绝不带凭据跟重定向；3xx 当登录失效而不是网络错误，
  * 否则「凭证过期」会被降级成冒烟 502。
  */
-async function consoleRequest(method, apiPath, cookies, body, opts) {
-  const list = normalizeCookies(cookies);
-  const isPost = method === 'POST';
-  const base = (opts && opts.base) || CONSOLE_BASE;
-  const host = new URL(base).hostname;
-  const headers = {
-    Cookie: isPost ? buildCookieHeader(list, host) : cookieHeader(list),
-    'User-Agent': UA,
-    Accept: 'application/json',
-    Referer: base + '/',
-  };
-  let payloadBody;
-  if (isPost) {
-    headers['Content-Type'] = 'application/json';
-    headers['X-Requested-With'] = 'XMLHttpRequest';
-    headers.Origin = base;
-    const csrf = extractCsrfToken(list, host);
-    if (csrf) headers.csrftoken = csrf;
-    payloadBody = JSON.stringify(body || {});
-  }
-  const res = await fetch(base + apiPath, {
-    method,
-    headers,
-    body: payloadBody,
-    redirect: 'manual',
-    signal: requestSignal(opts && opts.signal),
-  });
+
+/**
+ * 读 console/web 接口的 JSON 响应并归一结果。
+ * 3xx 与 401/403 判登录失效；业务错误带 code，供上层区分（例如签到 410105）。
+ */
+async function readApiResult(res) {
   if (res.status >= 300 && res.status < 400) throw signInError();
   const text = await res.text();
   let payload = null;
@@ -231,10 +218,87 @@ async function consoleRequest(method, apiPath, cookies, body, opts) {
     const err = new Error(`DuMate 接口错误：${raw || 'code=' + payload.code}`);
     // 业务错误说明域名是通的，换 host 没意义
     err.noRetry = true;
+    if (payload.code !== undefined) err.code = payload.code;
     if (/登录凭证|重新登录|login/i.test(raw)) err.signIn = 'expired';
     throw err;
   }
   return payload.result;
+}
+
+async function consoleRequest(method, apiPath, cookies, body, opts) {
+  const list = normalizeCookies(cookies);
+  const isPost = method === 'POST';
+  const base = (opts && opts.base) || CONSOLE_BASE;
+  const host = new URL(base).hostname;
+  const headers = {
+    Cookie: isPost ? buildCookieHeader(list, host) : cookieHeader(list),
+    'User-Agent': UA,
+    Accept: 'application/json',
+    Referer: base + '/',
+  };
+  let payloadBody;
+  if (isPost) {
+    headers['Content-Type'] = 'application/json';
+    headers['X-Requested-With'] = 'XMLHttpRequest';
+    headers.Origin = base;
+    const csrf = extractCsrfToken(list, host);
+    if (csrf) headers.csrftoken = csrf;
+    payloadBody = JSON.stringify(body || {});
+  }
+  const res = await fetch(base + apiPath, {
+    method,
+    headers,
+    body: payloadBody,
+    redirect: 'manual',
+    signal: requestSignal(opts && opts.signal),
+  });
+  return readApiResult(res);
+}
+
+/**
+ * 网页/移动端接口请求（dumate.baidu.com）。
+ *
+ * 双端签到规则下网页端可领 200 积分，请求头照 H5 浏览器端（只有 X-Dumate-Client-Type，
+ * 不发 dumate-version）；POST 签到 body 要带 riskContext，照 H5 前端同构。
+ */
+function webRiskContext() {
+  return {
+    app: 'universe',
+    js_env: 'h5',
+    jt: '',
+    z: '',
+    oz: '',
+    ver: '',
+    ua: WEB_UA,
+    c: WEB_DEVICE_UUID,
+  };
+}
+
+async function webRequest(method, apiPath, cookies, body, opts) {
+  const list = normalizeCookies(cookies);
+  const isPost = method === 'POST';
+  const host = new URL(WEB_BASE).hostname;
+  const headers = {
+    Cookie: buildCookieHeader(list, host),
+    'User-Agent': WEB_UA,
+    Accept: 'application/json',
+    Referer: WEB_BASE + '/app',
+    'X-Dumate-Client-Type': 'web',
+  };
+  let payloadBody;
+  if (isPost) {
+    headers['Content-Type'] = 'application/json';
+    headers.Origin = WEB_BASE;
+    payloadBody = JSON.stringify(body || {});
+  }
+  const res = await fetch(WEB_BASE + apiPath, {
+    method,
+    headers,
+    body: payloadBody,
+    redirect: 'manual',
+    signal: requestSignal(opts && opts.signal),
+  });
+  return readApiResult(res);
 }
 
 // ── gateway token（单飞缓存）──────────────────────────────────
@@ -380,8 +444,18 @@ async function fetchPoints(cookies, opts) {
   };
 }
 
+const CHECKIN_BLOCKED_CODE = 410105;
+
+function isCheckinBlocked(e) {
+  if (e && Number(e.code) === CHECKIN_BLOCKED_CODE) return true;
+  return !!(e && /当前版本无法参加此活动/.test(String(e.message || '')));
+}
+
 /**
  * 每日签到，语义照 magpie 逐条移植。
+ *
+ * 2026-12-20 起官方改成双端规则：PC 端直接签到 500；先在网页/移动端签到领 200，再到 PC 端补领 300。
+ * 当前 console PC 端会回 410105（版本校验），此时降级走 dumate.baidu.com 网页端领 200。
  *
  * 返回 outcome:
  *   done     今日已签过
@@ -404,27 +478,84 @@ async function checkin(cookies, opts) {
     };
   }
   const beforePoints = parseFloat((before && before.totalPoints) || '0') || 0;
-  await consoleRequest('POST', '/api/dumate/points/loginBonus', cookies, {}, { signal });
-  let after = null;
+  let pcBlocked = null;
   try {
-    after = await consoleRequest('GET', '/api/dumate/points/loginBonusInfo', cookies, undefined, { signal });
+    await consoleRequest('POST', '/api/dumate/points/loginBonus', cookies, {}, { signal });
   } catch (e) {
-    after = null;
+    if (!isCheckinBlocked(e)) throw e;
+    pcBlocked = e;
   }
-  if (after && after.hasIssued === true) {
+  if (!pcBlocked) {
+    let after = null;
+    try {
+      after = await consoleRequest('GET', '/api/dumate/points/loginBonusInfo', cookies, undefined, { signal });
+    } catch (e) {
+      after = null;
+    }
+    if (after && after.hasIssued === true) {
+      const delta = Math.max(
+        0,
+        Math.round((parseFloat(after.totalPoints || '0') || 0) - beforePoints),
+      );
+      return {
+        outcome: 'claimed',
+        delta,
+        message: `签到成功${delta ? ` +${delta} 积分` : ''}（累计 ${after.totalTimes || '?'} 天）`,
+      };
+    }
+    return {
+      outcome: 'inactive',
+      message: '签到请求已提交，但今日积分尚未到账（可能延迟，稍后自动重试）',
+    };
+  }
+
+  // PC 端被版本校验挡住：走网页端领 200，PC 端补领 300 暂不可用
+  const pcLimit = 'PC 端补领 300 受限：您当前版本无法参加此活动，请更新成最新版本';
+  let webBefore = null;
+  try {
+    webBefore = await webRequest('GET', '/api/dumate/points/loginBonusInfo', cookies, undefined, { signal });
+  } catch (e) {
+    if (e && e.signIn === 'expired') throw e;
+  }
+  if (webBefore && webBefore.hasIssued === true) {
+    return {
+      outcome: 'done',
+      message: `今日已签到（网页端已签，累计 ${webBefore.totalTimes || '?'} 天）；${pcLimit}`,
+    };
+  }
+  const webBeforePoints = parseFloat((webBefore && webBefore.totalPoints) || '0') || 0;
+  try {
+    await webRequest('POST', '/api/dumate/points/loginBonus', cookies, { riskContext: webRiskContext() }, { signal });
+  } catch (e) {
+    if (e && e.signIn === 'expired') throw e;
+    if (e && e.noRetry === true) {
+      const combined = new Error(`网页端签到失败（${e.message || '业务错误'}）；${pcLimit}`);
+      combined.noRetry = true;
+      if (e.code !== undefined) combined.code = e.code;
+      throw combined;
+    }
+    throw e;
+  }
+  let webAfter = null;
+  try {
+    webAfter = await webRequest('GET', '/api/dumate/points/loginBonusInfo', cookies, undefined, { signal });
+  } catch (e) {
+    webAfter = null;
+  }
+  if (webAfter && webAfter.hasIssued === true) {
     const delta = Math.max(
       0,
-      Math.round((parseFloat(after.totalPoints || '0') || 0) - beforePoints),
+      Math.round((parseFloat(webAfter.totalPoints || '0') || 0) - webBeforePoints),
     );
     return {
       outcome: 'claimed',
       delta,
-      message: `签到成功${delta ? ` +${delta} 积分` : ''}（累计 ${after.totalTimes || '?'} 天）`,
+      message: `签到成功${delta ? ` +${delta} 积分` : ''}（网页端，累计 ${webAfter.totalTimes || '?'} 天）；${pcLimit}`,
     };
   }
   return {
     outcome: 'inactive',
-    message: '签到请求已提交，但今日积分尚未到账（可能延迟，稍后自动重试）',
+    message: `网页端签到请求已提交，但今日积分尚未到账（可能延迟，稍后自动重试）；${pcLimit}`,
   };
 }
 
@@ -670,6 +801,7 @@ async function openChat(cookies, bodyText, onLine, opts) {
 
 module.exports = {
   CONSOLE_BASE,
+  WEB_BASE,
   LOGIN_URL,
   GATEWAY_BASE,
   CHAT_URL,
@@ -686,6 +818,7 @@ module.exports = {
   cookieHeader,
   extractCsrfToken,
   consoleRequest,
+  webRequest,
   gatewayToken,
   clearToken,
   fetchUserInfo,
