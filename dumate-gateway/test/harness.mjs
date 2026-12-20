@@ -236,8 +236,23 @@ await test('models：/v1/models 载荷含 context_length / max_output_tokens / t
   const glm = payload.find((m) => m.id === 'glm-5.3');
   eq(glm.name, 'glm-5.3');
   eq(glm.internal_id, 'glm-53', '暴露名对应真实上游 id 放 internal_id');
-  const same = payload.find((m) => m.id === 'kimi-k3');
-  eq(same.internal_id, 'kimi-k3', '无需映射的模型 internal_id 与原 id 相同');
+  const same = payload.find((m) => m.id === 'kimi-k3.1-pro');
+  eq(same.internal_id, 'kimi-k31', '无需映射的模型 internal_id 与原 id 相同');
+  eq(same.member_only, false, '普通模型 member_only 应为 false');
+  const memberIds = payload.filter((m) => m.member_only).map((m) => m.internal_id).sort();
+  eq(
+    memberIds,
+    [
+      'deepseek-v4-flash-0731',
+      'deepseek-v4-pro',
+      'deepseek-v41-flash',
+      'ernie-4.5-turbo-vl-32k',
+      'glm-53',
+      'glm-53-flash',
+      'kimi-k3',
+    ],
+    '7 个会员限制模型应标 member_only',
+  );
 });
 
 // ── SSE ───────────────────────────────────────────────────────
@@ -1076,6 +1091,7 @@ await test('页面：模型 tab 右侧有记录入口，内部有子 tab，runti
   assert(html.includes("tab === 'records'"), '页面应有记录 tab');
   assert(html.includes('积分账单') && html.includes('任务消耗'), '页内应有积分账单/任务消耗子 tab');
   assert(html.includes('按操作') && html.includes('按对话'), '任务消耗应有按操作/按对话子模式');
+  assert(html.includes('memberOnly') && html.includes('需会员'), '模型页应有需会员标记');
   assert(html.includes("invoke('ui.point_records'"), '页面应调用 ui.point_records');
   assert(main.includes("'ui.point_records': async"), 'runtime 应注册 ui.point_records');
 });
@@ -1529,6 +1545,35 @@ await test('网关集成：429 只冷却账号的当前模型，其他模型仍�
     assert(blocked.text.includes('其他模型不受影响'), '冷却提示应说明其他模型不受影响');
     const otherModel = await httpPost(18937, JSON.stringify({ model: 'qwen38-flash', messages: [] }), 'test-key');
     eq(otherModel.status, 200, '同账号其他模型应继续可用');
+  } finally {
+    await gateway.stop();
+    restoreFetch();
+  }
+});
+
+await test('网关集成：403 model_access_denied 给会员提示且不标账号失效', async () => {
+  await seedAccount();
+  mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'chat/completions': {
+      ok: false,
+      status: 403,
+      headers: { get: () => 'application/json' },
+      text: async () => JSON.stringify({
+        error: { code: 'model_access_denied', message: 'model_access_denied. 无权访问', type: 'invalid_request_error' },
+      }),
+      body: null,
+    },
+  });
+  try {
+    await gateway.start(18937);
+    const r = await httpPost(18937, JSON.stringify({ model: 'deepseek-v4.1-flash', messages: [] }), 'test-key');
+    eq(r.status, 403);
+    assert(r.text.includes('会员'), '403 无权限应提示会员或换模型');
+    assert(r.text.includes('model_access_denied'), '应保留上游错误码');
+    const stored = accountsLib.listAll()[0];
+    eq(stored.valid, 'ok', '403 模型无权限不应标登录失效');
+    eq(stored.modelCooldowns && stored.modelCooldowns['deepseek-v41-flash'], undefined, '不应设模型冷却');
   } finally {
     await gateway.stop();
     restoreFetch();

@@ -30,6 +30,7 @@
 - 账号 Cookie 存在宿主 `host.secrets` 插件隔离加密区；首次升级自动迁移旧 `accounts.json`，普通文件只保存账号元数据；新增账号上限 100 个，每账号凭据值受宿主 64 KiB 限制
 - 上游首字节超时默认 300 秒，可在设置页配置 1–900 秒；收到响应头后不限制长回答
 - 积分刷新只更新余额与刷新时间（页面显示「积分刷新于 HH:MM:SS」）；不做本地消耗估算，积分变化与消耗明细看「记录」tab（官方网页端接口）
+- 模型清单中 7 个模型标 `memberOnly`（2026-12-20 免费档 live `/gateway/apis/v1/models` 实测 42 个、静态 24 个缺 7 个：`deepseek-v4-flash-0731`、`deepseek-v4-pro`、`deepseek-v41-flash`、`glm-53`、`glm-53-flash`、`ernie-4.5-turbo-vl-32k`、`kimi-k3`）；`/v1/models` 透出 `member_only`，页面模型 tab 显示「需会员」；调用时遇 `403 model_access_denied` 明确提示需会员或换模型，不标账号失效、不冷却，并继续换号重试。其余 17 个免费档可用（实测 glm-5、doubao、dm-auto、kimi-k31、qwen 均 200）
 - 默认透传 `stream_options.include_usage`：上游回 usage，宿主才能显示 `↑in ↓out` 与首字/均速；上游 400 报不认这个字段时自动剥掉重试并记住，之后直接不带（此时统计为 0，不做伪造）
 - 上游非 2xx（不只 429）都会在请求日志记录脱敏后的错误码/摘要，429 另带 `Retry-After`、请求 ID 与账号尾号；不记录完整响应体或凭据
 - 积分只算搭子池（`product=dumate`）且 `status=active` 的包：`status=used` 的历史包与其它产品池（如 comate）不计入余额。其它产品池余额在账号页单独展示，不参与「积分优先」排序

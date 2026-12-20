@@ -142,6 +142,24 @@
   .record-points.neg { color: var(--aiverse-error, #d2453d); }
   .record-points.free { color: var(--aiverse-on-surface-variant, #7a7a84); }
   .record-pager { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 8px 12px 2px; }
+  .btn.sm { padding: 6px 9px; font-size: .74em; border-radius: 8px; }
+  .points-card .card-h { padding: 7px 12px 0; }
+  .points-card .card-b { padding: 0 0 2px; }
+  .points-card .row { padding: 4px 12px 6px; }
+  .points-card .t { font-size: .88em; }
+  .points-card .s { margin-top: 1px; font-size: .72em; }
+  .records-main .card-h { padding: 7px 12px 2px; }
+  .records-main .card-b { padding: 0 0 6px; }
+  .records-main .pad { padding: 2px 12px 4px; }
+  .records-main .aicode-segmented { height: 30px; }
+  .records-main .record-filters { gap: 5px; padding: 1px 12px 3px; }
+  .records-main .select { min-height: 32px; font-size: .76em; }
+  .records-main .row { padding: 6px 12px; gap: 8px; }
+  .records-main .t { font-size: .88em; }
+  .records-main .s { margin-top: 1px; font-size: .7em; }
+  .records-main .hint { padding: 1px 12px 5px; font-size: .72em; }
+  .records-main .record-points { font-size: .8em; }
+  .records-main .record-pager { padding: 5px 12px 0; gap: 8px; }
   .aicode-switch { transform: scale(.86); transform-origin: right center; }
 
   #toast {
@@ -192,7 +210,7 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="card points-card">
       <div class="card-h"><span class="grow">积分</span><button class="btn sm" :disabled="pointsBusy" @click="refreshAllPoints()">{{ pointsBusy ? '刷新中…' : '刷新全部' }}</button></div>
       <div class="card-b">
         <div class="row tight">
@@ -276,7 +294,7 @@
     <div class="card">
       <div class="card-h"><span class="grow">模型清单（{{ models.length }}）</span><span class="url">{{ state.modelsAsOf || '' }}</span></div>
       <div class="card-b">
-        <div class="hint" style="padding-top:6px">渠道声明值，不代表账号一定有调用权限；调用失败按上游错误透传。</div>
+        <div class="hint" style="padding-top:6px">渠道声明值，不代表账号一定有调用权限；调用失败按上游错误透传。标「需会员」的模型（deepseek 系 3 个、glm-5.3 系 2 个、ernie-4.5-vl、kimi-k3）在非会员账号上会返回 403 无权限。</div>
         <div v-if="!models.length" class="empty">模型清单未加载</div>
         <div v-for="m in models" :key="m.id" class="row">
           <div class="grow">
@@ -287,6 +305,7 @@
               <span v-if="m.toolCall" class="pill">工具</span>
               <span v-if="m.reasoning" class="pill">推理</span>
               <span v-if="m.vision" class="pill">识图</span>
+              <span v-if="m.memberOnly" class="pill warn">需会员</span>
             </div>
           </div>
         </div>
@@ -294,17 +313,17 @@
     </div>
   </main>
 
-  <main v-show="tab === 'records'">
+  <main v-show="tab === 'records'" class="records-main">
     <div class="card">
       <div class="card-h">
         <span class="grow">积分记录</span>
         <button class="btn sm" :disabled="recordsBusy" @click="loadRecords(false)">{{ recordsBusy ? '加载中…' : '刷新' }}</button>
       </div>
       <div class="card-b">
-        <div class="pad" style="padding:2px 12px 8px">
+        <div class="pad" style="padding:2px 12px 4px">
           <aicode-segmented :model-value="recordKind" :options="recordKinds" @update:model-value="changeRecordKind"></aicode-segmented>
         </div>
-        <div class="pad" v-if="recordKind === 'usage'" style="padding:0 12px 8px">
+        <div class="pad" v-if="recordKind === 'usage'" style="padding:0 12px 4px">
           <aicode-segmented :model-value="recordUsageMode" :options="usageModeOptions" @update:model-value="changeUsageMode"></aicode-segmented>
         </div>
         <div class="record-filters">

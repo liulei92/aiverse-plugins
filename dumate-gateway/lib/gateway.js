@@ -215,7 +215,8 @@ function modelPayload() {
     supports_tools: m.toolCall,
     supports_vision: m.vision,
     supports_reasoning: m.reasoning,
-    capabilities: { tools: m.toolCall, vision: m.vision, reasoning: m.reasoning },
+    member_only: m.memberOnly === true,
+    capabilities: { tools: m.toolCall, vision: m.vision, reasoning: m.reasoning, member_only: m.memberOnly === true },
   }));
 }
 
@@ -438,11 +439,16 @@ async function handleChat(req, res, rawBody) {
       }
 
       if (result.status < 200 || result.status >= 300) {
+        const denied =
+          result.status === 403 &&
+          /model_access_denied/i.test(String(result.upstreamError || result.errorText || ''));
         lastError = {
           status: result.status,
           // 优先脱敏摘要：errorText 是上游原文，可能带请求 ID 与凭据片段
           upstreamError: result.upstreamError || '',
-          message: result.upstreamError || result.errorText || `DuMate 返回 HTTP ${result.status}`,
+          message: denied
+            ? '当前账号没有该模型权限（403 model_access_denied），非会员账号可能不可用；请换用其他模型或登录会员账号'
+            : result.upstreamError || result.errorText || `DuMate 返回 HTTP ${result.status}`,
         };
         // 冷却与能不能换号无关：单账号也要避免立刻被再次选中
         if (result.status === 429) await modelCooldown(account.uid, model, rateLimitCooldownMs(result));

@@ -74,7 +74,7 @@ python3 scripts/validate_index.py
 
 - 登录会话无法本地续期，过期只能重新登录；
 - 同一个登录 WebView 里多账号会互相挤下线，被挤的会标红；
-- 上游接口或客户端版本变化可能导致失效，插件直接透传上游错误，不做伪造；
+- 非会员账号缺 7 个模型权限（deepseek 系 3 个、glm-5.3 系 2 个、ernie-4.5-vl、kimi-k3）：在模型列表标 `member_only`、页面显示「需会员」，调用返回 403 时提示需要会员或换模型；不标账号失效。
 - 不做本地积分消耗估算；积分变化与消耗明细看配置页「记录」tab（来自官方网页端只读接口 `points/records/charge` 与 `points/records/usage` / `usageByQuery`）；页面只展示积分最近刷新时间。
 
 协议核心移植自 [R227BOUT/magpie-dumate](https://github.com/R227BOUT/magpie-dumate)（MIT），许可与来源声明见 [`dumate-gateway/LICENSE`](dumate-gateway/LICENSE)。
