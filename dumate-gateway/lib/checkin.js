@@ -12,8 +12,6 @@
 
 const accounts = require('./accounts');
 const dumate = require('./dumate');
-const pointsUsage = require('./points');
-const calllog = require('./logs');
 const accountLock = require('./account-lock');
 
 const CHECKIN_BUDGET_MS = 25 * 1000;
@@ -81,9 +79,9 @@ async function refreshPoints(account) {
     const points = await dumate.fetchPoints(current.cookies, {
       signal: AbortSignal.timeout(CHECKIN_BUDGET_MS),
     });
-    const usageEvent = await accounts.update((list) => {
+    await accounts.update((list) => {
       const target = accounts.find(list, current.uid);
-      if (!target) return null;
+      if (!target) return;
       target.credit = points.credit;
       target.creditText = `剩余 ${points.credit}（已用 ${points.used}/${points.total}）`;
       target.creditAt = Date.now();
@@ -93,9 +91,7 @@ async function refreshPoints(account) {
       target.valid = 'ok';
       target.checkedAt = Date.now();
       target.invalidAt = 0;
-      return pointsUsage.applySnapshot(target, points);
     });
-    if (usageEvent) calllog.push(usageEvent);
     return points;
   });
 }

@@ -530,6 +530,39 @@ const handlers = {
 
   'ui.points': async (args) => handlers['tools.points'](args),
 
+  'ui.point_records': async (args) => {
+    const uid = String((args && args.uid) || '');
+    const kind = String((args && args.kind) || 'billing');
+    const account = accounts.find(accounts.listAll(), uid);
+    if (!account) throw new Error('账号不存在');
+    if (!Array.isArray(account.cookies) || !account.cookies.length) throw new Error('账号缺少凭据，请重新登录');
+    const page = Math.max(1, parseInt(args && args.page, 10) || 1);
+    const limit = Math.min(50, Math.max(1, parseInt(args && args.limit, 10) || 20));
+    const startAt = parseInt(args && args.startAt, 10) || 0;
+    const endAt = parseInt(args && args.endAt, 10) || 0;
+    try {
+      if (kind === 'usage') {
+        const mode = String((args && args.mode) || 'operation');
+        if (mode === 'query') {
+          return await dumate.fetchPointUsage(account.cookies, { startAt, endAt, page, limit });
+        }
+        return await dumate.fetchPointUsageOps(account.cookies, { startAt, endAt, page, limit });
+      }
+      return await dumate.fetchPointBills(account.cookies, {
+        startAt,
+        endAt,
+        page,
+        limit,
+        changeType: args && args.changeType,
+      });
+    } catch (e) {
+      if (e && e.signIn === 'expired') {
+        await accounts.update((current) => accounts.markInvalid(current, account.uid));
+      }
+      throw e;
+    }
+  },
+
   'ui.toggle_account': async (args) => {
     const uid = String((args && args.uid) || '');
     const enabled = !(args && args.enabled === false);

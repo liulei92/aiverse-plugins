@@ -129,6 +129,19 @@
   .aicode-button-compact { min-height: 28px; }
   .aicode-info-row { padding: 9px 13px; font-size: calc(13px * var(--aicode-font-scale)); }
   .aicode-segmented { height: 34px; border-radius: var(--aicode-radius-sm); }
+  .select {
+    min-height: 36px; padding: 0 8px; border: 1px solid var(--aicode-outline, var(--aiverse-subtle-border, #e6e6ee));
+    border-radius: var(--aicode-radius-sm, 8px); background: var(--aiverse-card-surface, #fff);
+    color: inherit; font-family: inherit; font-size: .8em; box-sizing: border-box;
+  }
+  .record-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 2px 12px 4px; }
+  .record-filters .select { width: 100%; min-width: 0; }
+  .record-filters .record-account { grid-column: 1 / -1; }
+  .record-points { flex: none; font-size: .84em; font-weight: 600; white-space: nowrap; }
+  .record-points.pos { color: var(--aiverse-success, #1f8a4c); }
+  .record-points.neg { color: var(--aiverse-error, #d2453d); }
+  .record-points.free { color: var(--aiverse-on-surface-variant, #7a7a84); }
+  .record-pager { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 8px 12px 2px; }
   .aicode-switch { transform: scale(.86); transform-origin: right center; }
 
   #toast {
@@ -208,7 +221,7 @@
                 {{ activeModelCooldowns(a).length }} 个模型冷却中
               </button>
             </div>
-            <div v-if="a.consumedSince" class="s">自 {{ time(a.consumedSince).slice(0, 5) }} 起累计减少 {{ a.consumed }} 积分（刷新快照估算）</div>
+            <div v-if="a.creditAt" class="s">积分刷新于 {{ time(a.creditAt) }}</div>
             <div v-if="poolNote(a)" class="s" style="opacity:.72">{{ poolNote(a) }}</div>
           </div>
           <div class="actions">
@@ -279,6 +292,47 @@
         </div>
       </div>
     </div>
+  </main>
+
+  <main v-show="tab === 'records'">
+    <div class="card">
+      <div class="card-h">
+        <span class="grow">积分记录</span>
+        <button class="btn sm" :disabled="recordsBusy" @click="loadRecords(false)">{{ recordsBusy ? '加载中…' : '刷新' }}</button>
+      </div>
+      <div class="card-b">
+        <div class="pad" style="padding:2px 12px 8px">
+          <aicode-segmented :model-value="recordKind" :options="recordKinds" @update:model-value="changeRecordKind"></aicode-segmented>
+        </div>
+        <div class="pad" v-if="recordKind === 'usage'" style="padding:0 12px 8px">
+          <aicode-segmented :model-value="recordUsageMode" :options="usageModeOptions" @update:model-value="changeUsageMode"></aicode-segmented>
+        </div>
+        <div class="record-filters">
+          <select class="select record-account" v-model="recordUid" @change="loadRecords(true)">
+            <option v-for="a in accounts" :key="a.uid" :value="a.uid">{{ a.name || ('账号 ' + a.uidSuffix) }}</option>
+          </select>
+          <input class="select" type="date" v-model="recordStart" @change="loadRecords(true)">
+          <input class="select" type="date" v-model="recordEnd" @change="loadRecords(true)">
+        </div>
+        <div class="hint" v-if="recordKind === 'usage' && recordConsumed !== null">区间消耗 {{ formatPts(recordConsumed) }} 积分 · 共 {{ recordTotal }} 条</div>
+        <div class="hint" v-else>共 {{ recordTotal }} 条</div>
+        <div v-if="recordsError" class="hint" style="color:var(--aiverse-error,#d2453d)">{{ recordsError }}</div>
+        <div v-if="!recordsBusy && !recordViews.length && !recordsError" class="empty">暂无记录</div>
+        <div v-for="r in recordViews" :key="r.key" class="row">
+          <div class="grow">
+            <div class="t">{{ r.title }}</div>
+            <div class="s">{{ r.note }}</div>
+          </div>
+          <div class="record-points" :class="r.cls">{{ r.pointsText }}</div>
+        </div>
+        <div class="record-pager" v-if="recordTotal > recordLimit">
+          <button class="btn sm" :disabled="recordsBusy || recordPage <= 1" @click="changeRecordPage(-1)">上一页</button>
+          <span class="s">第 {{ recordPage }} / {{ recordPages }} 页</span>
+          <button class="btn sm" :disabled="recordsBusy || recordPage >= recordPages" @click="changeRecordPage(1)">下一页</button>
+        </div>
+      </div>
+    </div>
+    <div class="hint">数据来自官方网页端「积分账单 / 任务消耗」接口，按账号查询；每页 {{ recordLimit }} 条。</div>
   </main>
 
   <main v-show="tab === 'settings'">
@@ -367,6 +421,7 @@
   <div id="tabbar">
     <button :class="{ on: tab === 'accounts' }" @click="tab = 'accounts'">账号</button>
     <button :class="{ on: tab === 'models' }" @click="tab = 'models'; loadModels()">模型</button>
+    <button :class="{ on: tab === 'records' }" @click="openRecords()">记录</button>
     <button :class="{ on: tab === 'settings' }" @click="tab = 'settings'">设置</button>
     <button :class="{ on: tab === 'logs' }" @click="tab = 'logs'; loadLogs()">日志</button>
   </div>
@@ -422,6 +477,27 @@ createApp({
       { value: 'system', label: '系统' },
       { value: 'request', label: '请求' },
     ];
+    const recordKind = ref('billing');
+    const recordKinds = [
+      { value: 'billing', label: '积分账单' },
+      { value: 'usage', label: '任务消耗' },
+    ];
+    const recordUsageMode = ref('operation');
+    const usageModeOptions = [
+      { value: 'operation', label: '按操作' },
+      { value: 'query', label: '按对话' },
+    ];
+    const recordUid = ref('');
+    let recordRequestSeq = 0;
+    const recordStart = ref('');
+    const recordEnd = ref('');
+    const recordPage = ref(1);
+    const recordLimit = 20;
+    const recordList = ref([]);
+    const recordTotal = ref(0);
+    const recordConsumed = ref(null);
+    const recordsBusy = ref(false);
+    const recordsError = ref('');
     const strategy = ref('credit');
     const portText = ref('8937');
     const rateLimitCooldownText = ref('10');
@@ -514,6 +590,170 @@ createApp({
       const d = new Date(Number(ts) || Date.now());
       const p = (x) => String(x).padStart(2, '0');
       return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+    }
+
+    const BILL_LABELS = {
+      order_plan_pro: '订阅个人版Pro',
+      order_plan_max: '订阅个人版Max',
+      order_plan_team: '订阅团队版',
+      order_plan_point: '积分增量包',
+      redeem_plan: '会员兑换',
+      plan_experience: '体验会员',
+      free_grant: '免费发放',
+      reward: '活动积分',
+      member_growth: '会员-成长计划',
+      point_clear: '到期清零',
+      invite_bonus: '邀请有礼',
+      newbie_task: '新手引导',
+      copy_income: '复制收益',
+      deduct_refund: '预扣积分退回',
+    };
+
+    function pad2(n) {
+      return String(n).padStart(2, '0');
+    }
+
+    function dateInput(d) {
+      return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+    }
+
+    function secDateTime(sec) {
+      const n = Number(sec);
+      if (!Number.isFinite(n) || n <= 0) return '-';
+      const d = new Date(n * 1000);
+      return dateInput(d) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+    }
+
+    function formatPts(value) {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return '0';
+      return Number.isInteger(n)
+        ? n.toLocaleString()
+        : n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function pointText(value) {
+      const n = Number(value) || 0;
+      return (n > 0 ? '+' : '') + formatPts(n);
+    }
+
+    function billView(item, index) {
+      const points = Number(item.pointsChange) || 0;
+      const title = BILL_LABELS[item.changeType] || item.changeType || '积分变动';
+      const note = secDateTime(item.createdAt) + (item.expiredAt ? ' · 失效 ' + secDateTime(item.expiredAt) : '');
+      return {
+        key: 'b' + index + '-' + item.createdAt,
+        title,
+        note,
+        pointsText: pointText(item.pointsChange),
+        cls: points > 0 ? 'pos' : (points < 0 ? 'neg' : ''),
+      };
+    }
+
+    function usageView(item, index) {
+      const points = Number(item.pointsChange) || 0;
+      const expected = Number(item.expectedPointsChange) || 0;
+      const free = points === 0 && expected !== 0;
+      const title = recordUsageMode.value === 'operation'
+        ? (item.operationName || (item.skillAPICode ? '技能使用' : '模型调用'))
+        : (item.query || item.sessionName || '未命名对话');
+      return {
+        key: 'u' + index + '-' + item.createdAt,
+        title,
+        note: secDateTime(item.createdAt),
+        pointsText: free ? '限免(-' + formatPts(Math.abs(expected)) + ')' : pointText(item.pointsChange),
+        cls: free ? 'free' : (points > 0 ? 'pos' : (points < 0 ? 'neg' : '')),
+      };
+    }
+
+    const recordViews = computed(() => recordList.value.map(recordKind.value === 'usage' ? usageView : billView));
+    const recordPages = computed(() => Math.max(1, Math.ceil((Number(recordTotal.value) || 0) / recordLimit)));
+
+    function initRecordFilters() {
+      if (!recordStart.value || !recordEnd.value) {
+        const end = new Date();
+        const start = new Date(end.getTime() - 6 * 86400000);
+        recordStart.value = dateInput(start);
+        recordEnd.value = dateInput(end);
+      }
+      if (!recordUid.value || !accounts.value.some((a) => a.uid === recordUid.value)) {
+        recordUid.value = accounts.value.length ? accounts.value[0].uid : '';
+      }
+    }
+
+    function recordRange() {
+      const start = new Date(recordStart.value + 'T00:00:00');
+      const end = new Date(recordEnd.value + 'T23:59:59');
+      if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) return null;
+      if (start.getTime() > end.getTime()) return null;
+      return { startAt: Math.floor(start.getTime() / 1000), endAt: Math.floor(end.getTime() / 1000) };
+    }
+
+    async function loadRecords(resetPage) {
+      const seq = ++recordRequestSeq;
+      if (!recordUid.value) {
+        recordList.value = [];
+        recordTotal.value = 0;
+        recordConsumed.value = null;
+        recordsError.value = '暂无账号，请先添加账号';
+        recordsBusy.value = false;
+        return;
+      }
+      const range = recordRange();
+      if (!range) {
+        recordsError.value = '日期范围无效';
+        recordsBusy.value = false;
+        return;
+      }
+      if (resetPage) recordPage.value = 1;
+      recordsBusy.value = true;
+      recordsError.value = '';
+      try {
+        const r = await invoke('ui.point_records', {
+          uid: recordUid.value,
+          kind: recordKind.value,
+          mode: recordKind.value === 'usage' ? recordUsageMode.value : undefined,
+          startAt: range.startAt,
+          endAt: range.endAt,
+          page: recordPage.value,
+          limit: recordLimit,
+        });
+        if (seq !== recordRequestSeq) return;
+        recordList.value = Array.isArray(r.list) ? r.list : [];
+        recordTotal.value = Number(r.totalCount) || 0;
+        recordConsumed.value = recordKind.value === 'usage' ? (r.consumedPoints != null ? r.consumedPoints : '0.00') : null;
+      } catch (e) {
+        if (seq !== recordRequestSeq) return;
+        recordsError.value = e.message || '记录读取失败';
+        recordList.value = [];
+        recordTotal.value = 0;
+        recordConsumed.value = null;
+      } finally {
+        if (seq === recordRequestSeq) recordsBusy.value = false;
+      }
+    }
+
+    async function openRecords() {
+      tab.value = 'records';
+      initRecordFilters();
+      await loadRecords(true);
+    }
+
+    function changeRecordKind(value) {
+      recordKind.value = value;
+      loadRecords(true);
+    }
+
+    function changeUsageMode(value) {
+      recordUsageMode.value = value;
+      loadRecords(true);
+    }
+
+    function changeRecordPage(delta) {
+      const next = recordPage.value + delta;
+      if (next < 1 || next > recordPages.value) return;
+      recordPage.value = next;
+      loadRecords(false);
     }
 
     async function refreshState() {
@@ -829,10 +1069,6 @@ createApp({
     }
 
     function callText(c) {
-      if (c.kind === 'points') {
-        const range = c.from === null || c.from === undefined ? '建立余额基线' : `${c.from} → ${c.to}`;
-        return `账号${c.account || '-'} 积分刷新 ${range} · 本次净减少 ${c.delta} · 窗口起点 ${time(c.sinceAt).slice(0, 5)} · ${c.packs} 个包`;
-      }
       const parts = [
         c.model || '-',
         '账号' + (c.account || '-'),
@@ -861,7 +1097,7 @@ createApp({
       try {
         const r = await invoke('ui.logs');
         logs.value = r.logs || [];
-        calls.value = r.calls || [];
+        calls.value = (r.calls || []).filter((c) => c.kind !== 'points');
       } catch (e) {
         toast(e.message || '日志读取失败');
       }
@@ -908,6 +1144,8 @@ createApp({
 
     return {
       tab, state, accounts, models, logs, calls, logTab, logTabs, strategy, portText, rateLimitCooldownText, firstByteTimeoutText, lanAccess, autoCheckin, pasteOpen, cookieText,
+      recordKind, recordKinds, recordUsageMode, usageModeOptions, recordUid, recordStart, recordEnd, recordPage, recordLimit, recordTotal, recordConsumed, recordsBusy, recordsError, recordViews, recordPages, formatPts,
+      openRecords, loadRecords, changeRecordKind, changeUsageMode, changeRecordPage,
       loginBusy, loginHint, checkinBusy, removeOpen, orderSheetOpen, orderIndex, moving,
       strategyOptions, totalCredit, checkedInToday, removeName, baseUrlText, runningText,
       fmt, time, ago, sessionText, poolNote, callText, callClass, activeModelCooldowns, cooldownRemaining, cooldownOpenUid, toggleCooldowns, resetModelCooldown, start, stop, toggleKey, copyKey, copyUrl, webLogin, pasteLogin, toggle, checkinOne, checkinAll,

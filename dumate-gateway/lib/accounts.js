@@ -8,6 +8,8 @@ const store = require('./store');
 
 const MAX_ACCOUNTS = 100;
 const FILE_VERSION = 2;
+// 1.0.24 的积分快照估算字段，1.0.27 已移除；读入时删除，下次落盘自然清掉
+const SNAPSHOT_FIELDS = ['consumed', 'consumedSince', 'lastCredit', 'packCount', 'lastPackSignature', 'lastExpiringAt', 'lastExpiringPoints'];
 let cache = null;
 let loadError = '';
 let loadPromise = null;
@@ -35,6 +37,13 @@ function normalizeList(value) {
     seen.add(uid);
   }
   return value;
+}
+
+function stripSnapshotFields(account) {
+  if (account && typeof account === 'object') {
+    for (const key of SNAPSHOT_FIELDS) delete account[key];
+  }
+  return account;
 }
 
 function secretKey(uid, version) {
@@ -79,7 +88,7 @@ async function migrateLegacy(parsed) {
       await store.set(key, text);
       const verified = await store.get(key);
       if (verified !== text) throw new Error(`账号 ${String(account.uid).slice(-4)} 凭据读回核验失败`);
-      const metadata = Object.assign({}, account, { credentialRef: version });
+      const metadata = Object.assign({}, stripSnapshotFields(account), { credentialRef: version });
       delete metadata.cookies;
       migrated.push(metadata);
     }
@@ -90,7 +99,7 @@ async function migrateLegacy(parsed) {
     }
     throw error;
   }
-  cache = legacy.map((account, index) => Object.assign({}, account, { credentialRef: migrated[index].credentialRef }));
+  cache = legacy.map((account, index) => Object.assign({}, stripSnapshotFields(account), { credentialRef: migrated[index].credentialRef }));
   loadError = '';
 }
 
@@ -119,7 +128,7 @@ async function loadOnce() {
       if (!rawCookies) throw new Error(`账号 ${String(account.uid).slice(-4)} 的凭据缺失`);
       const cookies = JSON.parse(rawCookies);
       if (!Array.isArray(cookies)) throw new Error(`账号 ${String(account.uid).slice(-4)} 的凭据格式损坏`);
-      hydrated.push(Object.assign({}, account, { cookies }));
+      hydrated.push(Object.assign({}, stripSnapshotFields(account), { cookies }));
     }
     cache = hydrated;
     loadError = '';
@@ -278,13 +287,6 @@ function makeAccount(info) {
     credit: null,
     creditText: '',
     creditAt: 0,
-    consumed: 0,
-    consumedSince: 0,
-    lastCredit: null,
-    packCount: 0,
-    lastPackSignature: null,
-    lastExpiringAt: null,
-    lastExpiringPoints: null,
     addedAt: Date.now(),
     lastLoginAt: Date.now(),
     invalidAt: 0,
@@ -302,8 +304,6 @@ function publicView(account) {
     credit: value.credit,
     creditText: value.creditText || '',
     creditAt: value.creditAt || 0,
-    consumed: Number(value.consumed) || 0,
-    consumedSince: Number(value.consumedSince) || 0,
     otherPools: value.otherPools && typeof value.otherPools === 'object' ? value.otherPools : {},
     futurePoints: Number(value.futurePoints) || 0,
     lastCheckinDate: value.lastCheckinDate || '',

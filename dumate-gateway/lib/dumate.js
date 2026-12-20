@@ -444,8 +444,108 @@ async function fetchPoints(cookies, opts) {
   };
 }
 
-const CHECKIN_BLOCKED_CODE = 410105;
+function recordQuery(params) {
+  const qs = new URLSearchParams();
+  for (const key of ['page', 'limit', 'startAt', 'endAt', 'changeType', 'packageType']) {
+    if (params[key] !== undefined && params[key] !== null && params[key] !== '') qs.set(key, String(params[key]));
+  }
+  const text = qs.toString();
+  return text ? '?' + text : '';
+}
 
+function recordUnix(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+/**
+ * 积分账单（积分变化记录）：GET dumate.baidu.com/api/dumate/points/records/charge。
+ * startAt/endAt 为 Unix 秒；只回传页面用得到的字段。
+ */
+async function fetchPointBills(cookies, opts) {
+  const o = opts || {};
+  const result = await webRequest(
+    'GET',
+    '/api/dumate/points/records/charge' + recordQuery(o),
+    cookies,
+    undefined,
+    { signal: o.signal },
+  );
+  const list = Array.isArray(result && result.list) ? result.list : [];
+  return {
+    totalCount: Number(result && result.totalCount) || 0,
+    list: list.map((item) => ({
+      changeType: String((item && item.changeType) || ''),
+      createdAt: recordUnix(item && item.createdAt),
+      expiredAt: recordUnix(item && item.expiredAt),
+      pointsChange: String(item && item.pointsChange != null ? item.pointsChange : '0'),
+    })),
+  };
+}
+
+/**
+ * 消耗明细（按对话/请求）：GET dumate.baidu.com/api/dumate/points/records/usageByQuery。
+ * startAt/endAt 为 Unix 秒；只回传页面用得到的字段。
+ */
+async function fetchPointUsage(cookies, opts) {
+  const o = opts || {};
+  const result = await webRequest(
+    'GET',
+    '/api/dumate/points/records/usageByQuery' + recordQuery(o),
+    cookies,
+    undefined,
+    { signal: o.signal },
+  );
+  const list = Array.isArray(result && result.list) ? result.list : [];
+  return {
+    totalCount: Number(result && result.totalCount) || 0,
+    consumedPoints: String(result && result.consumedPoints != null ? result.consumedPoints : '0.00'),
+    list: list.map((item) => ({
+      createdAt: recordUnix(item && item.createdAt),
+      sessionId: String((item && item.sessionId) || ''),
+      sessionName: String((item && item.sessionName) || ''),
+      requestId: String((item && item.requestId) || ''),
+      query: String((item && item.query) || '').slice(0, 200),
+      pointsChange: String(item && item.pointsChange != null ? item.pointsChange : '0'),
+      expectedPointsChange: String(
+        item && (item.expectedPoints != null ? item.expectedPoints : item.expectedPointsChange) != null
+          ? (item.expectedPoints != null ? item.expectedPoints : item.expectedPointsChange)
+          : '0',
+      ),
+      reason: String((item && item.reason) || ''),
+    })),
+  };
+}
+
+/**
+ * 消耗明细（按操作）：GET dumate.baidu.com/api/dumate/points/records/usage。
+ * 官方标注为完整消耗清单；startAt/endAt 为 Unix 秒。
+ */
+async function fetchPointUsageOps(cookies, opts) {
+  const o = opts || {};
+  const result = await webRequest(
+    'GET',
+    '/api/dumate/points/records/usage' + recordQuery(o),
+    cookies,
+    undefined,
+    { signal: o.signal },
+  );
+  const list = Array.isArray(result && result.list) ? result.list : [];
+  return {
+    totalCount: Number(result && result.totalCount) || 0,
+    consumedPoints: String(result && result.consumedPoints != null ? result.consumedPoints : '0.00'),
+    list: list.map((item) => ({
+      createdAt: recordUnix(item && item.createdAt),
+      operationName: String((item && item.operationName) || ''),
+      skillAPICode: String((item && item.skillAPICode) || ''),
+      conversationName: String((item && item.conversationName) || ''),
+      requestId: String((item && item.requestId) || ''),
+      pointsChange: String(item && item.pointsChange != null ? item.pointsChange : '0'),
+    })),
+  };
+}
+
+const CHECKIN_BLOCKED_CODE = 410105;
 function isCheckinBlocked(e) {
   if (e && Number(e.code) === CHECKIN_BLOCKED_CODE) return true;
   return !!(e && /当前版本无法参加此活动/.test(String(e.message || '')));
@@ -823,6 +923,9 @@ module.exports = {
   clearToken,
   fetchUserInfo,
   fetchPoints,
+  fetchPointBills,
+  fetchPointUsage,
+  fetchPointUsageOps,
   checkin,
   normalizeReasoningBody,
   prepareChatBody,

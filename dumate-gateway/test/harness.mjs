@@ -963,6 +963,123 @@ await test('页面：账号操作抽屉可复制登录凭证', () => {
   assert(main.includes("'ui.copy_credentials': async"), 'runtime 应注册 ui.copy_credentials');
 });
 
+await test('积分记录：账单与消耗明细接口参数与字段映射', async () => {
+  const calls = mockFetch({
+    'dumate.baidu.com/api/dumate/points/records/charge': jsonResponse({
+      code: 0,
+      result: {
+        totalCount: 1,
+        list: [{ changeType: 'free_grant', createdAt: 1797728676, expiredAt: 1800000000, pointsChange: '+500', secret: 'drop' }],
+      },
+    }),
+    'dumate.baidu.com/api/dumate/points/records/usageByQuery': jsonResponse({
+      code: 0,
+      result: {
+        totalCount: 1,
+        consumedPoints: '12.50',
+        list: [
+          {
+            sessionId: 's1',
+            sessionName: '会话',
+            requestId: 'r1',
+            query: '你好',
+            createdAt: 1797728676,
+            points: '12.50',
+            pointsChange: '-12.50',
+            expectedPoints: '0',
+            reason: 'chat',
+          },
+        ],
+      },
+    }),
+    'dumate.baidu.com/api/dumate/points/records/usage': jsonResponse({
+      code: 0,
+      result: {
+        totalCount: 1,
+        consumedPoints: '3.00',
+        list: [
+          {
+            createdAt: 1797728676,
+            operationName: '模型调用',
+            skillAPICode: '',
+            conversationName: '会话',
+            requestId: 'r2',
+            pointsChange: '-3.00',
+          },
+        ],
+      },
+    }),
+  });
+  try {
+    const cookies = dumate.parseCookieString('bce-sessionid=rec; BDUSS=bd');
+    const bills = await dumate.fetchPointBills(cookies, {
+      startAt: 1797000000,
+      endAt: 1798000000,
+      page: 2,
+      limit: 20,
+    });
+    eq(bills.totalCount, 1);
+    eq(bills.list[0].changeType, 'free_grant');
+    eq(bills.list[0].createdAt, 1797728676);
+    eq(bills.list[0].expiredAt, 1800000000);
+    eq(bills.list[0].pointsChange, '+500');
+    assert(!('secret' in bills.list[0]), '账单只回传页面用得到的字段');
+    const billUrl = calls[0].url;
+    assert(
+      billUrl.includes('page=2') &&
+        billUrl.includes('limit=20') &&
+        billUrl.includes('startAt=1797000000') &&
+        billUrl.includes('endAt=1798000000'),
+      '账单请求应带分页与时间范围',
+    );
+    const usage = await dumate.fetchPointUsage(cookies, {
+      startAt: 1797000000,
+      endAt: 1798000000,
+      page: 1,
+      limit: 50,
+    });
+    eq(usage.totalCount, 1);
+    eq(usage.consumedPoints, '12.50');
+    eq(usage.list[0].pointsChange, '-12.50');
+    eq(usage.list[0].expectedPointsChange, '0');
+    eq(usage.list[0].query, '你好');
+    const usageCall = calls.find((c) => c.url.includes('usageByQuery'));
+    assert(usageCall && usageCall.url.includes('limit=50'), '消耗明细请求应带参数');
+    const ops = await dumate.fetchPointUsageOps(cookies, {
+      startAt: 1797000000,
+      endAt: 1798000000,
+      page: 1,
+      limit: 20,
+    });
+    eq(ops.totalCount, 1);
+    eq(ops.consumedPoints, '3.00');
+    eq(ops.list[0].operationName, '模型调用');
+    eq(ops.list[0].pointsChange, '-3.00');
+    const opsCall = calls.find(
+      (c) =>
+        c.url.includes('points/records/usage?') &&
+        c.url.includes('page=1') &&
+        c.url.includes('limit=20') &&
+        c.url.includes('startAt=1797000000') &&
+        c.url.includes('endAt=1798000000'),
+    );
+    assert(opsCall, '按操作消耗应走 records/usage 接口');
+  } finally {
+    restoreFetch();
+  }
+});
+
+await test('页面：模型 tab 右侧有记录入口，内部有子 tab，runtime 注册 ui.point_records', () => {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const html = fs.readFileSync(path.join(root, 'pages/config.html'), 'utf8');
+  const main = fs.readFileSync(path.join(root, 'dist/main.js'), 'utf8');
+  assert(html.includes("tab === 'records'"), '页面应有记录 tab');
+  assert(html.includes('积分账单') && html.includes('任务消耗'), '页内应有积分账单/任务消耗子 tab');
+  assert(html.includes('按操作') && html.includes('按对话'), '任务消耗应有按操作/按对话子模式');
+  assert(html.includes("invoke('ui.point_records'"), '页面应调用 ui.point_records');
+  assert(main.includes("'ui.point_records': async"), 'runtime 应注册 ui.point_records');
+});
+
 await test('批量预算：超预算的账号标 skipped 而不是拖超时', async () => {
   let ran = 0;
   const items = [{ uid: 'a' }, { uid: 'b' }, { uid: 'c' }];
@@ -1371,35 +1488,6 @@ await test('积分 FIFO：排队期间删除账号后不再请求上游', async 
     eq(calls.length, 0);
   } finally {
     release();
-    restoreFetch();
-  }
-});
-
-await test('积分窗口：刷新余额下降只累计窗口净减少并写结构化日志', async () => {
-  await calllog.clear();
-  await seedAccount();
-  const expires = Math.floor(Date.now() / 1000) + 3600;
-  mockFetch({
-    quota_overview: [10, 15].map((used) => jsonResponse({ code: 0, result: {
-      subscription: [{ product: 'dumate', status: 'active', totalPoints: '100', usedPoints: String(used), expireDate: expires }],
-      incremental: [],
-    } })),
-    loginBonusInfo: jsonResponse({ code: 0, result: { hasIssued: true } }),
-  });
-  try {
-    await checkinLib.refreshPoints(accountsLib.listAll()[0]);
-    await checkinLib.refreshPoints(accountsLib.listAll()[0]);
-    const current = accountsLib.listAll()[0];
-    eq(current.credit, 85, '调度余额维持原始语义');
-    eq(current.consumed, 5);
-    assert(current.consumedSince > 0, '首次刷新建立窗口起点');
-    eq(accountsLib.publicView(current).consumed, 5);
-    const entries = calllog.list().filter((entry) => entry.kind === 'points');
-    eq(entries.length, 2);
-    eq(entries[0].delta, 0);
-    eq(entries[1].delta, 5);
-  } finally {
-    await calllog.clear();
     restoreFetch();
   }
 });
