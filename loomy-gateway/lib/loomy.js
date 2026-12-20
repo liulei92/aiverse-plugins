@@ -568,8 +568,13 @@ function catalogEntry(entry) {
   const split = splitRateSuffix((entry && (entry.name || entry.display_name)) || id);
   const context = toNum(entry && (entry.context_window || entry.context_length));
   const output = toNum(entry && (entry.max_tokens || entry.max_output_tokens));
-  const { inputs, added, type } = modalitiesOf(entry);
+  const { inputs, outputs, added, type } = modalitiesOf(entry);
   const takes = [...new Set([...(inputs || []), ...(added || [])])];
+  // 视频模型也可能行里没带 type，只写了 output_modalities: ["video"]，两个信号哪个说了都算；
+  // 视频本网关不转发，拉目录时就滤掉。
+  const makes = Array.isArray(outputs) ? outputs : [];
+  const video = type === 'video' || makes.includes('video');
+  const image = type === 'image' || (makes.includes('image') && !makes.includes('text'));
   return {
     id,
     name: split.name || id,
@@ -580,7 +585,7 @@ function catalogEntry(entry) {
     reasoning: caps.reasoning === true,
     // 能力位与模态列表取并：上游扁平的 input_modalities 会把能读图的 qwen-3.8-max 标成纯文本
     vision: caps.vision === true || takes.includes('image'),
-    modelType: type === 'image' ? 'image' : type === 'video' ? 'video' : '',
+    modelType: video ? 'video' : image ? 'image' : '',
   };
 }
 

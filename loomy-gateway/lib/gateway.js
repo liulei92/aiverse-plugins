@@ -384,6 +384,19 @@ async function openUpstream(account, bodyText, signal) {
   return { upstream: null, bodyText: text, errorText: '降级重试次数用尽' };
 }
 
+/**
+ * 解析模型 id；实时目录还没拉过（进程刚起、宿主先发对话）时先拉一次再解析——
+ * 带日期后缀的新 id（如 deepseek-v4.1-flash-1214）只在实时目录里有，静态表里没有，
+ * 不补这一下拉就会在冷启动窗口里把正在用的模型拒成 400。目录已有就不重拉。
+ */
+async function resolveModelWithWarmup(id) {
+  const first = models.resolve(id);
+  if (first) return first;
+  if (models.liveInfo()) return null;
+  await refreshCatalog().catch(() => null);
+  return models.resolve(id);
+}
+
 function sendRaw(res, status, contentType, body) {
   if (res.destroyed || res.writableEnded) return;
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(String(body), 'utf8');
@@ -510,14 +523,16 @@ async function handleChat(req, res, rawBody) {
   }
 
   const requested = stripOwnerSuffix(payload.model);
-  const entry = models.resolve(requested);
+  const entry = await resolveModelWithWarmup(requested);
   if (!entry) {
     const names = models
       .current()
       .entries.slice(0, 5)
       .map((m) => m.id)
       .join('、');
-    return sendError(res, 400, `未知模型：${requested || '(空)'}。可用：${names}`, 'invalid_request_error');
+    const message = `模型 ${requested || '(空)'} 不在 Loomy 当前目录里（可能刚被下线或改名），请重新拉取模型列表并改选；可用：${names || '(空)'}`;
+    logs.pushCall({ model: requested || '(空)', stream: payload.stream === true, status: 400, ms: 0, error: message });
+    return sendError(res, 400, message, 'invalid_request_error');
   }
   if (entry.modelType === 'image') {
     return sendError(
@@ -1012,8 +1027,16 @@ async function handleImages(req, res, rawBody) {
     return sendError(res, 400, '请求体不是合法 JSON', 'invalid_request_error');
   }
   const model = String(payload.model || '').trim();
-  if (!models.resolve(model)) {
-    return sendError(res, 400, `未知模型：${model}。可用图像模型：doubao-seedream-5-lite / qwen-image-3.0-pro / Hy-Image-3.5-preview`, 'invalid_request_error');
+  const imageEntry = await resolveModelWithWarmup(model);
+  if (!imageEntry) {
+    const names = models
+      .current()
+      .entries.filter((m) => m.modelType === 'image')
+      .map((m) => m.id)
+      .join(' / ');
+    const message = `模型 ${model} 不在 Loomy 当前目录里（可能刚被下线或改名），请重新拉取模型列表并改选；可用图像模型：${names || '(空)'}`;
+    logs.pushCall({ model, stream: false, status: 400, ms: 0, error: message });
+    return sendError(res, 400, message, 'invalid_request_error');
   }
   const candidates = accounts.listAllCache().filter((a) => a.session && a.enabled !== false && a.valid !== 'invalid');
   let account = pickAccount(new Set(), model, true);

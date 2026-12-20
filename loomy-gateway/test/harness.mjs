@@ -1044,16 +1044,80 @@ await test('对话：上游不认 max_completion_tokens 时降级成 max_tokens 
   }
 });
 
+await test('目录条目：没 type 但 output_modalities 含 video 也算视频，拉目录时滤掉', async () => {
+  const e = loomy.catalogEntry({ id: 'seedance-2-0', name: 'Seedance 2.0', output_modalities: ['video'], capabilities: { input_modalities: ['text', 'image'] } });
+  eq(e.modelType, 'video', '只有 output_modalities 也认');
+  eq(e.vision, true, '模态取并：能读图照算识别图');
+  const e2 = loomy.catalogEntry({ id: 'doubao-seedream-5.5', name: 'Seedream 5.5', output_modalities: ['image'] });
+  eq(e2.modelType, 'image');
+  const e3 = loomy.catalogEntry({ id: 'GLM-5.3-Flash', type: 'chat', capabilities: { output_modalities: ['text'] } });
+  eq(e3.modelType, '', 'chat 不变');
+  mockFetch([
+    [
+      '/api/v1/models',
+      jsonResponse({
+        code: '000000',
+        data: [
+          { id: 'seedance-2-0', name: 'Seedance 2.0', output_modalities: ['video'] },
+          { id: 'GLM-5.3-Flash', type: 'chat', name: 'GLM' },
+        ],
+      }),
+    ],
+  ]);
+  try {
+    const entries = await loomy.fetchCatalog('session-video');
+    eq(entries.map((m) => m.id), ['GLM-5.3-Flash'], '视频条目不进目录');
+  } finally {
+    restoreFetch();
+  }
+});
+
 await test('对话：未知模型 400 并列出可用 id', async () => {
+  models.setLive([]);
   await accounts.saveAll([{ uid: 'u-chat', session: 'session-chat', name: '甲', valid: 'ok', enabled: true }]);
   try {
     await withChatGateway(async () => {
       const r = await request(18951, 'POST', '/v1/chat/completions', {}, JSON.stringify({ model: 'no-such-model', messages: [] }));
       eq(r.status, 400);
       assert(/DeepSeek-V4.1-Flash/.test(r.body.error.message), r.body.error.message);
+      assert(/不在 Loomy 当前目录里/.test(r.body.error.message), '文案说清楚是目录里没有');
+      await calllog.flush();
+      const row = readJsonl().filter((x) => x.kind === 'call').pop();
+      eq(row.status, 400, '未知模型也落一行请求日志');
+      eq(row.model, 'no-such-model');
+      assert(/不在 Loomy 当前目录里/.test(row.error), '日志带同一句文案');
     });
   } finally {
     restoreFetch();
+  }
+});
+
+await test('对话：冷启动目录未拉时，新 id 先拉一次目录再解析，不再 400', async () => {
+  models.__reset();
+  const calls = mockFetch([
+    [
+      '/api/v1/models',
+      jsonResponse({
+        code: '000000',
+        data: [
+          { id: 'deepseek-v4.1-flash-1214', name: 'deepseek-v4.1-flash-1214 (x2.0)', type: 'chat', capabilities: { function_calling: true, reasoning: true } },
+          { id: 'GLM-5.3-Flash', type: 'chat', name: 'GLM 5.3 Flash (x0.8)' },
+        ],
+      }),
+    ],
+    ['chat/completions', jsonResponse(COMPLETION)],
+  ]);
+  await accounts.saveAll([{ uid: 'u-warm', session: 'session-warm', name: '甲', valid: 'ok', enabled: true }]);
+  try {
+    await withChatGateway(async () => {
+      const r = await request(18951, 'POST', '/v1/chat/completions', {}, JSON.stringify({ model: 'deepseek-v4.1-flash-1214', messages: [{ role: 'user', content: 'hi' }] }));
+      eq(r.status, 200, '拉目录后能解析');
+      eq(calls.filter((c) => c.url.includes('/api/v1/models')).length, 1, '拉了一次目录');
+      eq(JSON.parse(calls[1].init.body).model, 'deepseek-v4.1-flash-1214');
+    });
+  } finally {
+    restoreFetch();
+    models.__reset();
   }
 });
 

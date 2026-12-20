@@ -224,7 +224,7 @@ python3 scripts/validate_index.py
 - `/v1/chat/completions` 支持非流式、SSE、工具调用透传、思考档折叠与旧版 DeepSeek 图片格式适配；
 - `/v1/images/generations` 仅转发 `model` / `prompt` / `n` / `size`，返回上游图片 URL；`/v1/images/edits` 固定 404。
 - 请求体超上游 3 MiB 上限时按 413 `request_too_large` 报（带实际字节数与厂商原话），不拿同一份 body 换号重跑；
-- 实时目录读到后，静态表里目录没点名的 id 不再给出（Loomy 对已下线的 id 不报错，而是拿另一个模型回答）；
+- 实时目录读到后，静态表里目录没点名的 id 不再给出（Loomy 对已下线的 id 不报错，而是拿另一个模型回答）；请求已下线的 id 会报 400「不在 Loomy 当前目录里」并写进 `calls.jsonl`；目录还没拉过的冷启动窗口会先拉一次目录再解析，不误拒新 id（如 `deepseek-v4.1-flash-1214`）；
 - 请求日志落盘：页面内存环 200 条，同时追加写进数据目录的 `calls.jsonl`（模型、账号尾号、状态码、耗时、首字、积分与 token 消耗，不含 session 与回复正文），超 256 KB 裁到尾部 1000 行，插件重载后回填历史；
 
 上手：
@@ -237,7 +237,7 @@ python3 scripts/validate_index.py
 
 - session 无续期接口，失效后需重新登录；
 - 积分只显示在插件页，不进入宿主提供商用量面板；
-- 不支持 `/images/edits`；不转发视频（上游已接 Loomy 的 `/videos`，本插件未实现）；
+- 不支持 `/images/edits`；不转发视频（上游已接 Loomy 的 `/videos`，本插件未实现，拉目录时按 `type` 或 `output_modalities` 含 video 滤掉）；
 - 账号域签名复现自 Loomy 客户端内置行为，来源与边界见 [`loomy-gateway/README.md`](loomy-gateway/README.md)。
 
 ## sv-parser（汲影）
