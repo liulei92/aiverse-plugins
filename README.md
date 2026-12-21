@@ -59,7 +59,7 @@ python3 scripts/validate_index.py
 - 凭据存于宿主 `host.secrets` 插件隔离加密区，首次升级自动迁移旧账号文件；新增账号上限 100 个，每账号凭据值不超过 64 KiB；
 - 首字节超时默认 300 秒，可在设置页配置 1–900 秒；页面显示积分最近刷新时间；
 - 网页登录取 Cookie，登录页不可用时用粘贴 Cookie 兜底，入库只保留四项关键 Cookie；
-- 每日签到与积分查询，按北京时间日去重，App 启动或聊天请求时自动触发；PC 端签到返回 410105 版本校验时自动降级网页端领 200，消息注明 PC 端补领 300 受限；
+- 每日签到与积分查询，按北京时间日去重，App 启动或聊天请求时自动触发；console 请求带桌面身份头（`dumate-version: 1.0.102` + `X-Dumate-Client-Type: desktop`），PC 端可直接领 500 / 网页端领过 200 后补领 300；`410105` 时降级网页端领 200 兜底；
 - 配置页「记录」tab（模型右侧）：积分账单 / 任务消耗两个子 tab，任务消耗支持按操作（默认，完整消耗）/ 按对话两种模式，按账号与日期范围查看官方网页端积分变化与消耗明细（分页 20 条）；
 - 局域网访问开关：开启后监听 `0.0.0.0`，账号页网关卡片上下两行显示本机 / 局域网地址并各自可复制；
 - 请求日志：模型、账号尾号、流式、状态码、耗时、首字、tokens、换号次数；不记请求体与回复正文，日志自动脱敏。
@@ -74,7 +74,7 @@ python3 scripts/validate_index.py
 
 - 登录会话无法本地续期，过期只能重新登录；
 - 同一个登录 WebView 里多账号会互相挤下线，被挤的会标红；
-- 非会员账号缺 7 个模型权限（deepseek 系 3 个、glm-5.3 系 2 个、ernie-4.5-vl、kimi-k3）：在模型列表标 `member_only`、页面显示「需会员」，调用返回 403 时提示需要会员或换模型；不标账号失效。
+- 模型权限按账号缓存（live `/gateway/apis/v1/models`，6h 刷新/7d 最长保留）：`/v1/models` 按权限过滤，调度只挑有权限的账号，403 `model_access_denied` 剔除该模型并提示换模型或会员；非会员缺 7 个模型（deepseek 系 3 个、glm-5.3 系 2 个、ernie-4.5-vl、kimi-k3），页面仍标「需会员」。
 - 不做本地积分消耗估算；积分变化与消耗明细看配置页「记录」tab（来自官方网页端只读接口 `points/records/charge` 与 `points/records/usage` / `usageByQuery`）；页面只展示积分最近刷新时间。
 
 协议核心移植自 [R227BOUT/magpie-dumate](https://github.com/R227BOUT/magpie-dumate)（MIT），许可与来源声明见 [`dumate-gateway/LICENSE`](dumate-gateway/LICENSE)。

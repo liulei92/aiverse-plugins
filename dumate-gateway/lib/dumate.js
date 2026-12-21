@@ -26,6 +26,13 @@ const WEB_UA =
 // 网页端签到用的设备标识（H5 localStorage 同款格式）：进程内固定，riskContext.c 只放 uuid 部分
 const WEB_DEVICE_ID = '1|web.' + randomUUID();
 const WEB_DEVICE_UUID = WEB_DEVICE_ID.slice(6);
+// 桌面客户端身份头：2026-12-20 起 console 签到接口校验版本，缺这两个头回 410105。
+// 可用环境变量 DUMATE_APP_VERSION 覆盖；设备 ID / Channel 可选，不伪造。
+const DESKTOP_APP_VERSION = String(process.env.DUMATE_APP_VERSION || '').trim() || '1.0.102';
+const DESKTOP_HEADERS = Object.freeze({
+  'dumate-version': DESKTOP_APP_VERSION,
+  'X-Dumate-Client-Type': 'desktop',
+});
 const LOGIN_URL =
   'https://login.bce.baidu.com/?from=oa_dumate&redirect=https%3A%2F%2Fconsole.bce.baidu.com%2F';
 const GATEWAY_BASE = 'https://dumate-svc.baidu.com/gateway/apis/v1';
@@ -235,6 +242,7 @@ async function consoleRequest(method, apiPath, cookies, body, opts) {
     'User-Agent': UA,
     Accept: 'application/json',
     Referer: base + '/',
+    ...DESKTOP_HEADERS,
   };
   let payloadBody;
   if (isPost) {
@@ -760,6 +768,43 @@ function completionToChunkLine(text) {
 }
 
 /**
+ * 当前账号的网关模型权限集：GET dumate-svc.baidu.com/gateway/apis/v1/models（Bearer gateway token）。
+ * 返回 id 列表；401/3xx 判登录失效，其余异常抛错由调用方回退。
+ */
+async function fetchLiveModelIds(cookies, opts) {
+  const list = normalizeCookies(cookies);
+  const cred = await gatewayToken(list);
+  const res = await fetch(GATEWAY_BASE + '/models', {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${cred.token}`,
+      'User-Agent': 'DumateApp/1.0.100.585',
+      'X-Dumate-Api-Protocol': 'openai',
+      'X-Dumate-Account-Id': seatIdOf(opts && opts.accountId),
+      'X-Dumate-Prd-Source': 'personal',
+      'X-Dumate-Client-Type': 'web',
+      Accept: 'application/json',
+    },
+    redirect: 'manual',
+    signal: requestSignal(opts && opts.signal),
+  });
+  if (res.status === 401 || (res.status >= 300 && res.status < 400)) throw signInError();
+  const text = await res.text();
+  let body = null;
+  try {
+    body = JSON.parse(text);
+  } catch (e) {
+    body = null;
+  }
+  if (!res.ok || !body || !Array.isArray(body.data)) {
+    const err = new Error(`模型目录接口异常（HTTP ${res.status}）`);
+    err.status = res.status;
+    throw err;
+  }
+  return body.data.map((row) => String((row && row.id) || '')).filter(Boolean);
+}
+
+/**
  * 发起一次对话请求。
  *
  * 401/3xx 先清 token 缓存重取一次；仍失败返回 status=401 交给网关换号。
@@ -926,6 +971,7 @@ module.exports = {
   fetchPointBills,
   fetchPointUsage,
   fetchPointUsageOps,
+  fetchLiveModelIds,
   checkin,
   normalizeReasoningBody,
   prepareChatBody,

@@ -19,6 +19,7 @@ const dumate = require('./dumate');
 const sse = require('./sse');
 const calllog = require('./logs');
 const accountLock = require('./account-lock');
+const modelPermissions = require('./model-permissions');
 const { MODELS, AS_OF, upstreamIdOf, displayNameOf } = require('./models');
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -108,6 +109,7 @@ function isPickable(account, now, model) {
   const cooldowns = account.modelCooldowns && typeof account.modelCooldowns === 'object' ? account.modelCooldowns : {};
   const modelCooldownUntil = model && Object.prototype.hasOwnProperty.call(cooldowns, model) ? Number(cooldowns[model]) : 0;
   if (modelCooldownUntil > now) return false;
+  if (model && !modelPermissions.allows(account.uid, model)) return false;
   return Array.isArray(account.cookies) && account.cookies.length > 0;
 }
 
@@ -199,7 +201,8 @@ async function markInvalid(uid) {
 // ── 路由：模型清单 ────────────────────────────────────────────
 
 function modelPayload() {
-  return MODELS.map((m) => ({
+  const visible = modelPermissions.visibleModels(MODELS, accounts.listAll());
+  return visible.map((m) => ({
     // id 用暴露名：宿主拿它去 models.dev 目录匹配上下文/能力；真实上游 id 放 internal_id。
     id: m.name || m.id,
     object: 'model',
@@ -324,6 +327,15 @@ async function handleChat(req, res, rawBody) {
     // 404 会被宿主当成「模型不存在」而从列表里剔掉，语义错。
     const serviceable = all.filter((a) => a.enabled !== false && a.valid !== 'invalid' && hasCookies(a));
     if (serviceable.length > 0) {
+      if (serviceable.every((a) => modelPermissions.hasData(a.uid) && !modelPermissions.allows(a.uid, model))) {
+        return sendError(
+          res,
+          403,
+          '当前账号没有该模型权限（model_access_denied），非会员账号可能不可用；请换用其他模型或登录会员账号',
+          'permission_error',
+          403,
+        );
+      }
       const until = nextCooldownAt(serviceable, model);
       if (until > 0) {
         const retryAfter = Math.max(1, Math.ceil((until - Date.now()) / 1000));
@@ -450,6 +462,7 @@ async function handleChat(req, res, rawBody) {
             ? '当前账号没有该模型权限（403 model_access_denied），非会员账号可能不可用；请换用其他模型或登录会员账号'
             : result.upstreamError || result.errorText || `DuMate 返回 HTTP ${result.status}`,
         };
+        if (denied) modelPermissions.dropModel(account.uid, model);
         // 冷却与能不能换号无关：单账号也要避免立刻被再次选中
         if (result.status === 429) await modelCooldown(account.uid, model, rateLimitCooldownMs(result));
         else if (result.status >= 500) await cooldown(account.uid, NETWORK_COOLDOWN_MS);
@@ -678,6 +691,7 @@ function start(port, lan) {
             : `网关已启动：http://127.0.0.1:${p}/v1`,
         );
         resolve({ port: p, host });
+        modelPermissions.refreshIfNeeded(accounts.listAll()).catch(() => {});
       });
     });
 

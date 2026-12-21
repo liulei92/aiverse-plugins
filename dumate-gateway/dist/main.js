@@ -16,6 +16,7 @@ const gateway = require('../lib/gateway');
 const dumate = require('../lib/dumate');
 const checkin = require('../lib/checkin');
 const calllog = require('../lib/logs');
+const modelPermissions = require('../lib/model-permissions');
 const { MODELS, AS_OF, displayNameOf, resolveModel } = require('../lib/models');
 
 // ── 宿主通道 ──────────────────────────────────────────────────
@@ -241,6 +242,7 @@ async function saveAccountFromCookies(cookies) {
     all.push(account);
     return { updated: false, name: account.name };
   });
+  modelPermissions.refreshIfNeeded(accounts.listAll()).catch(() => {});
   return {
     ok: true,
     updated: saved.updated,
@@ -248,9 +250,7 @@ async function saveAccountFromCookies(cookies) {
     name: saved.name,
     kicked: await probeOtherSessions(info.uid),
   };
-}
-
-// ── handlers ──────────────────────────────────────────────────
+}// ── handlers ──────────────────────────────────────────────────
 
 const handlers = {
   // ── 工具 ──
@@ -342,6 +342,7 @@ const handlers = {
   'hooks.app_started': async () => {
     try {
       const info = await ensureGateway();
+      modelPermissions.refreshIfNeeded(accounts.listAll()).catch(() => {});
       accounts.log('info', `app.started：${JSON.stringify(info)}`);
       if (config.read().autoCheckin !== false) {
         checkin.ensureDaily().catch((e) => accounts.log('warn', `自动签到失败：${e.message}`));
@@ -356,6 +357,7 @@ const handlers = {
   'hooks.request_started': async () => {
     try {
       const info = await ensureGateway();
+      modelPermissions.refreshIfNeeded(accounts.listAll()).catch(() => {});
       if (config.read().autoCheckin !== false) {
         checkin.ensureDaily().catch((e) => accounts.log('warn', `自动签到失败：${e.message}`));
       }

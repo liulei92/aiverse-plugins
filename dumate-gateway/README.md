@@ -30,7 +30,7 @@
 - 账号 Cookie 存在宿主 `host.secrets` 插件隔离加密区；首次升级自动迁移旧 `accounts.json`，普通文件只保存账号元数据；新增账号上限 100 个，每账号凭据值受宿主 64 KiB 限制
 - 上游首字节超时默认 300 秒，可在设置页配置 1–900 秒；收到响应头后不限制长回答
 - 积分刷新只更新余额与刷新时间（页面显示「积分刷新于 HH:MM:SS」）；不做本地消耗估算，积分变化与消耗明细看「记录」tab（官方网页端接口）
-- 模型清单中 7 个模型标 `memberOnly`（2026-12-20 免费档 live `/gateway/apis/v1/models` 实测 42 个、静态 24 个缺 7 个：`deepseek-v4-flash-0731`、`deepseek-v4-pro`、`deepseek-v41-flash`、`glm-53`、`glm-53-flash`、`ernie-4.5-turbo-vl-32k`、`kimi-k3`）；`/v1/models` 透出 `member_only`，页面模型 tab 显示「需会员」；调用时遇 `403 model_access_denied` 明确提示需会员或换模型，不标账号失效、不冷却，并继续换号重试。其余 17 个免费档可用（实测 glm-5、doubao、dm-auto、kimi-k31、qwen 均 200）
+- 模型权限按账号缓存：用网关 token 拉 live `GET /gateway/apis/v1/models`（`models.allowed.json`，6h 刷新 / 7d 最长保留，失败不拦）；`/v1/models` 按池内账号权限并集过滤（权限未知时返回完整清单）；调度只挑有权限的账号；遇 `403 model_access_denied` 从该账号缓存剔除模型并提示需会员或换模型，不标账号失效、不冷却；静态清单中 7 个会员限制模型另标 `memberOnly`（页面显示「需会员」）
 - 默认透传 `stream_options.include_usage`：上游回 usage，宿主才能显示 `↑in ↓out` 与首字/均速；上游 400 报不认这个字段时自动剥掉重试并记住，之后直接不带（此时统计为 0，不做伪造）
 - 上游非 2xx（不只 429）都会在请求日志记录脱敏后的错误码/摘要，429 另带 `Retry-After`、请求 ID 与账号尾号；不记录完整响应体或凭据
 - 积分只算搭子池（`product=dumate`）且 `status=active` 的包：`status=used` 的历史包与其它产品池（如 comate）不计入余额。其它产品池余额在账号页单独展示，不参与「积分优先」排序
@@ -38,7 +38,7 @@
 - token 接口主域（`console.bce.baidu.com`）网络错误或 5xx 时自动切 `dumate.baidu.com` / `www.dumate.cn`；登录失效与 4xx 不切换
 - 配置页「记录」tab（模型右侧）：页内顶部子 tab「积分账单 / 任务消耗」；任务消耗再分「按操作（`points/records/usage`，默认，完整消耗清单）/ 按对话（`points/records/usageByQuery`）」；账号切换 + 日期范围（默认最近 7 天）+ 分页 20 条；只读接口，不进请求日志
 - 配置页自己会更新：倒计时每秒走，冷却到期自动消失；页面重新可见（宿主 `ui.lifecycle` 推送，`visibilitychange` 兼容）时重拉账号、把**设置项还原成已保存的配置**（未保存的草稿不跨页面保留），并顺手刷一次积分（与手动刷新共用 5 分钟节流，避免反复切前后台打上游），不用手动刷新。只用事件驱动，不开定时轮询
-- 每日签到兼容官方双端规则（2026-12-20 起）：先走 PC 端 console 签到（成功一次拿 500）；PC 端回 `410105` 版本校验时自动降级到网页端 `dumate.baidu.com` 领 200，消息注明 PC 端补领 300 受限；网页端 401/登录失效才判账号失效
+- 每日签到：console 请求带桌面客户端身份头 `dumate-version: 1.0.102`（可用环境变量 `DUMATE_APP_VERSION` 覆盖）与 `X-Dumate-Client-Type: desktop`，PC 端直接领 500、网页端已领 200 后可补领 300；仍保留 `410105` 时降级网页端 `dumate.baidu.com` 领 200 的兜底；网页端 401/登录失效才判账号失效
 
 ## 测试
 
@@ -50,7 +50,7 @@ node test/smoke.mjs
 ```
 
 离线冒烟：Cookie 解析与域过滤、推理档位改写、模型清单映射与名称双向解析、SSE 翻译与聚合、token 单飞与备用 host、
-积分分池（搭子池 / 混合池 / 历史包）、签到多分支（含 PC 410105 降级网页端双端流程与请求头断言）、积分记录接口参数与字段映射、401 自愈、429 冷却时长与 `guard-retry-after-ms`、
+积分分池（搭子池 / 混合池 / 历史包）、签到多分支（含 PC 410105 降级网页端双端流程与请求头断言）、积分记录接口参数与字段映射、模型权限缓存与过滤、401 自愈、429 冷却时长与 `guard-retry-after-ms`、
 4xx 错误摘要脱敏落日志、网关流式/非流式集成。其余测试覆盖 secrets 迁移与事务、账号 FIFO，以及子进程 JSON-RPC / 真实监听 / provider 刷新与回滚。不联网、不消耗积分。
 
 ## 许可

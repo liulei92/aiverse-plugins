@@ -17,6 +17,7 @@ const accountsLib = require('../lib/accounts.js');
 const calllog = require('../lib/logs.js');
 const { MODELS, AS_OF, upstreamIdOf, displayNameOf } = require('../lib/models.js');
 const configLib = require('../lib/config.js');
+const modelPermissions = require('../lib/model-permissions.js');
 const store = require('../lib/store.js');
 store.attachMemory();
 await accountsLib.warm();
@@ -1975,8 +1976,65 @@ await test('网关集成：1 秒上游无响应 → 502 并冷却 60 秒', async
   }
 });
 
-// ── 汇总 ──────────────────────────────────────────────────────
+await test('console：桌面签到头齐全（dumate-version + X-Dumate-Client-Type: desktop）', async () => {
+  const calls = mockFetch({ loginBonusInfo: jsonResponse({ code: 0, result: { hasIssued: true } }) });
+  try {
+    await dumate.consoleRequest(
+      'GET',
+      '/api/dumate/points/loginBonusInfo',
+      dumate.parseCookieString('bce-sessionid=desk'),
+    );
+    const h = calls[0].init.headers;
+    eq(h['dumate-version'], '1.0.102');
+    eq(h['X-Dumate-Client-Type'], 'desktop');
+  } finally {
+    restoreFetch();
+  }
+});
 
+await test('模型权限：按 live /models 缓存过滤并剔除 403 模型', async () => {
+  modelPermissions.resetForTests();
+  try {
+    fs.unlinkSync(path.join(tmp, 'models.allowed.json'));
+  } catch (e) {}
+  await seedAccount();
+  const calls = mockFetch({
+    'token/get': jsonResponse({ code: 0, result: { token: 'tk-perm', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
+    'gateway/apis/v1/models': jsonResponse({
+      data: [{ id: 'kimi-k31' }, { id: 'qwen38-flash' }, { id: 'internal-x' }],
+    }),
+  });
+  try {
+    const accounts = accountsLib.listAll();
+    const results = await modelPermissions.refreshIfNeeded(accounts);
+    eq(results.length, 1);
+    eq(results[0].ok, true);
+    assert(modelPermissions.hasData(accounts[0].uid), '应写入权限缓存');
+    eq(modelPermissions.allows(accounts[0].uid, 'kimi-k31'), true);
+    eq(modelPermissions.allows(accounts[0].uid, 'deepseek-v41-flash'), false);
+    const liveCall = calls.find((c) => c.url.includes('gateway/apis/v1/models'));
+    assert(liveCall && liveCall.init.headers.Authorization === 'Bearer tk-perm', '应带 Bearer token');
+    eq(liveCall.init.headers['X-Dumate-Api-Protocol'], 'openai');
+    eq(liveCall.init.headers['X-Dumate-Account-Id'], accounts[0].uid);
+    const visible = modelPermissions.visibleModels(MODELS, accounts);
+    eq(visible.map((m) => m.id).sort(), ['kimi-k31', 'qwen38-flash']);
+    const payload = gateway.modelPayload();
+    eq(payload.length, 2, '/v1/models 应按权限过滤');
+    eq(payload.map((m) => m.internal_id).sort(), ['kimi-k31', 'qwen38-flash']);
+    const again = await modelPermissions.refreshIfNeeded(accounts);
+    eq(again.length, 0, '6h 内不应重复刷新');
+    eq(modelPermissions.dropModel(accounts[0].uid, 'kimi-k31'), true);
+    eq(modelPermissions.allows(accounts[0].uid, 'kimi-k31'), false);
+  } finally {
+    restoreFetch();
+    modelPermissions.resetForTests();
+    try {
+      fs.unlinkSync(path.join(tmp, 'models.allowed.json'));
+    } catch (e) {}
+  }
+});
+
+// ── 汇总 ──────────────────────────────────────────────────────
 fs.rmSync(tmp, { recursive: true, force: true });
 
 console.log(`\n${passed} passed, ${failed} failed`);
