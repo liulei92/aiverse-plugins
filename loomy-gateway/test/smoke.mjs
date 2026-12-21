@@ -148,9 +148,12 @@ async function main() {
   const health = await fetch('http://127.0.0.1:18949/health').then((r) => r.json()).catch(() => null);
   check(health && health.ok === true && health.port === 18949, '/health 真实监听新端口 18949');
 
+  // 拉上一个系统临时端口再占住它，不用固定 1895x：PRoot 与手机共用网络，
+  // 设备上别的进程可能已经占着那个固定端口（实际撞过 18950）
   const occupied = require('node:net').createServer();
-  await new Promise((resolve, reject) => occupied.once('error', reject).listen(18950, '127.0.0.1', resolve));
-  const failedReconfigure = await call('ui.invoke', 'ui.save_config', { port: 18950 });
+  await new Promise((resolve, reject) => occupied.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const busyPort = occupied.address().port;
+  const failedReconfigure = await call('ui.invoke', 'ui.save_config', { port: busyPort });
   check(!!failedReconfigure.error, '占用端口配置报错');
   const afterRollback = await call('ui.invoke', 'ui.state');
   check(afterRollback.result && afterRollback.result.port === 18949 && afterRollback.result.running, '启动失败后旧端口配置和监听恢复');

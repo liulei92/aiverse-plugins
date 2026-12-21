@@ -345,7 +345,7 @@ function firstByteError(guard) {
   );
 }
 
-async function openUpstream(account, bodyText, signal) {
+async function openUpstream(account, bodyText, signal, reqHeaders) {
   let text = bodyText;
   const budget = config.firstByteTimeoutMs();
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -363,6 +363,7 @@ async function openUpstream(account, bodyText, signal) {
             Authorization: `Bearer ${account.session}`,
           },
           loomy.clientHeaders(account),
+          loomy.chatHeaders(account, reqHeaders),
         ),
         body: text,
         signal: guard.signal,
@@ -637,7 +638,7 @@ async function handleChat(req, res, rawBody) {
 
     let opened;
     try {
-      opened = await openUpstream(account, bodyText, abort.signal);
+      opened = await openUpstream(account, bodyText, abort.signal, req.headers);
     } catch (e) {
       if (abort.signal.aborted) return;
       await cooldown(account.uid, NETWORK_COOLDOWN_MS);

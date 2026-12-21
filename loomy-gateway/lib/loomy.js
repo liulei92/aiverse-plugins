@@ -267,6 +267,54 @@ function clientHeaders(account, options) {
   return headers;
 }
 
+// ── 对话标识头（chatid / msgid）──────────────────────────────
+
+// 客户端 2.0.2 起在对话请求上带 chatid（同一对话每轮相同）与 msgid（每次新生成），
+// 上游 0.1.23 / #2779。宿主每个请求带当前会话 id（X-AiCode-Session-Id），它跟账号
+// 一起哈希成一个 UUID，不回传原值；没带会话头的请求，同一账号共用一个随机 UUID。
+const CONVERSATION_HEADERS = ['x-aicode-session-id', 'x-session-id', 'x-session-affinity'];
+const loneChats = new Map();
+
+/** 由对话标识与账号派生一个 v4 形状的 UUID（上游同款算法）。 */
+function uuidOf(seed, who) {
+  const b = crypto
+    .createHash('sha256')
+    .update('loomy chat\0')
+    .update(String(who))
+    .update('\0')
+    .update(String(seed))
+    .digest()
+    .subarray(0, 16);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const x = b.toString('hex');
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
+
+/** chatid + msgid；headers 是 Node 收到的请求头（键已小写）。 */
+function chatHeaders(account, headers) {
+  const h = headers || {};
+  const who = String((account && (account.userId || account.uid)) || '');
+  const named = CONVERSATION_HEADERS.map((k) => (typeof h[k] === 'string' ? h[k].trim() : '')).find(Boolean);
+  let chatid;
+  if (named) chatid = uuidOf(named, who);
+  else {
+    if (!loneChats.has(who)) loneChats.set(who, crypto.randomUUID());
+    chatid = loneChats.get(who);
+  }
+  return { chatid, msgid: crypto.randomUUID() };
+}
+
+/** 读响应体：返回 { text, unread }。读失败不是空响应，不能伪装成厂商没说话（上游 0.1.20 / #2342）。 */
+async function readReply(res) {
+  try {
+    return { text: await res.text() };
+  } catch (e) {
+    const unread = e instanceof Error && e.message ? e.message : String(e);
+    return { text: '', unread };
+  }
+}
+
 /** 一次带 session 的网关请求；401/403 按业务码判定登录态。 */
 async function tokenRequest(method, path, session, body, options) {
   const o = options || {};
@@ -285,19 +333,23 @@ async function tokenRequest(method, path, session, body, options) {
     if (e && (e.name === 'AbortError' || e.name === 'TimeoutError')) throw e;
     throw new Error(`连不上 Loomy 网关：${(e && e.message) || e}`);
   }
-  if (res.status === 401 || res.status === 403) {
-    const raw = await res.text().catch(() => '');
-    let payload = null;
-    try {
-      payload = JSON.parse(raw);
-    } catch (e) {
-      payload = null;
-    }
-    if (AUTH_CODES.has(codeOf(payload))) throw expired(messageOf(payload) || `code=${codeOf(payload)}`);
-    throw new Error(deniedText(res.status, messageOf(payload) || raw));
+  const { text: replyText, unread } = await readReply(res);
+  // 401/403 读不出来时没有业务码可言，仍算网关拒绝而不是登录失效
+  if (unread && (res.status === 401 || res.status === 403)) {
+    throw new Error(deniedText(res.status, `响应读不出来：${unread}`));
   }
-  const payload = await res.json().catch(() => null);
-  if (!res.ok) throw httpError(res.status, payload ? messageOf(payload) : '');
+  if (unread) throw new Error(`Loomy 接口返回 HTTP ${res.status}，响应读不出来：${unread}`);
+  let payload = null;
+  try {
+    payload = JSON.parse(replyText);
+  } catch (e) {
+    payload = null;
+  }
+  if (res.status === 401 || res.status === 403) {
+    if (AUTH_CODES.has(codeOf(payload))) throw expired(messageOf(payload) || `code=${codeOf(payload)}`);
+    throw new Error(deniedText(res.status, messageOf(payload) || replyText));
+  }
+  if (!res.ok) throw httpError(res.status, payload ? messageOf(payload) : replyText.slice(0, 200));
   if (!payload) throw new Error('Loomy 网关返回了无法解析的内容');
   return payload;
 }
@@ -673,6 +725,9 @@ module.exports = {
   checkCode,
   deviceIdOf,
   clientHeaders,
+  chatHeaders,
+  uuidOf,
+  readReply,
   tokenRequest,
   CHECKIN_PATH,
   NO_WEB_SESSION,

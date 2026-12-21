@@ -922,6 +922,79 @@ await test('对话：非流式透传，请求头与适配到位', async () => {
   }
 });
 
+await test('chatid 派生：同会话同账号一致，不同账号或不同会话不同；无会话头按账号稳定', () => {
+  const a = loomy.chatHeaders({ userId: 'u1' }, { 'x-aicode-session-id': 's1' }).chatid;
+  const a2 = loomy.chatHeaders({ userId: 'u1' }, { 'x-aicode-session-id': 's1' }).chatid;
+  const b = loomy.chatHeaders({ userId: 'u2' }, { 'x-aicode-session-id': 's1' }).chatid;
+  const c = loomy.chatHeaders({ userId: 'u1' }, { 'x-aicode-session-id': 's2' }).chatid;
+  eq(a, a2, '同会话同账号一致');
+  assert(a !== b, '不同账号不同');
+  assert(a !== c, '不同会话不同');
+  assert(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(a), `v4 形状：${a}`);
+  const m1 = loomy.chatHeaders({ userId: 'u1' }, { 'x-aicode-session-id': 's1' }).msgid;
+  const m2 = loomy.chatHeaders({ userId: 'u1' }, { 'x-aicode-session-id': 's1' }).msgid;
+  assert(m1 && m2 && m1 !== m2, 'msgid 每次新生成');
+  const lone1 = loomy.chatHeaders({ userId: 'u3' }, {}).chatid;
+  const lone2 = loomy.chatHeaders({ userId: 'u3' }, {}).chatid;
+  eq(lone1, lone2, '无会话头时按账号稳定');
+  assert(lone1 !== loomy.chatHeaders({ userId: 'u4' }, {}).chatid, '无会话头不同账号仍不同');
+});
+
+await test('网关请求：响应体读不出来报读失败，不当空响应也不当登录失效', async () => {
+  const broken = (status) => ({
+    status,
+    ok: status >= 200 && status < 300,
+    text: async () => {
+      throw new Error('socket hang up');
+    },
+  });
+  mockFetch([['/api/v2/points/records', broken(500)]]);
+  let e1 = null;
+  try {
+    await loomy.fetchPoints('session-x');
+  } catch (e) {
+    e1 = e;
+  }
+  restoreFetch();
+  assert(e1 && /HTTP 500，响应读不出来：socket hang up/.test(e1.message), (e1 && e1.message) || '没报错');
+
+  mockFetch([['/api/v2/points/records', broken(401)]]);
+  let e2 = null;
+  try {
+    await loomy.fetchPoints('session-x');
+  } catch (e) {
+    e2 = e;
+  }
+  restoreFetch();
+  assert(e2 && /响应读不出来：socket hang up/.test(e2.message), (e2 && e2.message) || '没报错');
+  assert(e2 && /不是登录失效/.test(e2.message), '读不出来的 401 算网关拒绝，不算登录失效');
+  eq(e2 && e2.signIn, undefined, '不带 signIn=expired');
+});
+
+await test('对话：带宿主会话 id 时 chatid 按账号派生，msgid 每轮新生成', async () => {
+  models.setLive([]);
+  const calls = mockFetch([['chat/completions', jsonResponse(COMPLETION)]]);
+  await accounts.saveAll([{ uid: 'u-chat', userId: '1001', session: 'session-chat', name: '甲', valid: 'ok', enabled: true }]);
+  try {
+    await withChatGateway(async () => {
+      const h = { 'Content-Type': 'application/json', 'X-AiCode-Session-Id': 'sess-abc' };
+      const r1 = await request(18951, 'POST', '/v1/chat/completions', h, CHAT_BODY);
+      const r2 = await request(18951, 'POST', '/v1/chat/completions', h, CHAT_BODY);
+      eq(r1.status, 200);
+      eq(r2.status, 200);
+      const a = calls[0].init.headers;
+      const b = calls[1].init.headers;
+      const want = loomy.chatHeaders({ userId: '1001' }, { 'x-aicode-session-id': 'sess-abc' }).chatid;
+      eq(a.chatid, want, '与上游同算法');
+      eq(a.chatid, b.chatid, '同一对话每轮相同');
+      assert(a.msgid && b.msgid && a.msgid !== b.msgid, 'msgid 每轮不同');
+      assert(!String(a.chatid).includes('sess-abc'), 'chatid 不回传原会话 id');
+    });
+  } finally {
+    restoreFetch();
+  }
+});
+
 await test('对话：流式按字节透传 SSE', async () => {
   const frames = 'data: {"choices":[{"delta":{"content":"你"}}]}\n\ndata: [DONE]\n\n';
   mockFetch([['chat/completions', sseResponse(frames)]]);

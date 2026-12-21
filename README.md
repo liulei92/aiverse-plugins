@@ -222,7 +222,7 @@ python3 scripts/validate_index.py
 - 账号页支持短信登录、session 粘贴（两者可同时填可选的 `loomy_web_session` 网页会话）、启停账号、单账号刷新积分；`⋯` 菜单含排序、每日签到、填/改网页会话、复制登录凭证、重登、删除与冷却解除；
 - 积分卡可刷新全部账号，也能一键全部签到；分别展示每日赠送与永久积分；每日赠送实测**每天自动重置回 5000**（不开客户端、不签到也照样到账），上游「入账靠网页 daily-check-in」的说法在本账号池不适用；插件因此不调 `first-login`、不做后台自动签到，只留一个手动签到入口（是否会在 5000 之外另给一笔尚未验证）；
 - 单个 Loomy 账号的 chat、生图与积分请求共用 FIFO 队列；上游 429 记账号级冷却，对 chat / 生图另记模型级冷却；上游首帧超时可在插件页设置（默认 45 秒，0=不限），避免卡死的请求占住账号队列；
-- `/v1/chat/completions` 支持非流式、SSE、工具调用透传、思考档折叠与旧版 DeepSeek 图片格式适配；
+- `/v1/chat/completions` 支持非流式、SSE、工具调用透传、思考档折叠与旧版 DeepSeek 图片格式适配；对话请求带 `chatid` / `msgid`（`chatid` 由宿主 `X-AiCode-Session-Id` 与账号哈希而来）；
 - `/v1/images/generations` 仅转发 `model` / `prompt` / `n` / `size`，返回上游图片 URL；`/v1/images/edits` 固定 404。
 - 请求体超上游 3 MiB 上限时按 413 `request_too_large` 报（带实际字节数与厂商原话），不拿同一份 body 换号重跑；
 - 实时目录读到后，静态表里目录没点名的 id 不再给出（Loomy 对已下线的 id 不报错，而是拿另一个模型回答）；请求已下线的 id 会报 400「不在 Loomy 当前目录里」并写进 `calls.jsonl`；目录还没拉过的冷启动窗口会先拉一次目录再解析，不误拒新 id（如 `deepseek-v4.1-flash-1214`）；
