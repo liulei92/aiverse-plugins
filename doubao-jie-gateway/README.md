@@ -13,7 +13,8 @@
 ## 端点与功能
 
 - `/v1/models`：工作模式模型基线（16 个）与账号动态目录取并集，含倍率 / 能力 / 推理强度；在线菜单的 `context_length_config` 含 `1m` 的模型声明 1000000 上下文，请求时带 `memory_profile_key: "1m"`
-- `/v1/chat/completions`：非流式与 SSE，支持 reasoning、工具调用、usage；
+- `/v1/chat/completions`：非流式与 SSE，支持 reasoning、工具调用、usage、图片输入；
+  图片支持 data URL / http(s) / 本地路径，四步上传（`prepare_upload` → `ApplyImageUpload` → 直传 TOS → `CommitImageUpload`，S3 V4 签名）后以 `attachment_block` 随消息发送；
   带 tools 的请求先判形态——纯文本立刻逐块转发，工具 JSON 收完整再解析；
   会话复用：按最后一条 assistant 之前的历史前缀（剥掉 `<system-reminder>`）加模型/模式/提示词工具指纹缓存豆包 conversation_id，TTL 2 小时、每账号最多 32 条，命中只发本轮增量，失败或淘汰时删服务端临时会话
 - `/v1/responses`：非流式与 SSE
@@ -42,7 +43,7 @@ node test/harness.mjs
 ```
 
 离线 harness（临时数据目录）：账号与凭据存储、模型目录、聊天非流式与流式、工具调用解析、
-会话复用与清理、Responses、生图参数映射、额度、账号池策略、配置页结构检查。不联网、不消耗额度。
+图片四步上传、会话复用与清理、Responses、生图参数映射、额度、账号池策略、配置页结构检查。不联网、不消耗额度。
 
 ## 许可
 

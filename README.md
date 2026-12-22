@@ -98,6 +98,7 @@ python3 scripts/validate_index.py
 - 端点：`/v1/models`、`/v1/chat/completions`（非流式与 SSE，reasoning / 工具调用 / usage）、`/v1/responses`、`/v1/images/generations`、`/v1/quota`、`/health`；
 - 带 tools 的流式请求先判形态：纯文本立刻逐块转发，工具 JSON 收完整再解析；上游首字节超时默认 300 秒（1–900 可配）；
 - 会话复用：按历史前缀（剥掉 `<system-reminder>`）与模型/模式/提示词工具指纹缓存豆包 conversation_id，TTL 2 小时、每账号最多 32 条；命中只发本轮增量（设置页可关精简发送），失败或淘汰时删服务端会话；
+- 图片输入（`/v1/chat/completions`）：最后一条用户消息的图片支持 data URL / http(s) / 本地路径，四步上传（prepare_upload → ApplyImageUpload → 直传 TOS → CommitImageUpload，S3 V4 签名）后以 `attachment_block` 发送；
 - 额度只读查询（订阅、活动赠送、企业窗口、额度卡、签到状态）；不代签；
 - 凭据只存宿主 `host.secrets`；WebView 登录与粘贴 Cookie 两种入库方式；
 - 账号「更多」抽屉：置顶 / 上移 / 下移 / 复检账号 / 复制登录凭证 / 删除账号；
@@ -114,7 +115,7 @@ python3 scripts/validate_index.py
 
 - 模型上下文：在线菜单的 `context_length_config` 含 `1m` 的模型声明 1M 上下文并在请求中带 `memory_profile_key: "1m"`（DeepSeek V4.1 Flash / V4 Pro、GLM 5.3 系 / 5.4、Kimi K3 系、Qwen 4 Max、MiMo V2.6 Flash）；其余取菜单值（多数 300K / 豆包系 256K）；
 - 上游没有逐请求积分明细；额度只读，不代签；
-- 图片输入上传尚未接入。
+- `/v1/responses` 的 `input_image` 暂未映射（图片输入走 `/v1/chat/completions`）。
 
 协议核心移植自 [miaocell/magpie-doubao-work-auth](https://github.com/miaocell/magpie-doubao-work-auth)（MIT），许可与来源声明见 [`doubao-jie-gateway/LICENSE`](doubao-jie-gateway/LICENSE)。
 

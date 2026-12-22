@@ -545,6 +545,60 @@ await test('compact reuse delta switch defaults on and can fall back to full pre
  assert(full.delta.includes('你在一次 API 调用中扮演 assistant'));
  assert(full.delta.includes('全局规则'));
 });
+await test('chat image input uploads via four steps and sends attachment block', async () => {
+ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lp3J0QAAAABJRU5ErkJggg==', 'base64');
+ const calls = [];
+ let tosPut = null;
+ const fetcher = async (url, init = {}) => {
+  const u = new URL(String(url));
+  calls.push({ u, init });
+  if (u.pathname === '/passport/account/info/v2/') return mockResponse(200, { data: { user_id_str: 'chat-1001', screen_name: 'chat' } });
+  if (u.pathname === '/alice/user/launch') return mockResponse(200, { data: { assistant_bot_id: 'bot-chat', config: { web_id: '777777' } } });
+  if (u.pathname === '/alice/resource/prepare_upload') {
+   return mockResponse(200, { code: 0, data: { upload_auth_token: { access_key: 'ak', secret_key: 'sk', session_token: 'st' }, upload_host: 'img.example', service_id: 'svc' } });
+  }
+  if (u.hostname === 'img.example') {
+   const action = u.searchParams.get('Action');
+   assert(String(init.headers.Authorization || '').startsWith('AWS4-HMAC-SHA256 Credential=ak/'));
+   assert(String(init.headers.Authorization || '').includes('/cn-north-1/imagex/aws4_request'));
+   if (action === 'ApplyImageUpload') {
+    return mockResponse(200, { ResponseMetadata: {}, Result: { UploadAddress: { StoreInfos: [{ StoreUri: 'tos/store/1', Auth: 'tos-auth' }], UploadHosts: ['upload.example'], SessionKey: 'sess-1' } } });
+   }
+   if (action === 'CommitImageUpload') {
+    assert.equal(JSON.parse(String(init.body)).SessionKey, 'sess-1');
+    assert.deepEqual(JSON.parse(String(init.body)).SuccessOids, ['tos/store/1']);
+    return mockResponse(200, { ResponseMetadata: {}, Result: { Results: [{ Uri: 'tos://img/123' }], PluginResult: [{ ImageWidth: 1, ImageHeight: 1, ImageFormat: 'PNG' }] } });
+   }
+  }
+  if (u.hostname === 'upload.example' && u.pathname === '/upload/v1/tos/store/1') {
+   tosPut = init;
+   return mockResponse(200, '');
+  }
+  if (u.pathname === '/chat/completion') return mockStreamResponse(200, chatSse({ content: '看到了', conversationId: '555' }));
+  if (u.pathname === '/im/conversation/batch_del_user_conv') return mockResponse(200, { status_code: 0, downlink_body: { batch_delete_user_conversation_downlink_body: { result: { '555': true } } } });
+  throw new Error(`unexpected ${u.pathname}`);
+ };
+ const dataUrl = `data:image/png;base64,${png.toString('base64')}`;
+ const result = await chatLib.complete({ model: 'kimi-k3.1-pro', messages: [{ role: 'user', content: [{ type: 'text', text: '这张图是什么' }, { type: 'image_url', image_url: { url: dataUrl } }] }] }, { fetcher });
+ assert.equal(result.payload.choices[0].message.content, '看到了');
+ assert(tosPut, '应直传 TOS');
+ assert.equal(tosPut.headers['X-Storage-U'], 'chat-1001');
+ assert.equal(tosPut.headers['Content-CRC32'], 'f5ca601f');
+ assert.equal(tosPut.headers.Authorization, 'tos-auth');
+ assert.deepEqual(Buffer.from(tosPut.body), png);
+ const completion = calls.find((c) => c.u.pathname === '/chat/completion');
+ const body = JSON.parse(completion.init.body);
+ const blocks = body.messages[0].content_block;
+ assert.equal(blocks[0].block_type, 10052);
+ assert.equal(blocks[0].content.attachment_block.attachments[0].identifier.length > 0, true);
+ assert.equal(blocks[0].content.attachment_block.attachments[0].image.uri, 'tos://img/123');
+ assert.equal(blocks[0].content.attachment_block.attachments[0].image.name, 'image.png');
+ assert.equal(blocks[0].content.attachment_block.attachments[0].image.image_ori.width, 1);
+ assert.equal(blocks[0].content.attachment_block.attachments[0].image.image_ori.format, 'png');
+ assert.equal(blocks[1].block_type, 10000);
+ assert.equal(blocks[1].content.text_block.text, '这张图是什么');
+ await assert.rejects(() => chatLib.complete({ model: 'kimi-k3.1-pro', messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] }] }, { fetcher }), (e) => e.status === 400 && e.code === 'unsupported_image');
+});
 await test('chat completions streams SSE chunks, separates reasoning, and emits final usage', async () => {
  const sse = chatSse({ content: '流式回答。', reasoning: '思考中。', usage: { system_prompt: 50, messages: 10, skills: 0, tools: 0 } });
  const { fetcher, calls } = chatFetcher({ uid: 'chat-1001', sse });

@@ -9,6 +9,7 @@ const { prepareRequest, upstreamBody, decodeReply } = require('./protocol');
 const { readDoubao } = require('./stream');
 const { ConversationRegistry, conversationKey } = require('./context');
 const { ConversationLease } = require('./lease');
+const { loadImage, uploadImage } = require('./image-upload');
 const { ProviderError, quotaWallError } = require('./errors');
 const { probeQuotaWall } = require('./quota-wall');
 const accountLock = require('./account-lock');
@@ -168,10 +169,13 @@ function startAttempt(account, prepared, selected, { fetcher, clientSignal, firs
       if (String(identity.uid) !== String(account.uid)) {
         throw new ProviderError('Cookie 对应的账号 UID 与保存记录不匹配。', 401, 'account_mismatch');
       }
+      const attachments = prepared.images?.length
+        ? await Promise.all(prepared.images.map(async (url) => uploadImage(session, await loadImage(url, controller.signal, fetcher), controller.signal)))
+        : [];
       registry = new ConversationRegistry(account.uid);
       ({ key: ctxKey } = conversationKey(prepared.conversation, selected, { contextSignature: prepared.contextSignature }));
       reuse = await registry.get(ctxKey);
-      const upstream = upstreamBody(session, prepared, selected, [], reuse);
+      const upstream = upstreamBody(session, prepared, selected, attachments, reuse);
       const sentChars = upstream.messages[0].content_block
         .filter((block) => block.block_type === 10000)
         .reduce((sum, block) => sum + (block.content?.text_block?.text?.length ?? 0), 0);
@@ -620,9 +624,6 @@ async function runChat(prepared, selected, meta, options) {
 
 async function complete(body, options = {}) {
   const prepared = prepareRequest(body, { compactReuseDelta: config.read().compactReuseDelta !== false });
-  if (prepared.images && prepared.images.length) {
-    throw new ProviderError('当前阶段尚未接入图片输入，请使用纯文本消息。', 400, 'unsupported_image');
-  }
   const requested = String(prepared.request.model || '').trim();
   if (!requested) throw new ProviderError('请求缺少 model。', 400, 'invalid_request');
   const catalog = await resolveCatalog(requested);
