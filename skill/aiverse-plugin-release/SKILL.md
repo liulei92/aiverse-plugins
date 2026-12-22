@@ -18,6 +18,8 @@ description: "AiVerse 插件从开发目录同步进 GitHub 仓库、打包、ta
 
 版本以本地 `plugin.json` 为准：本地跳到多少就发多少，云端不在远端版本上重算。
 
+**先有明确发版指令再动手**：下面 1–6 步的 commit / tag / push 只在用户明确说了发版（「发吧」「可以发」「准备发布」都算）之后才做。「可以，按这个来」「就按你的建议改」「按这个来」只批准了改内容，不等于批准发版——改完停在「改动就绪、待验收」，报告改动与 harness / smoke 结果，等一句明确发版指令。2026-12-21 教训：loomy 1.0.7 把「可以，按这个来」当成发版授权直接 commit/tag/push 上去了，用户随后问「没得到我的明确指令你就发？」。
+
 1. 确认目标版本没发过：
 
 ```bash
@@ -36,7 +38,7 @@ git tag -l "<目录>-v$ver"
 ## 网关双写与发布续传
 
 - 网关插件保留 `plugin.json` 的 `contributes.providers`，并在 `dist/main.js` 调用 `host.providers.register`；provider ID、名称、`format`、默认端口两侧保持一致。
-- 版本递增后核对开发目录 `plugin.json`、仓库插件 `plugin.json`、根 `index.json` 三处一致，再跑 harness、`package.py`、`validate_index.py`；真机验收完成后才 commit/tag/push。
+- 版本递增后核对开发目录 `plugin.json`、仓库插件 `plugin.json`、根 `index.json` 三处一致，再跑 harness、`package.py`、`validate_index.py`；真机验收完成、**且用户明确说了发版**才 commit/tag/push（批准改内容 ≠ 批准发版，见「发版」开头）。
 - 若 `main` 已推送但 tag 推送失败，不重复提交或创建 tag，直接重试已有 tag，并用 `git ls-remote --tags origin 'refs/tags/<tag>'` 核对远端：
 
 ```bash
