@@ -94,14 +94,14 @@ python3 scripts/validate_index.py
 
 功能：
 
-- 多账号池：显示顺序 / 轮转 / 额度优先三种调度；同账号 FIFO 串行；401 标记失效，429 / 403 / 5xx / 超时按账号或模型冷却，冷却可在账号行展开并重置；
+- 多账号池：显示顺序 / 轮转 / 额度优先三种调度；同账号 FIFO 串行；401 标记失效，429 / 403 / 5xx / 超时按账号或模型冷却，冷却可在账号行展开并重置；账号级风控（captcha）冷却 5 分钟（只读探测提前解除）+ 同账号最小请求间隔 3 秒；
 - 端点：`/v1/models`、`/v1/chat/completions`（非流式与 SSE，reasoning / 工具调用 / usage）、`/v1/responses`、`/v1/images/generations`、`/v1/quota`、`/health`；
 - 带 tools 的流式请求先判形态：纯文本立刻逐块转发，工具 JSON 收完整再解析；上游首字节超时默认 300 秒（1–900 可配）；
 - 额度只读查询（订阅、活动赠送、企业窗口、额度卡、签到状态）；不代签；
 - 凭据只存宿主 `host.secrets`；WebView 登录与粘贴 Cookie 两种入库方式；
 - 账号「更多」抽屉：置顶 / 上移 / 下移 / 复检账号 / 复制登录凭证 / 删除账号；
 - 设置页：端口、局域网访问、自动启动、调度策略、冷却时长、首字节超时、访问密钥；
-- 日志：系统 / 请求两页，JSONL 持久化；请求日志含耗时与首字耗时（ttftMs）；总耗时 ≥10 秒的聊天请求另记一行分段耗时（sessionReady / upstreamHeaders / upstreamFirstDelta）。
+- 日志：系统 / 请求两页，JSONL 持久化；请求日志含耗时、首字耗时（ttftMs）与 token（↑in ↓out）；总耗时 ≥10 秒的聊天请求另记一行分段耗时（sessionReady / upstreamHeaders / upstreamFirstDelta）。
 
 上手：
 

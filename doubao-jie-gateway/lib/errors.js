@@ -70,6 +70,7 @@ function upstreamError(payload, fallbackStatus) {
   const hint = challenge ? challengeHint(payload) : CODE_HINT[ourCode];
   const text = hint ? `${message}（${hint}）` : String(message);
   const error = new ProviderError(text.slice(0, 500), status, effectiveCode);
+  if (challenge) error.challengeSubtype = String(readDecision(payload)?.subtype ?? '');
   if (ourCode === 'sign_in_required' || ourCode === 'sign_in_expired') error.signIn = 'expired';
   return error;
 }

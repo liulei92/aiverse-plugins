@@ -71,6 +71,8 @@ function call(entry) {
     ms: Number(entry?.ms) || 0,
   };
   if (entry?.ttftMs !== undefined && entry?.ttftMs !== null) value.ttftMs = Math.max(0, Number(entry.ttftMs) || 0);
+  if (entry?.inputTokens !== undefined && entry?.inputTokens !== null) value.inputTokens = Math.max(0, Number(entry.inputTokens) || 0);
+  if (entry?.outputTokens !== undefined && entry?.outputTokens !== null) value.outputTokens = Math.max(0, Number(entry.outputTokens) || 0);
   push(calls, value);
   append('request', value);
 }

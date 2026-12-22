@@ -3,6 +3,17 @@ const config = require('./config');
 const accounts = require('./accounts');
 
 let roundRobinCursor = 0;
+const challengeUntil = new Map();
+const challengeProbeAt = new Map();
+const lastRequestAt = new Map();
+const CHALLENGE_COOLDOWN_MS = 5 * 60 * 1000;
+const CHALLENGE_PROBE_INTERVAL_MS = 30 * 1000;
+function challengeLeft(uid) { return Math.max(0, (challengeUntil.get(String(uid)) || 0) - Date.now()); }
+function noteChallenge(uid, ms = CHALLENGE_COOLDOWN_MS) { const k = String(uid); challengeUntil.set(k, Math.max(challengeUntil.get(k) || 0, Date.now() + ms)); }
+function clearChallenge(uid) { challengeUntil.delete(String(uid)); }
+function claimChallengeProbe(uid) { const k = String(uid); const now = Date.now(); if (now - (challengeProbeAt.get(k) || 0) < CHALLENGE_PROBE_INTERVAL_MS) return false; challengeProbeAt.set(k, now); return true; }
+function lastRequestTime(uid) { return lastRequestAt.get(String(uid)) || 0; }
+function markRequestTime(uid) { lastRequestAt.set(String(uid), Date.now()); }
 
 function cooldownUntilOf(account, model) {
   const modelUntil = model && account.modelCooldowns && typeof account.modelCooldowns === 'object'
@@ -81,6 +92,6 @@ function nextCooldownAt(model) {
   return earliest;
 }
 
-function resetForTest() { roundRobinCursor = 0; }
+function resetForTest() { roundRobinCursor = 0; challengeUntil.clear(); challengeProbeAt.clear(); lastRequestAt.clear(); }
 
-module.exports = { ordered, eligible, cooldownUntilOf, nextCooldownAt, markCooldown, touch, resetForTest };
+module.exports = { ordered, eligible, cooldownUntilOf, nextCooldownAt, markCooldown, touch, resetForTest, challengeLeft, noteChallenge, clearChallenge, claimChallengeProbe, lastRequestTime, markRequestTime };

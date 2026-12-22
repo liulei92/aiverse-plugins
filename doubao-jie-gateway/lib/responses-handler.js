@@ -41,6 +41,7 @@ async function complete(body, options = {}) {
     account: result.account,
     status: result.streamError ? (result.streamError.status || 502) : 200,
     streamError: result.streamError,
+    usage: result.usage,
   };
 }
 

@@ -32,7 +32,7 @@
 - 端口（默认 6768）、允许局域网访问（监听 `0.0.0.0`）、自动启动、调度策略、限流冷却（1–1440 分钟）、
   上游首字节超时（1–900 秒，默认 300，只卡首帧）、访问密钥
 - 凭据只存宿主 `host.secrets`，普通元数据只存引用
-- 日志：系统 / 请求两个页签，JSONL 持久化；请求日志含耗时与首字耗时（ttftMs）；总耗时 ≥10 秒的聊天请求另记一行分段耗时（sessionReady / upstreamHeaders / upstreamFirstDelta）
+- 日志：系统 / 请求两个页签，JSONL 持久化；请求日志含耗时、首字耗时（ttftMs）与 token（↑in ↓out）；总耗时 ≥10 秒的聊天请求另记一行分段耗时（sessionReady / upstreamHeaders / upstreamFirstDelta）
 
 ## 测试
 

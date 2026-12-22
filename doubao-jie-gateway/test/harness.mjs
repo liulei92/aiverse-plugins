@@ -7,6 +7,7 @@ const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doubao-jie-harness-'));
 process.env.AICODE_DATA_DIR = tmp;
 process.env.AICODE_PLUGIN_ID = 'liulei92.doubao-jie-gateway';
+process.env.DOUBAO_MIN_GAP_MS = '0';
 const require = createRequire(import.meta.url);
 const store = require(path.join(root, 'lib/store.js'));
 const accounts = require(path.join(root, 'lib/accounts.js'));
@@ -551,6 +552,53 @@ await test('chat completions maps 200 quota wall to 429 quota_exhausted', async 
  assert.equal(accounts.find(accounts.listAll(), 'chat-2002').valid, 'ok');
 });
 await accounts.update((list) => { list.splice(0); });
+await test('captcha challenge cools the account across models and logs subtype', async () => {
+ await accounts.update((list) => { list.push(accounts.makeAccount({ uid: 'chal-1', name: '风控', cookies: { sessionid: 'secret-chal' } })); });
+ const logs = [];
+ accounts.setLogSink((level, message) => logs.push({ level, message }));
+ let challenged = false;
+ let completionCalls = 0;
+ const fetcher = async (url) => {
+  const u = new URL(String(url));
+  if (u.pathname === '/passport/account/info/v2/') return mockResponse(200, { data: { user_id_str: 'chal-1', screen_name: 'chal' } });
+  if (u.pathname === '/alice/user/launch') {
+   if (challenged) return mockResponse(403, { error_code: 710022004, error_msg: 'rate limited' });
+   return mockResponse(200, { data: { assistant_bot_id: 'bot' } });
+  }
+  if (u.pathname === '/chat/completion') {
+   completionCalls += 1;
+   challenged = true;
+   return mockResponse(403, { error_code: 710022004, error_msg: 'rate limited', extra: { decision: JSON.stringify({ subtype: 'captcha_verify' }) } });
+  }
+  throw new Error(`unexpected ${u.pathname}`);
+ };
+ await assert.rejects(() => chatLib.complete({ model: 'glm-5.4', messages: [{ role: 'user', content: 'hi' }] }, { fetcher }), (e) => e.status === 403 && e.code === 'captcha_required');
+ assert.equal(completionCalls, 1);
+ assert(logs.some((x) => x.message.includes('subtype captcha_verify')));
+ await assert.rejects(() => chatLib.complete({ model: 'glm-5.3', messages: [{ role: 'user', content: 'hi' }] }, { fetcher }), (e) => e.status === 403 && e.code === 'captcha_required' && /风控冷却中/.test(e.message));
+ assert.equal(completionCalls, 1);
+ accounts.setLogSink(null);
+ accountPool.resetForTest();
+ await accounts.update((list) => { const i = list.findIndex((a) => String(a.uid) === 'chal-1'); if (i >= 0) list.splice(i, 1); });
+});
+await test('same-account requests keep a minimum gap', async () => {
+ process.env.DOUBAO_MIN_GAP_MS = '40';
+ try {
+  const { fetcher } = chatFetcher({ uid: 'chal-gap', sse: chatSse({ content: '好' }) });
+  await accounts.update((list) => { list.push(accounts.makeAccount({ uid: 'chal-gap', name: '间隔', cookies: { sessionid: 'secret-gap' } })); });
+  try {
+   const started = Date.now();
+   await chatLib.complete({ model: 'glm-5.4', messages: [{ role: 'user', content: 'hi' }] }, { fetcher });
+   await chatLib.complete({ model: 'glm-5.4', messages: [{ role: 'user', content: 'hi' }] }, { fetcher });
+   assert(Date.now() - started >= 40);
+  } finally {
+   accountPool.resetForTest();
+   await accounts.update((list) => { const i = list.findIndex((a) => String(a.uid) === 'chal-gap'); if (i >= 0) list.splice(i, 1); });
+  }
+ } finally {
+  process.env.DOUBAO_MIN_GAP_MS = '0';
+ }
+});
 await test('chat completions validates model, reasoning effort, messages and draw-model routing', async () => {
  const { fetcher } = chatFetcher({ uid: 'none' });
  await assert.rejects(() => chatLib.complete({ messages: [{ role: 'user', content: 'x' }] }, { fetcher }), (e) => e.status === 400 && e.code === 'invalid_request');
@@ -582,6 +630,8 @@ await test('HTTP loopback serves /v1/chat/completions non-stream and SSE with au
   const sseText = await streamRes.text();
   assert.match(sseText, /chat\.completion\.chunk/); assert.match(sseText, /"content":"环回聊天"/); assert.match(sseText, /data: \[DONE\]/);
   assert(logs.list().calls.some((entry) => entry.route === '/v1/chat/completions' && entry.ttftMs !== undefined), '流式请求日志要记录网关侧首块耗时 ttftMs');
+  const tokenEntry = logs.list().calls.find((entry) => entry.route === '/v1/chat/completions' && entry.outputTokens !== undefined);
+  assert(tokenEntry && Number.isFinite(tokenEntry.inputTokens) && tokenEntry.outputTokens > 0, '流式请求日志要记录输入输出 token');
  } finally {
   await gateway.stop();
   gateway.setChatHandler(null);

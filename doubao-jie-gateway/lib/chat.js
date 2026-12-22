@@ -16,6 +16,21 @@ function uidSuffix(uid) {
   return String(uid || '').slice(-4);
 }
 
+function minRequestGapMs() {
+  const raw = Number(process.env.DOUBAO_MIN_GAP_MS);
+  return Number.isFinite(raw) && raw >= 0 ? raw : 3000;
+}
+
+async function probeChallenge(account, fetcher) {
+  try {
+    const session = new DoubaoSession(account.cookies, { fetcher });
+    await session.json('/alice/user/launch', {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function usableAccounts(model) {
   return accountPool.ordered(model);
 }
@@ -114,6 +129,10 @@ function buildUsage(prepared, output, reported, sentChars) {
 
 function startAttempt(account, prepared, selected, { fetcher, clientSignal, firstByteMs }) {
   return accountLock.acquire(account.uid).then(async (release) => {
+    const gap = minRequestGapMs();
+    const waitMs = accountPool.lastRequestTime(account.uid) + gap - Date.now();
+    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+    accountPool.markRequestTime(account.uid);
     const startedAt = Date.now();
     const timing = { startedAt, sessionReadyMs: null, upstreamHeadersMs: null, upstreamFirstDeltaMs: null };
     const controller = new AbortController();
@@ -333,7 +352,7 @@ async function streamPlainAttempt(attempt, meta, prepared, options) {
     emitter.finish('stop', usage);
     await finishAttempt(attempt);
     await accountPool.touch(attempt.uid, prepared.request.model).catch(() => {});
-    return { streamed: true, account: uidSuffix(attempt.uid), status: 200 };
+    return { streamed: true, account: uidSuffix(attempt.uid), status: 200, usage };
   } catch (error) {
     const mapped = normalizeChatError(error);
     emitter.fail(mapped);
@@ -442,7 +461,7 @@ async function streamToolAttempt(attempt, meta, prepared, options) {
       emitter.finish('stop', usage);
       await finishAttempt(attempt);
       await accountPool.touch(attempt.uid, prepared.request.model).catch(() => {});
-      return { streamed: true, account: uidSuffix(attempt.uid), status: 200 };
+      return { streamed: true, account: uidSuffix(attempt.uid), status: 200, usage };
     }
 
     let collected = pending;
@@ -467,7 +486,7 @@ async function streamToolAttempt(attempt, meta, prepared, options) {
     emitter.finish(message.tool_calls ? 'tool_calls' : 'stop', usage);
     await finishAttempt(attempt);
     await accountPool.touch(attempt.uid, prepared.request.model).catch(() => {});
-    return { streamed: true, account: uidSuffix(attempt.uid), status: 200 };
+    return { streamed: true, account: uidSuffix(attempt.uid), status: 200, usage };
   } catch (error) {
     const mapped = normalizeChatError(error);
     emitter.fail(mapped);
@@ -494,6 +513,18 @@ async function runChat(prepared, selected, meta, options) {
     const account = accounts.find(accounts.listAll(), candidate.uid) || candidate;
     if (account.enabled === false || account.valid === 'invalid' || !account.cookies) continue;
     const suffix = uidSuffix(account.uid);
+    if (accountPool.challengeLeft(account.uid) > 0) {
+      if (accountPool.claimChallengeProbe(account.uid)) {
+        const released = await probeChallenge(account, fetcher);
+        if (released) accountPool.clearChallenge(account.uid);
+      }
+      const left = accountPool.challengeLeft(account.uid);
+      if (left > 0) {
+        lastError = new ProviderError(`豆包风控冷却中（约 ${Math.ceil(left / 60000)} 分钟后自动恢复）。打开 https://www.doubao.com/chat/ 手动发一句话，过掉验证后再试。`, 403, 'captcha_required');
+        lastSuffix = suffix;
+        continue;
+      }
+    }
     let attempt = null;
     try {
       attempt = await startAttempt(account, prepared, selected, { fetcher, clientSignal, firstByteMs });
@@ -532,8 +563,9 @@ async function runChat(prepared, selected, meta, options) {
         await accounts.markInvalid(account.uid).catch(() => {});
         accounts.log('warn', `聊天账号 ···${suffix} 登录态失效，已标记无效`);
       } else {
-        accounts.log('warn', `聊天请求失败（账号 ···${suffix}）：${mapped.message.slice(0, 160)}`);
+        accounts.log('warn', `聊天请求失败（账号 ···${suffix}）：${mapped.message.slice(0, 160)}${mapped.challengeSubtype ? `（subtype ${mapped.challengeSubtype}）` : ''}`);
       }
+      if (mapped.code === 'captcha_required') accountPool.noteChallenge(account.uid);
       if (mapped.status === 429 || mapped.status === 403 || mapped.status >= 500) {
         await accountPool.markCooldown(account.uid, { model: prepared.request.model, reason: mapped.code, seconds: mapped.retryAfter }).catch(() => {});
       }

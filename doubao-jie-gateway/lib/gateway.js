@@ -20,6 +20,16 @@ function emitLog(entry) {
   try { require('./logs').call(entry); } catch {}
 }
 
+function tokenFields(usage) {
+  if (!usage || typeof usage !== 'object') return {};
+  const input = usage.prompt_tokens ?? usage.input_tokens;
+  const output = usage.completion_tokens ?? usage.output_tokens;
+  return {
+    ...(input !== undefined && input !== null && Number.isFinite(Number(input)) ? { inputTokens: Number(input) } : {}),
+    ...(output !== undefined && output !== null && Number.isFinite(Number(output)) ? { outputTokens: Number(output) } : {}),
+  };
+}
+
 function isRunning() { return !!server; }
 function port() { return runningPort; }
 function localAddresses(bindHost) {
@@ -222,11 +232,11 @@ function createServer() {
           },
         });
         if (result && result.payload) {
-          emitLog({ kind: 'chat', route, status: 200, model, account: result.account || '', ...(ttftMs === undefined ? {} : { ttftMs }), ms: Date.now() - started });
+          emitLog({ kind: 'chat', route, status: 200, model, account: result.account || '', ...tokenFields(result.payload.usage), ...(ttftMs === undefined ? {} : { ttftMs }), ms: Date.now() - started });
           return send(res, 200, result.payload);
         }
         const status = result && result.streamError ? (result.streamError.status || 502) : 200;
-        emitLog({ kind: 'chat', route, status, model, account: (result && result.account) || '', ...(ttftMs === undefined ? {} : { ttftMs }), ms: Date.now() - started });
+        emitLog({ kind: 'chat', route, status, model, account: (result && result.account) || '', ...tokenFields(result && result.usage), ...(ttftMs === undefined ? {} : { ttftMs }), ms: Date.now() - started });
         if (!sseStarted && !res.writableEnded && !clientClosed) {
           writeHead();
           res.write('data: [DONE]\n\n');
@@ -316,11 +326,11 @@ function createServer() {
           onEnd() { finishResponse(); },
         });
         if (result && result.payload) {
-          emitLog({ kind: 'responses', route, status: 200, model, account: result.account || '', ...(ttftMs === undefined ? {} : { ttftMs }), ms: Date.now() - started });
+          emitLog({ kind: 'responses', route, status: 200, model, account: result.account || '', ...tokenFields(result.payload.usage), ...(ttftMs === undefined ? {} : { ttftMs }), ms: Date.now() - started });
           return send(res, 200, result.payload);
         }
         const status = result && result.streamError ? (result.streamError.status || 502) : 200;
-        emitLog({ kind: 'responses', route, status, model, account: (result && result.account) || '', ...(ttftMs === undefined ? {} : { ttftMs }), ms: Date.now() - started });
+        emitLog({ kind: 'responses', route, status, model, account: (result && result.account) || '', ...tokenFields(result && result.usage), ...(ttftMs === undefined ? {} : { ttftMs }), ms: Date.now() - started });
         if (!sseStarted && !res.writableEnded && !clientClosed) finishResponse();
         return;
       } catch (error) {
