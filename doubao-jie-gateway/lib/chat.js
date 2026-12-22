@@ -114,6 +114,8 @@ function buildUsage(prepared, output, reported, sentChars) {
 
 function startAttempt(account, prepared, selected, { fetcher, clientSignal, firstByteMs }) {
   return accountLock.acquire(account.uid).then(async (release) => {
+    const startedAt = Date.now();
+    const timing = { startedAt, sessionReadyMs: null, upstreamHeadersMs: null, upstreamFirstDeltaMs: null };
     const controller = new AbortController();
     let onClientAbort = null;
     if (clientSignal) {
@@ -137,6 +139,7 @@ function startAttempt(account, prepared, selected, { fetcher, clientSignal, firs
 
     try {
       const identity = await session.ready();
+      timing.sessionReadyMs = Date.now() - startedAt;
       if (String(identity.uid) !== String(account.uid)) {
         throw new ProviderError('Cookie 对应的账号 UID 与保存记录不匹配。', 401, 'account_mismatch');
       }
@@ -146,6 +149,7 @@ function startAttempt(account, prepared, selected, { fetcher, clientSignal, firs
         controller.abort(Object.assign(new Error('等待豆包首帧超时'), { code: 'UPSTREAM_TIMEOUT' }));
       }, firstByteMs);
       const response = await session.openCompletion(upstream, { signal: controller.signal });
+      timing.upstreamHeadersMs = Date.now() - startedAt;
 
       let conversationId = '';
       let reportedUsage;
@@ -165,6 +169,7 @@ function startAttempt(account, prepared, selected, { fetcher, clientSignal, firs
       }
       if (first.done) throw new ProviderError('豆包事件流没有回复内容。', 502, 'empty_stream');
       clearFirstTimer();
+      timing.upstreamFirstDeltaMs = Date.now() - startedAt;
 
       return {
         uid: account.uid,
@@ -178,6 +183,7 @@ function startAttempt(account, prepared, selected, { fetcher, clientSignal, firs
         cleanup() { return cleanupAttempt(this); },
         getConversationId: () => conversationId,
         getUsage: () => reportedUsage,
+        timing,
         release,
       };
     } catch (error) {
@@ -204,8 +210,20 @@ async function cleanupAttempt(attempt) {
   attempt.release();
 }
 
+function logSlowAttempt(attempt) {
+  const t = attempt && attempt.timing;
+  if (!t) return;
+  const total = Date.now() - t.startedAt;
+  if (total < 10000) return;
+  const parts = [`sessionReady=${t.sessionReadyMs ?? '-'}ms`];
+  if (t.upstreamHeadersMs != null) parts.push(`upstreamHeaders=${t.upstreamHeadersMs}ms`);
+  if (t.upstreamFirstDeltaMs != null) parts.push(`upstreamFirstDelta=${t.upstreamFirstDeltaMs}ms`);
+  accounts.log('info', `聊天请求完成 总耗时 ${total}ms（${parts.join(' ')}）`);
+}
+
 async function finishAttempt(attempt, { abort = false } = {}) {
   if (!attempt || attempt.finished) return;
+  logSlowAttempt(attempt);
   if (abort) {
     try { attempt.controller.abort(); } catch {}
   }

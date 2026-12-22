@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "liulei92.doubao-jie-gateway",
   "name": { "default": "Doubao Jie Gateway", "zh-CN": "豆包姐网关" },
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "liulei92",
   "repository": "https://github.com/liulei92/aiverse-plugins",
   "description": { "default": "OpenAI-compatible local gateway for Doubao Work accounts with chat, Responses, quota, account strategies, SSE and Seedream image generation.", "zh-CN": "豆包工作账号的本地 OpenAI 兼容网关，支持 WebView 与 Cookie 登录、聊天（/v1/chat/completions）、Responses（/v1/responses）、额度查询、账号策略与 Seedream 绘画（/v1/images/generations）。" },

@@ -84,6 +84,24 @@ await test('first-byte timeout defaults to 300 seconds and validates 1..900', as
 await test('models parse office SSR menu and merge with baseline', async () => {
  const dynamic=modelCatalog.parseModels({data:{modeSelectData:{menuConfV2:{mode_list:{item_list:[{default_conversation_mode:'office',mode_id:3,agent_mode:1,model_list:{item_list:[{model_item_key:'person-test-260101',name:'Test Model',model_extra_params:{total_window_size:123456},reasoning_effort_config:{option_list:[{level:3}],default_level:3},tag_list:[{text:'0.5x'}],conversation_mode_list:['office']}]}}]}}}}}); assert(dynamic); const merged=modelCatalog.mergeCatalogs(dynamic,modelCatalog.BASELINE); assert(merged.has('test')); assert.equal(merged.get('test').context,123456); assert.equal(merged.get('test').rate,0.5);
 });
+await test('models with context_length_config 1m declare 1M context and memory_profile_key', async () => {
+ const make = (key, name, cfg) => modelCatalog.parseModels({data:{modeSelectData:{menuConfV2:{mode_list:{item_list:[{default_conversation_mode:'office',mode_id:'3',agent_mode:1,model_list:{item_list:[{model_item_key:key,name,model_extra_params:{total_window_size:'300000'},...(cfg?{context_length_config:{option_list:cfg}}:{}),reasoning_effort_config:{option_list:[{level:3}],default_level:3},conversation_mode_list:['office']}]}}]}}}}});
+ const wide = make('person-test-wide-260101', 'Test Wide', [{key:'256k'},{key:'300k'},{key:'1m'}]).get('test-wide');
+ assert.equal(wide.context, 1000000); assert.equal(wide.memoryProfileKey, '1m');
+ const narrow = make('person-test-narrow-260101', 'Test Narrow', [{key:'256k'},{key:'300k'}]).get('test-narrow');
+ assert.equal(narrow.context, 300000); assert.equal(narrow.memoryProfileKey, undefined);
+ assert.equal(modelCatalog.BASELINE.get('deepseek-v4.1-flash').context, 1000000);
+ assert.equal(modelCatalog.BASELINE.get('deepseek-v4.1-flash').memoryProfileKey, '1m');
+ assert.equal(modelCatalog.BASELINE.get('kimi-k3.1-pro').context, 1000000);
+ assert.equal(modelCatalog.BASELINE.get('kimi-k3.1-pro').memoryProfileKey, '1m');
+ assert.equal(modelCatalog.BASELINE.get('mimo-v2.6-pro').context, 300000);
+ assert.equal(modelCatalog.BASELINE.get('qwen-3.8-max').context, 300000);
+});
+await test('SSR menu under menuConfV2 only is parsed', async () => {
+ const html = `<script>window.__DATA__={"menuConfV2":{"mode_list":{"item_list":[{"default_conversation_mode":"office","mode_id":"3","agent_mode":1,"model_list":{"item_list":[{"model_item_key":"person-ssr-only-260101","name":"SSR Only","model_extra_params":{"total_window_size":"300000"},"reasoning_effort_config":{"option_list":[{"level":3}],"default_level":3},"conversation_mode_list":["office"]}]}}]}}};</script>`;
+ const parsed = modelCatalog.parseSsrModels(html);
+ assert(parsed); assert(parsed.has('ssr-only'));
+});
 await test('dynamic catalog merges authenticated live models with baseline', async () => {
  await accounts.update(list=>{list.push(accounts.makeAccount({uid:'live-1',name:'live',cookies:{sessionid:'cookie'}}));}); dynamicCatalog.resetForTest();
  const html=JSON.stringify({modeSelectData:{menuConfV2:{mode_list:{item_list:[{mode_id:'3',agent_mode:1,default_conversation_mode:'office',model_list:{item_list:[{model_item_key:'person-live-extra-260101',name:'Live Extra',conversation_mode_list:['office'],model_extra_params:{total_window_size:'123456'},reasoning_effort_config:{default_level:5,option_list:[{level:5}]},tag_list:[{type:2,text:'0.4x'}]}]}}]}}}});
@@ -388,6 +406,7 @@ await test('chat completions non-stream sends work request, parses reasoning and
  assert.equal(body.option.conversation_init_ext.model_item_key, 'person-kimi-k3-1-pro-261111');
  assert.equal(body.option.conversation_init_ext.reasoning_effort, '5');
  assert.equal(body.option.model_config.model_extra_params.total_window_size, '300000');
+ assert.equal(body.option.model_config.memory_profile_key, '1m');
  assert.equal(body.option.model_config.model_extra_params.memory_profile, '300k_230');
  assert.equal(body.option.need_create_conversation, true);
  assert.equal(body.messages[0].content_block[0].content.text_block.text, '你好');

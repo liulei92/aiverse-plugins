@@ -12,7 +12,7 @@
 
 ## 端点与功能
 
-- `/v1/models`：工作模式模型基线（16 个）与账号动态目录取并集，含倍率 / 能力 / 推理强度
+- `/v1/models`：工作模式模型基线（16 个）与账号动态目录取并集，含倍率 / 能力 / 推理强度；在线菜单的 `context_length_config` 含 `1m` 的模型声明 1000000 上下文，请求时带 `memory_profile_key: "1m"`
 - `/v1/chat/completions`：非流式与 SSE，支持 reasoning、工具调用、usage；
   带 tools 的请求先判形态——纯文本立刻逐块转发，工具 JSON 收完整再解析
 - `/v1/responses`：非流式与 SSE
@@ -32,7 +32,7 @@
 - 端口（默认 6768）、允许局域网访问（监听 `0.0.0.0`）、自动启动、调度策略、限流冷却（1–1440 分钟）、
   上游首字节超时（1–900 秒，默认 300，只卡首帧）、访问密钥
 - 凭据只存宿主 `host.secrets`，普通元数据只存引用
-- 日志：系统 / 请求两个页签，JSONL 持久化；请求日志含耗时与首字耗时（ttftMs）
+- 日志：系统 / 请求两个页签，JSONL 持久化；请求日志含耗时与首字耗时（ttftMs）；总耗时 ≥10 秒的聊天请求另记一行分段耗时（sessionReady / upstreamHeaders / upstreamFirstDelta）
 
 ## 测试
 

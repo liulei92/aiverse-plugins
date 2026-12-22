@@ -463,7 +463,7 @@ function upstreamBody(session, prepared, selected, attachments = [], reuse = und
       conversation_mode: 2,
       conversation_init_option: { need_ack_conversation: true },
       conversation_init_ext: { model_item_key: selected.key, mode_id: selected.modeId, reasoning_effort: String(selected.level) },
-      model_config: { model_item_key: selected.key, model_extra_params: selected.extraParams, reasoning_effort: selected.level },
+      model_config: { model_item_key: selected.key, model_extra_params: selected.extraParams, reasoning_effort: selected.level, ...(selected.memoryProfileKey ? { memory_profile_key: selected.memoryProfileKey } : {}) },
       aggregate_params: {
         conversation_mode: '2',
         mode_id: selected.modeId,

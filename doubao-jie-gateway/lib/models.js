@@ -48,6 +48,18 @@ const STABLE_IDS = {
   'person-deepseek-v4.1-flash': 'deepseek-v4.1-flash',
 };
 
+const ONE_MILLION_CONTEXT = 1_000_000;
+const ONE_MILLION_KEY_PATTERNS = [
+  /^person-deepseek-v4[.-]1-flash(?:-|$)/,
+  /^person-deepseek-v4-pro(?:-|$)/,
+  /^person-glm-5[.-]3(?:-flash)?(?:-|$)/,
+  /^person-glm-5[.-]4(?:-|$)/,
+  /^person-kimi-k3(?:[.-]1-pro(?:-highspeed)?)?(?:-|$)/,
+  /^person-mimo-v2[.-]6-flash(?:-|$)/,
+  /^person-qwen4-max(?:-|$)/,
+];
+const ONE_MILLION_IDS = new Set(['deepseek-v4.1-flash', 'deepseek-v4-pro']);
+
 function readRate(tags) {
   for (const tag of Array.isArray(tags) ? tags : []) {
     const text = String(tag?.text ?? tag ?? '')
@@ -80,6 +92,7 @@ function toEntry(item, modeId, modeAgentMode) {
   if (Array.isArray(modes) && modes.length && !modes.includes('office')) return null;
   const name = String(item.name ?? key);
   const id = String(item.id || slugify(name, key));
+  if (!id) return null;
   const rawLevels = Array.isArray(item.reasoning_effort_config?.option_list)
     ? item.reasoning_effort_config.option_list.map((x) => x.level)
     : (Array.isArray(item.levels) ? item.levels : []);
@@ -90,6 +103,10 @@ function toEntry(item, modeId, modeAgentMode) {
   if (!extra.total_window_size && Number.isSafeInteger(window) && window > 0) extra.total_window_size = String(window);
   if (!extra.memory_profile) extra.memory_profile = window >= 300000 ? '300k_230' : '256k';
   const rate = readRate(item.tag_list || (item.tag ? [{ text: item.tag }] : []));
+  const lengthOptions = Array.isArray(item.context_length_config?.option_list) ? item.context_length_config.option_list : undefined;
+  const oneMillion = lengthOptions
+    ? lengthOptions.some((option) => option?.key === '1m')
+    : (ONE_MILLION_IDS.has(id) || ONE_MILLION_KEY_PATTERNS.some((re) => re.test(key)));
   return {
     id,
     name,
@@ -98,7 +115,8 @@ function toEntry(item, modeId, modeAgentMode) {
     modeId: String(modeId ?? ''),
     agentMode: Number(item.agent_mode ?? item.agentMode ?? modeAgentMode ?? 1),
     extraParams: extra,
-    context: Number.isSafeInteger(window) && window > 0 ? window : 0,
+    ...(oneMillion ? { memoryProfileKey: '1m' } : {}),
+    context: oneMillion ? ONE_MILLION_CONTEXT : (Number.isSafeInteger(window) && window > 0 ? window : 0),
     output: Number(item.max_output_tokens ?? item.output ?? 0),
     levels,
     defaultEffort: EFFORT_NAMES[item.reasoning_effort_config?.default_level ?? item.defaultLevel] || Object.keys(levels)[0] || '',
@@ -142,18 +160,26 @@ function endOfObject(source, start) {
 
 function parseSsrModels(html) {
   if (typeof html !== 'string') return null;
-  const marker = '"modeSelectData"';
-  let at = 0;
-  while ((at = html.indexOf(marker, at)) >= 0) {
-    let i = at + marker.length;
-    while (/\s/.test(html[i] || '')) i += 1;
-    if (html[i++] !== ':') continue;
-    while (/\s/.test(html[i] || '')) i += 1;
-    if (html[i] !== '{') continue;
-    const end = endOfObject(html, i);
-    if (end < 0) continue;
-    try { const parsed = parseModels({ modeSelectData: JSON.parse(html.slice(i, end)) }); if (parsed) return parsed; } catch {}
-    at = end;
+  for (const marker of ['"modeSelectData"', '"menuConfV2"']) {
+    let at = 0;
+    for (;;) {
+      const found = html.indexOf(marker, at);
+      if (found < 0) break;
+      at = found + marker.length;
+      let i = at;
+      while (/\s/.test(html[i] || '')) i += 1;
+      if (html[i++] !== ':') continue;
+      while (/\s/.test(html[i] || '')) i += 1;
+      if (html[i] !== '{') continue;
+      const end = endOfObject(html, i);
+      if (end < 0) continue;
+      try {
+        const data = JSON.parse(html.slice(i, end));
+        const parsed = marker === '"modeSelectData"' ? parseModels({ modeSelectData: data }) : parseModels({ menuConfV2: data });
+        if (parsed) return parsed;
+      } catch {}
+      at = end;
+    }
   }
   return null;
 }
