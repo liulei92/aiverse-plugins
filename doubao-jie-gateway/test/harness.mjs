@@ -26,6 +26,7 @@ const quotaLib = require(path.join(root, 'lib/quota.js'));
 const checkinLib = require(path.join(root, 'lib/checkin.js'));
 const accountPool = require(path.join(root, 'lib/account-pool.js'));
 const accountLock = require(path.join(root, 'lib/account-lock.js'));
+const contextLib = require(path.join(root, 'lib/context.js'));
 let passed = 0;
 function mockHeaders(map = {}) { const lower = {}; for (const [k, v] of Object.entries(map)) lower[String(k).toLowerCase()] = String(v); return { get: (name) => lower[String(name).toLowerCase()] || '' }; }
 function mockResponse(status, body, contentType = 'application/json', extraHeaders = {}) { const text = typeof body === 'string' ? body : JSON.stringify(body); return { ok: status >= 200 && status < 300, status, headers: mockHeaders({ 'content-type': contentType, ...extraHeaders }), text: async () => text }; }
@@ -34,7 +35,8 @@ function imageSse(url) { const payload = { patch_op: [{ patch_value: { content_b
 function mockStreamResponse(status, chunks, extraHeaders = {}) { const encoder = new TextEncoder(); const list = Array.isArray(chunks) ? chunks : [chunks]; const stream = new ReadableStream({ start(controller) { for (const chunk of list) controller.enqueue(encoder.encode(chunk)); controller.close(); } }); return new Response(stream, { status, headers: { 'content-type': 'text/event-stream', ...extraHeaders } }); }
 function chatSse({ content = '', reasoning = '', conversationId = '555', usage = null } = {}) { const blocks = []; if (reasoning) blocks.push({ block_id: 'r1', block_type: 10040, content: { text_block: { text: reasoning } } }); if (content) blocks.push({ block_id: 'b1', block_type: 10000, content: { text_block: { text: content } } }); const events = [`event: SSE_ACK\ndata: ${JSON.stringify({ ack_client_meta: { conversation_id: conversationId } })}\n\n`, `event: FULL_MSG_NOTIFY\ndata: ${JSON.stringify({ message: { user_type: 2, message_id: 'm1', content_block: blocks } })}\n\n`]; if (usage) events.push(`event: STREAM_CHUNK\ndata: ${JSON.stringify({ message_id: 'm1', patch_op: [{ patch_object: 50, patch_value: { ext: { context_window_usage: JSON.stringify(usage) } } }] })}\n\n`); events.push('event: SSE_REPLY_END\ndata: {"end_type":3}\n\n'); return events.join(''); }
 function chatFetcher({ uid, bot = 'bot-chat', sse, onCompletion, completionResponse }) { const calls = []; const fetcher = async (url, init = {}) => { const u = new URL(String(url)); calls.push({ u, init }); if (u.pathname === '/passport/account/info/v2/') return mockResponse(200, { data: { user_id_str: uid, screen_name: uid } }); if (u.pathname === '/alice/user/launch') return mockResponse(200, { data: { assistant_bot_id: bot, config: { web_id: '777777' } } }); if (u.pathname === '/chat/completion') { if (onCompletion) onCompletion(u, init); if (completionResponse) return typeof completionResponse === 'function' ? completionResponse(u, init) : completionResponse; return mockStreamResponse(200, sse); } if (u.pathname === '/im/conversation/batch_del_user_conv') return mockResponse(200, { status_code: 0, downlink_body: { batch_delete_user_conversation_downlink_body: { result: { '555': true } } } }); throw new Error(`unexpected ${u.pathname}`); }; return { fetcher, calls }; }
-async function test(name, fn) { await fn(); passed++; console.log(`PASS ${name}`); }
+function clearContexts() { fs.rmSync(path.join(tmp, 'contexts'), { recursive: true, force: true }); }
+async function test(name, fn) { clearContexts(); await fn(); passed++; console.log(`PASS ${name}`); }
 store.attachMemory();
 await accounts.warm();
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json'), 'utf8'));
@@ -412,10 +414,136 @@ await test('chat completions non-stream sends work request, parses reasoning and
  assert.equal(body.option.need_create_conversation, true);
  assert.equal(body.messages[0].content_block[0].content.text_block.text, '你好');
  await new Promise((resolve) => setTimeout(resolve, 15));
- const del = calls.find((c) => c.u.pathname === '/im/conversation/batch_del_user_conv'); assert(del);
- const delBody = JSON.parse(del.init.body);
- assert.equal(delBody.cmd, 4171);
- assert.deepEqual(delBody.uplink_body.batch_delete_user_conversation_uplink_body.conversation_id, ['555']);
+ const del = calls.find((c) => c.u.pathname === '/im/conversation/batch_del_user_conv');
+ assert.equal(del, undefined, '成功且已交给 registry 的会话不应再删除');
+ const registry = new contextLib.ConversationRegistry('chat-1001');
+ const files = fs.readdirSync(registry.dir).filter((name) => name.endsWith('.json'));
+ assert.equal(files.length, 1);
+ const stored = JSON.parse(fs.readFileSync(path.join(registry.dir, files[0]), 'utf8'));
+ assert.equal(stored.conversationId, '555');
+ assert.equal(stored.messageIndex, 2);
+});
+await test('conversation reuse hits on same prefix and sends only delta', async () => {
+ const { fetcher, calls } = chatFetcher({ uid: 'chat-1001', sse: chatSse({ content: '回复一', conversationId: '555' }) });
+ await chatLib.complete({ model: 'kimi-k3.1-pro', messages: [{ role: 'user', content: '第一问' }] }, { fetcher });
+ const result = await chatLib.complete({ model: 'kimi-k3.1-pro', messages: [
+  { role: 'user', content: '第一问' },
+  { role: 'assistant', content: '回复一' },
+  { role: 'user', content: '第二问' },
+ ] }, { fetcher });
+ const completions = calls.filter((c) => c.u.pathname === '/chat/completion');
+ assert.equal(completions.length, 2);
+ const first = JSON.parse(completions[0].init.body);
+ assert.equal(first.option.need_create_conversation, true);
+ assert.equal(first.client_meta.conversation_id, '');
+ const second = JSON.parse(completions[1].init.body);
+ assert.equal(second.option.need_create_conversation, false);
+ assert.equal(second.client_meta.conversation_id, '555');
+ assert.equal(second.client_meta.last_message_index, 2);
+ assert.equal(second.messages[0].content_block[0].content.text_block.text, '第二问');
+ assert.equal(calls.some((c) => c.u.pathname === '/im/conversation/batch_del_user_conv'), false);
+ assert(result.payload.usage.prompt_tokens_details.cached_tokens > 0, '复用会话应报告命中缓存 token');
+});
+await test('conversation reuse misses when history changes', async () => {
+ const { fetcher, calls } = chatFetcher({ uid: 'chat-1001', sse: chatSse({ content: '回复一', conversationId: '555' }) });
+ await chatLib.complete({ model: 'kimi-k3.1-pro', messages: [{ role: 'user', content: '原问题' }] }, { fetcher });
+ await chatLib.complete({ model: 'kimi-k3.1-pro', messages: [
+  { role: 'user', content: '改过的问题' },
+  { role: 'assistant', content: '回复一' },
+  { role: 'user', content: '追问' },
+ ] }, { fetcher });
+ const completions = calls.filter((c) => c.u.pathname === '/chat/completion');
+ const second = JSON.parse(completions[1].init.body);
+ assert.equal(second.option.need_create_conversation, true);
+ assert.equal(second.client_meta.conversation_id, '');
+});
+await test('conversation reuse misses when model changes', async () => {
+ const { fetcher, calls } = chatFetcher({ uid: 'chat-1001', sse: chatSse({ content: '回复一', conversationId: '555' }) });
+ await chatLib.complete({ model: 'kimi-k3.1-pro', messages: [{ role: 'user', content: '同一问题' }] }, { fetcher });
+ await chatLib.complete({ model: 'glm-5.4', messages: [
+  { role: 'user', content: '同一问题' },
+  { role: 'assistant', content: '回复一' },
+  { role: 'user', content: '继续' },
+ ] }, { fetcher });
+ const completions = calls.filter((c) => c.u.pathname === '/chat/completion');
+ const second = JSON.parse(completions[1].init.body);
+ assert.equal(second.option.need_create_conversation, true);
+ assert.equal(second.client_meta.conversation_id, '');
+});
+await test('conversation key strips system-reminder blocks before hashing', async () => {
+ const selected = { key: 'k', modeId: '3', agentMode: 1 };
+ const plain = contextLib.conversationKey([
+  { role: 'user', content: '问题A' },
+  { role: 'assistant', content: '回复一' },
+  { role: 'user', content: '继续' },
+ ], selected);
+ const noisy = contextLib.conversationKey([
+  { role: 'user', content: '问题A\n<system-reminder>日期变了</system-reminder>' },
+  { role: 'assistant', content: '回复一' },
+  { role: 'user', content: '继续' },
+ ], selected);
+ assert.equal(noisy.key, plain.key);
+ const { fetcher, calls } = chatFetcher({ uid: 'chat-1001', sse: chatSse({ content: '回复一', conversationId: '555' }) });
+ await chatLib.complete({ model: 'kimi-k3.1-pro', messages: [{ role: 'user', content: '问题A' }] }, { fetcher });
+ await chatLib.complete({ model: 'kimi-k3.1-pro', messages: [
+  { role: 'user', content: '问题A\n<system-reminder>日期变了</system-reminder>' },
+  { role: 'assistant', content: '回复一' },
+  { role: 'user', content: '继续' },
+ ] }, { fetcher });
+ const completions = calls.filter((c) => c.u.pathname === '/chat/completion');
+ const second = JSON.parse(completions[1].init.body);
+ assert.equal(second.option.need_create_conversation, false);
+ assert.equal(second.client_meta.conversation_id, '555');
+});
+await test('compact reuse delta sends only the new content with a short tool reminder', async () => {
+ const tools = [{ type: 'function', function: { name: 'get_weather', description: '查天气', parameters: { type: 'object', properties: { city: { type: 'string' } } } } }];
+ const { fetcher, calls } = chatFetcher({ uid: 'chat-1001', sse: chatSse({ content: '回复一', conversationId: '555' }) });
+ await chatLib.complete({ model: 'kimi-k3.1-pro', messages: [{ role: 'system', content: '全局规则' }, { role: 'user', content: '第一问' }], tools, tool_choice: 'auto' }, { fetcher });
+ await chatLib.complete({ model: 'kimi-k3.1-pro', messages: [
+  { role: 'system', content: '全局规则' },
+  { role: 'user', content: '第一问' },
+  { role: 'assistant', content: '回复一' },
+  { role: 'user', content: '第二问' },
+ ], tools, tool_choice: 'auto' }, { fetcher });
+ const completions = calls.filter((c) => c.u.pathname === '/chat/completion');
+ const firstText = JSON.parse(completions[0].init.body).messages[0].content_block[0].content.text_block.text;
+ assert(firstText.includes('你在一次 API 调用中扮演 assistant'));
+ assert(firstText.includes('全局规则'));
+ const second = JSON.parse(completions[1].init.body);
+ assert.equal(second.option.need_create_conversation, false);
+ assert.equal(second.client_meta.conversation_id, '555');
+ const secondText = second.messages[0].content_block[0].content.text_block.text;
+ assert.equal(secondText, '第二问\n\n（按首轮工具传输协议回复。）');
+ assert(!secondText.includes('你在一次 API 调用中扮演 assistant'));
+ assert(!secondText.includes('全局规则'));
+});
+await test('conversation key changes when system prompt or tools change', async () => {
+ const tools = [{ type: 'function', function: { name: 'get_weather', description: '查天气', parameters: { type: 'object', properties: { city: { type: 'string' } } } } }];
+ const { fetcher, calls } = chatFetcher({ uid: 'chat-1001', sse: chatSse({ content: '回复一', conversationId: '555' }) });
+ await chatLib.complete({ model: 'kimi-k3.1-pro', messages: [{ role: 'system', content: '规则甲' }, { role: 'user', content: '问题X' }], tools, tool_choice: 'auto' }, { fetcher });
+ await chatLib.complete({ model: 'kimi-k3.1-pro', messages: [
+  { role: 'system', content: '规则乙' },
+  { role: 'user', content: '问题X' },
+  { role: 'assistant', content: '回复一' },
+  { role: 'user', content: '继续' },
+ ], tools, tool_choice: 'auto' }, { fetcher });
+ const completions = calls.filter((c) => c.u.pathname === '/chat/completion');
+ const second = JSON.parse(completions[1].init.body);
+ assert.equal(second.option.need_create_conversation, true);
+ assert.equal(second.client_meta.conversation_id, '');
+});
+await test('compact reuse delta switch defaults on and can fall back to full preamble', async () => {
+ assert.equal(config.read().compactReuseDelta, true);
+ const body = {
+  model: 'kimi-k3.1-pro',
+  messages: [{ role: 'system', content: '全局规则' }, { role: 'user', content: '本轮问题' }],
+  tools: [{ type: 'function', function: { name: 'get_weather', description: '查天气', parameters: { type: 'object', properties: { city: { type: 'string' } } } } }],
+ };
+ const compact = chatLib.prepareRequest(body);
+ assert.equal(compact.delta, '本轮问题\n\n（按首轮工具传输协议回复。）');
+ const full = chatLib.prepareRequest(body, { compactReuseDelta: false });
+ assert(full.delta.includes('你在一次 API 调用中扮演 assistant'));
+ assert(full.delta.includes('全局规则'));
 });
 await test('chat completions streams SSE chunks, separates reasoning, and emits final usage', async () => {
  const sse = chatSse({ content: '流式回答。', reasoning: '思考中。', usage: { system_prompt: 50, messages: 10, skills: 0, tools: 0 } });
@@ -629,6 +757,7 @@ await test('HTTP loopback serves /v1/chat/completions non-stream and SSE with au
   assert.equal(streamRes.status, 200); assert.match(streamRes.headers.get('content-type'), /text\/event-stream/);
   const sseText = await streamRes.text();
   assert.match(sseText, /chat\.completion\.chunk/); assert.match(sseText, /"content":"环回聊天"/); assert.match(sseText, /data: \[DONE\]/);
+  await new Promise((resolve) => setTimeout(resolve, 50));
   assert(logs.list().calls.some((entry) => entry.route === '/v1/chat/completions' && entry.ttftMs !== undefined), '流式请求日志要记录网关侧首块耗时 ttftMs');
   const tokenEntry = logs.list().calls.find((entry) => entry.route === '/v1/chat/completions' && entry.outputTokens !== undefined);
   assert(tokenEntry && Number.isFinite(tokenEntry.inputTokens) && tokenEntry.outputTokens > 0, '流式请求日志要记录输入输出 token');
@@ -882,7 +1011,53 @@ await test('config page registers host UI kit and exposes account drawer control
  assert(html.includes('cooldown-panel'));
  assert(html.includes('复制登录凭证'));
  assert(html.includes('ui.copy_credentials'));
+ assert(html.includes('settings.compactReuseDelta'));
+ assert(html.includes('复用会话精简发送'));
  assert.deepEqual(["tab==='accounts'", "tab==='models'", "tab==='settings'", "tab==='logs'"].map((x) => html.includes(x)), [true, true, true, true]);
+});
+await test('conversation registry prune evicts expired and over-limit records with server cleanup', async () => {
+ const registry = new contextLib.ConversationRegistry('prune-test');
+ const keyOf = (n) => n.toString(16).padStart(32, '0');
+ for (let i = 1; i <= 33; i += 1) {
+  await registry.put(keyOf(i), { conversationId: `10${i}`, messageIndex: 2 });
+ }
+ const evicted = [];
+ await registry.prune((record) => evicted.push(record.conversationId));
+ assert.equal(evicted.length, 1, '超过 32 条应淘汰 1 条');
+ assert.equal(fs.readdirSync(registry.dir).filter((name) => name.endsWith('.json')).length, 32);
+ const expiredKey = 'a'.repeat(32);
+ await registry.put(expiredKey, { conversationId: '9001', messageIndex: 2 });
+ const old = new Date(Date.now() - contextLib.TTL_MS - 60_000);
+ fs.utimesSync(registry.file(expiredKey), old, old);
+ const evicted2 = [];
+ await registry.prune((record) => evicted2.push(record.conversationId));
+ assert.deepEqual(evicted2, ['9001']);
+ assert.equal(fs.readdirSync(registry.dir).filter((name) => name.endsWith('.json')).length, 32);
+});
+await test('failed chat request deletes temporary conversation and does not keep registry entry', async () => {
+ await accounts.update((list) => { list.splice(0); list.push(accounts.makeAccount({ uid: 'reuse-fail-1', name: '失败清理', cookies: { sessionid: 'secret-fail' } })); });
+ const calls = [];
+ const fetcher = async (url, init = {}) => {
+  const u = new URL(String(url)); calls.push({ u, init });
+  if (u.pathname === '/passport/account/info/v2/') return mockResponse(200, { data: { user_id_str: 'reuse-fail-1', screen_name: 'fail' } });
+  if (u.pathname === '/alice/user/launch') return mockResponse(200, { data: { assistant_bot_id: 'bot-fail' } });
+  if (u.pathname === '/chat/completion') return mockStreamResponse(200, 'event: SSE_ACK\ndata: {"ack_client_meta":{"conversation_id":"777"}}\n\nevent: SSE_REPLY_END\ndata: {"end_type":3}\n\n');
+  if (u.pathname === '/im/conversation/batch_del_user_conv') return mockResponse(200, { status_code: 0, downlink_body: { batch_delete_user_conversation_downlink_body: { result: { '777': true } } } });
+  throw new Error(`unexpected ${u.pathname}`);
+ };
+ try {
+  await assert.rejects(() => chatLib.complete({ model: 'glm-5.4', messages: [{ role: 'user', content: '会失败的请求' }] }, { fetcher }), (e) => e.status === 502 && e.code === 'empty_stream');
+  const del = calls.find((c) => c.u.pathname === '/im/conversation/batch_del_user_conv');
+  assert(del, '失败请求应删除临时会话');
+  const delBody = JSON.parse(del.init.body);
+  assert.equal(delBody.cmd, 4171);
+  assert.deepEqual(delBody.uplink_body.batch_delete_user_conversation_uplink_body.conversation_id, ['777']);
+  const registry = new contextLib.ConversationRegistry('reuse-fail-1');
+  assert.equal(fs.existsSync(registry.dir), false);
+ } finally {
+  accountPool.resetForTest();
+  await accounts.update((list) => { list.splice(0); });
+ }
 });
 console.log(`RESULT ${passed} passed, 0 failed`);
 fs.rmSync(tmp,{recursive:true,force:true});

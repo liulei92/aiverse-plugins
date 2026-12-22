@@ -97,10 +97,11 @@ python3 scripts/validate_index.py
 - 多账号池：显示顺序 / 轮转 / 额度优先三种调度；同账号 FIFO 串行；401 标记失效，429 / 403 / 5xx / 超时按账号或模型冷却，冷却可在账号行展开并重置；账号级风控（captcha）冷却 5 分钟（只读探测提前解除）+ 同账号最小请求间隔 3 秒；
 - 端点：`/v1/models`、`/v1/chat/completions`（非流式与 SSE，reasoning / 工具调用 / usage）、`/v1/responses`、`/v1/images/generations`、`/v1/quota`、`/health`；
 - 带 tools 的流式请求先判形态：纯文本立刻逐块转发，工具 JSON 收完整再解析；上游首字节超时默认 300 秒（1–900 可配）；
+- 会话复用：按历史前缀（剥掉 `<system-reminder>`）与模型/模式/提示词工具指纹缓存豆包 conversation_id，TTL 2 小时、每账号最多 32 条；命中只发本轮增量（设置页可关精简发送），失败或淘汰时删服务端会话；
 - 额度只读查询（订阅、活动赠送、企业窗口、额度卡、签到状态）；不代签；
 - 凭据只存宿主 `host.secrets`；WebView 登录与粘贴 Cookie 两种入库方式；
 - 账号「更多」抽屉：置顶 / 上移 / 下移 / 复检账号 / 复制登录凭证 / 删除账号；
-- 设置页：端口、局域网访问、自动启动、调度策略、冷却时长、首字节超时、访问密钥；
+- 设置页：端口、局域网访问、自动启动、调度策略、冷却时长、首字节超时、复用会话精简发送、访问密钥；
 - 日志：系统 / 请求两页，JSONL 持久化；请求日志含耗时、首字耗时（ttftMs）与 token（↑in ↓out）；总耗时 ≥10 秒的聊天请求另记一行分段耗时（sessionReady / upstreamHeaders / upstreamFirstDelta）。
 
 上手：
@@ -113,7 +114,7 @@ python3 scripts/validate_index.py
 
 - 模型上下文：在线菜单的 `context_length_config` 含 `1m` 的模型声明 1M 上下文并在请求中带 `memory_profile_key: "1m"`（DeepSeek V4.1 Flash / V4 Pro、GLM 5.3 系 / 5.4、Kimi K3 系、Qwen 4 Max、MiMo V2.6 Flash）；其余取菜单值（多数 300K / 豆包系 256K）；
 - 上游没有逐请求积分明细；额度只读，不代签；
-- 图片输入上传、会话复用尚未接入。
+- 图片输入上传尚未接入。
 
 协议核心移植自 [miaocell/magpie-doubao-work-auth](https://github.com/miaocell/magpie-doubao-work-auth)（MIT），许可与来源声明见 [`doubao-jie-gateway/LICENSE`](doubao-jie-gateway/LICENSE)。
 

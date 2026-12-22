@@ -124,7 +124,7 @@ function effortName(value) {
  */
 const DEFAULT_IMAGE_PROMPT = '请看这张图片并说明内容。'
 
-function prepareRequest(input) {
+function prepareRequest(input, options = {}) {
   if (!input || typeof input !== 'object') throw new ProviderError('请求体不是对象。', 400, 'invalid_request')
   if (typeof input.model !== 'string' || !input.model) throw new ProviderError('请求缺少 model。', 400, 'invalid_request')
   if (!Array.isArray(input.messages) || !input.messages.length) throw new ProviderError('请求缺少 messages。', 400, 'invalid_request')
@@ -231,7 +231,13 @@ function prepareRequest(input) {
     // 复用会话时发给上游的那一段：只有这一轮的新内容 + 指令头。
     // 历史已经在服务端了，再发一遍既浪费带宽也让缓存失效。
     // 这里的 preamble / suffix 仍然要给：模型每次调用都需要知道自己的角色和输出格式。
-    delta: buildDelta(preamble, suffix, conversation, instructions, toolsEnabled, input, structured, format, budget),
+    delta: buildDelta(preamble, suffix, conversation, instructions, toolsEnabled, input, structured, format, budget, options.compactReuseDelta !== false),
+    // 全局提示词与工具定义指纹：变化后会话键不同，自动新建会话
+    contextSignature: crypto.createHash('sha256').update(JSON.stringify({
+      instructions: instructions.map((item) => [item.role, item.content]),
+      tools: toolsEnabled ? tools : null,
+      format: structured ? format : null,
+    })).digest('hex').slice(0, 16),
     // 和「未压缩时本该发的文本」比，不用固定的 preamble+JSON 形式——
     // 纯对话现在是直发原文，比较基准得跟着变
     promptTruncated: prompt !== build(needsPreamble ? JSON.stringify(payload) : plainText(conversation)),
@@ -339,7 +345,7 @@ function normalizeMessage(message) {
  * 只放这一轮的新内容，历史由服务端持有。
  * 同样不包裹 JSON——网页版复用会话时发的就是这一轮的原始问句。
  */
-function buildDelta(preamble, suffix, conversation, instructions, toolsEnabled, input, structured, format, budget) {
+function buildDelta(preamble, suffix, conversation, instructions, toolsEnabled, input, structured, format, budget, compact = true) {
   const last = conversation[conversation.length - 1]
   if (!last) return ''
 
@@ -347,6 +353,17 @@ function buildDelta(preamble, suffix, conversation, instructions, toolsEnabled, 
   const content = String(last.content ?? '')
 
   let out
+  if (compact) {
+    // 精简模式：历史与指令已在服务端会话里，这里只发本轮内容；
+    // 带工具或结构化输出时补一行短提醒，避免模型忘了约定格式。
+    const reminder = toolsEnabled
+      ? '\n\n（按首轮工具传输协议回复。）'
+      : (structured ? '\n\n（按首轮要求的结构化格式回复。）' : '');
+    const body = last.role === 'tool' ? `工具返回结果：\n${content}` : content;
+    out = body + reminder;
+    if (out.length > 240_000) out = content.slice(0, 2000) + reminder;
+    return out;
+  }
   if (!needsPreamble) {
     out = content
   } else {

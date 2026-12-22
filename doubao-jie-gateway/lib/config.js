@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const PLUGIN_ID = 'liulei92.doubao-jie-gateway';
-const DEFAULTS = Object.freeze({ port: 6768, lan: false, autoStart: true, strategy: 'order', rateLimitCooldownMinutes: 10, firstByteTimeoutSeconds: 300 });
+const DEFAULTS = Object.freeze({ port: 6768, lan: false, autoStart: true, strategy: 'order', rateLimitCooldownMinutes: 10, firstByteTimeoutSeconds: 300, compactReuseDelta: true });
 const STRATEGIES = Object.freeze(['order', 'roundrobin', 'credit']);
 let cachedDir = null;
 function dataDir() {

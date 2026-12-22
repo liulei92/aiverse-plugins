@@ -7,6 +7,8 @@ const modelState = require('./model-catalog');
 const { DoubaoSession } = require('./doubao-work');
 const { prepareRequest, upstreamBody, decodeReply } = require('./protocol');
 const { readDoubao } = require('./stream');
+const { ConversationRegistry, conversationKey } = require('./context');
+const { ConversationLease } = require('./lease');
 const { ProviderError, quotaWallError } = require('./errors');
 const { probeQuotaWall } = require('./quota-wall');
 const accountLock = require('./account-lock');
@@ -145,6 +147,10 @@ function startAttempt(account, prepared, selected, { fetcher, clientSignal, firs
       }
     }
     const session = new DoubaoSession(account.cookies, { fetcher });
+    let registry = null;
+    let ctxKey = 'empty';
+    let reuse = undefined;
+    let lease = null;
     let firstTimer = null;
     let timedOut = false;
 
@@ -162,7 +168,14 @@ function startAttempt(account, prepared, selected, { fetcher, clientSignal, firs
       if (String(identity.uid) !== String(account.uid)) {
         throw new ProviderError('Cookie 对应的账号 UID 与保存记录不匹配。', 401, 'account_mismatch');
       }
-      const upstream = upstreamBody(session, prepared, selected, [], undefined);
+      registry = new ConversationRegistry(account.uid);
+      ({ key: ctxKey } = conversationKey(prepared.conversation, selected, { contextSignature: prepared.contextSignature }));
+      reuse = await registry.get(ctxKey);
+      const upstream = upstreamBody(session, prepared, selected, [], reuse);
+      const sentChars = upstream.messages[0].content_block
+        .filter((block) => block.block_type === 10000)
+        .reduce((sum, block) => sum + (block.content?.text_block?.text?.length ?? 0), 0);
+      lease = new ConversationLease(session, upstream, reuse);
       firstTimer = setTimeout(() => {
         timedOut = true;
         controller.abort(Object.assign(new Error('等待豆包首帧超时'), { code: 'UPSTREAM_TIMEOUT' }));
@@ -170,12 +183,9 @@ function startAttempt(account, prepared, selected, { fetcher, clientSignal, firs
       const response = await session.openCompletion(upstream, { signal: controller.signal });
       timing.upstreamHeadersMs = Date.now() - startedAt;
 
-      let conversationId = '';
       let reportedUsage;
       const iterator = readDoubao(response, controller.signal, async (event, data) => {
-        if (event !== 'SSE_ACK') return;
-        const id = String(data?.ack_client_meta?.conversation_id ?? '');
-        if (/^[1-9]\d*$/.test(id)) conversationId = id;
+        lease.observe(event, data);
       }, (usage) => { reportedUsage = usage; });
 
       let first;
@@ -200,13 +210,22 @@ function startAttempt(account, prepared, selected, { fetcher, clientSignal, firs
         detach,
         finish() { return finishAttempt(this); },
         cleanup() { return cleanupAttempt(this); },
-        getConversationId: () => conversationId,
+        getConversationId: () => lease.getConversationId(),
+        getSentChars: () => sentChars,
         getUsage: () => reportedUsage,
+        registry,
+        ctxKey,
+        reuse,
+        lease,
+        prepared,
+        selected,
         timing,
         release,
       };
     } catch (error) {
       detach();
+      if (lease) await lease.finish().catch(() => {});
+      if (reuse && registry) registry.delete(ctxKey).catch(() => {});
       release();
       if (timedOut) throw new ProviderError('等待豆包首帧超时。', 504, 'upstream_timeout');
       if (error && error.name === 'AbortError' && clientSignal && clientSignal.aborted) {
@@ -217,15 +236,33 @@ function startAttempt(account, prepared, selected, { fetcher, clientSignal, firs
   });
 }
 
-async function cleanupAttempt(attempt) {
+async function handoffConversation(attempt, success) {
+  const conversationId = attempt.lease ? attempt.lease.getConversationId() : '';
+  if (!conversationId) return;
+  const message = success?.message || { role: 'assistant', content: success?.content ?? '' };
+  const assistantEntry = {
+    role: 'assistant',
+    content: message.content ?? '',
+    ...(message.tool_calls?.length ? { tool_calls: message.tool_calls } : {}),
+  };
+  const { key: nextKey } = conversationKey([...attempt.prepared.conversation, assistantEntry], attempt.selected, { contextSignature: attempt.prepared.contextSignature });
+  if (nextKey === 'empty') return;
+  await attempt.registry.put(nextKey, {
+    conversationId,
+    messageIndex: (attempt.reuse?.messageIndex ?? 0) + 2,
+  }).catch(() => {});
+  if (attempt.reuse && attempt.ctxKey !== nextKey) await attempt.registry.delete(attempt.ctxKey);
+  attempt.lease.handoff();
+  attempt.registry.prune((record) => attempt.session.deleteConversation(record.conversationId).catch(() => {})).catch(() => {});
+}
+
+async function cleanupAttempt(attempt, { failed = false } = {}) {
   if (!attempt || attempt.finished) return;
   attempt.finished = true;
   try { await attempt.iterator.return(); } catch {}
   if (attempt.detach) attempt.detach();
-  const conversationId = attempt.getConversationId();
-  if (conversationId) {
-    attempt.cleanupPromise = attempt.session.deleteConversation(conversationId).catch(() => {});
-  }
+  if (failed && attempt.reuse) attempt.registry.delete(attempt.ctxKey).catch(() => {});
+  if (attempt.lease) await attempt.lease.finish();
   attempt.release();
 }
 
@@ -240,13 +277,14 @@ function logSlowAttempt(attempt) {
   accounts.log('info', `聊天请求完成 总耗时 ${total}ms（${parts.join(' ')}）`);
 }
 
-async function finishAttempt(attempt, { abort = false } = {}) {
+async function finishAttempt(attempt, { abort = false, success = null } = {}) {
   if (!attempt || attempt.finished) return;
   logSlowAttempt(attempt);
   if (abort) {
     try { attempt.controller.abort(); } catch {}
   }
-  await cleanupAttempt(attempt);
+  if (success) await handoffConversation(attempt, success).catch(() => {});
+  await cleanupAttempt(attempt, { failed: !success });
 }
 
 async function collectAttempt(attempt, prepared) {
@@ -348,9 +386,9 @@ async function streamPlainAttempt(attempt, meta, prepared, options) {
       content += held;
       emitter.emitContent(held);
     }
-    const usage = buildUsage(prepared, content + reasoning, attempt.getUsage(), prepared.prompt.length);
+    const usage = buildUsage(prepared, content + reasoning, attempt.getUsage(), attempt.getSentChars());
     emitter.finish('stop', usage);
-    await finishAttempt(attempt);
+    await finishAttempt(attempt, { success: { content, message: { role: 'assistant', content } } });
     await accountPool.touch(attempt.uid, prepared.request.model).catch(() => {});
     return { streamed: true, account: uidSuffix(attempt.uid), status: 200, usage };
   } catch (error) {
@@ -457,9 +495,9 @@ async function streamToolAttempt(attempt, meta, prepared, options) {
         content += held;
         emitter.emitContent(held);
       }
-      const usage = buildUsage(prepared, content + reasoning, attempt.getUsage(), prepared.prompt.length);
+      const usage = buildUsage(prepared, content + reasoning, attempt.getUsage(), attempt.getSentChars());
       emitter.finish('stop', usage);
-      await finishAttempt(attempt);
+      await finishAttempt(attempt, { success: { content, message: { role: 'assistant', content } } });
       await accountPool.touch(attempt.uid, prepared.request.model).catch(() => {});
       return { streamed: true, account: uidSuffix(attempt.uid), status: 200, usage };
     }
@@ -482,9 +520,9 @@ async function streamToolAttempt(attempt, meta, prepared, options) {
     if (message.content) delta.content = message.content;
     if (message.tool_calls) delta.tool_calls = message.tool_calls.map((call, index) => ({ index, ...call }));
     if (delta.content || delta.tool_calls) emitter.emit(delta);
-    const usage = buildUsage(prepared, collected + reasoning, attempt.getUsage(), prepared.prompt.length);
+    const usage = buildUsage(prepared, collected + reasoning, attempt.getUsage(), attempt.getSentChars());
     emitter.finish(message.tool_calls ? 'tool_calls' : 'stop', usage);
-    await finishAttempt(attempt);
+    await finishAttempt(attempt, { success: { content: collected, message } });
     await accountPool.touch(attempt.uid, prepared.request.model).catch(() => {});
     return { streamed: true, account: uidSuffix(attempt.uid), status: 200, usage };
   } catch (error) {
@@ -530,7 +568,7 @@ async function runChat(prepared, selected, meta, options) {
       attempt = await startAttempt(account, prepared, selected, { fetcher, clientSignal, firstByteMs });
       if (!prepared.request.stream) {
         const collected = await collectAttempt(attempt, prepared);
-        const usage = buildUsage(prepared, collected.content + collected.reasoning, collected.reportedUsage, prepared.prompt.length);
+        const usage = buildUsage(prepared, collected.content + collected.reasoning, collected.reportedUsage, attempt.getSentChars());
         const payload = {
           id: meta.id,
           object: 'chat.completion',
@@ -543,7 +581,7 @@ async function runChat(prepared, selected, meta, options) {
           }],
           usage,
         };
-        await finishAttempt(attempt);
+        await finishAttempt(attempt, { success: { content: collected.content, message: collected.message } });
         await accountPool.touch(account.uid, prepared.request.model).catch(() => {});
         return { payload, account: suffix };
       }
@@ -581,7 +619,7 @@ async function runChat(prepared, selected, meta, options) {
 }
 
 async function complete(body, options = {}) {
-  const prepared = prepareRequest(body);
+  const prepared = prepareRequest(body, { compactReuseDelta: config.read().compactReuseDelta !== false });
   if (prepared.images && prepared.images.length) {
     throw new ProviderError('当前阶段尚未接入图片输入，请使用纯文本消息。', 400, 'unsupported_image');
   }
