@@ -294,7 +294,7 @@
     <div class="card">
       <div class="card-h"><span class="grow">模型清单（{{ models.length }}）</span><span class="url">{{ state.modelsAsOf || '' }}</span></div>
       <div class="card-b">
-        <div class="hint" style="padding-top:6px">渠道声明值，不代表账号一定有调用权限；调用失败按上游错误透传。标「需会员」的模型（deepseek 系 3 个、glm-5.3 系 2 个、ernie-4.5-vl、kimi-k3）在非会员账号上会返回 403 无权限。</div>
+        <div class="hint" style="padding-top:6px">渠道声明值，不代表账号一定有调用权限；调用失败按上游错误透传。标「需会员」的模型（deepseek 系 3 个、glm-5.3 系 2 个、kimi-k3）在非会员账号上会返回 403 无权限。</div>
         <div v-if="!models.length" class="empty">模型清单未加载</div>
         <div v-for="m in models" :key="m.id" class="row">
           <div class="grow">

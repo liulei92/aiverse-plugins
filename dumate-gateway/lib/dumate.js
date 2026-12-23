@@ -28,7 +28,7 @@ const WEB_DEVICE_ID = '1|web.' + randomUUID();
 const WEB_DEVICE_UUID = WEB_DEVICE_ID.slice(6);
 // 桌面客户端身份头：2026-12-20 起 console 签到接口校验版本，缺这两个头回 410105。
 // 可用环境变量 DUMATE_APP_VERSION 覆盖；设备 ID / Channel 可选，不伪造。
-const DESKTOP_APP_VERSION = String(process.env.DUMATE_APP_VERSION || '').trim() || '1.0.102';
+const DESKTOP_APP_VERSION = String(process.env.DUMATE_APP_VERSION || '').trim() || '1.0.103';
 const DESKTOP_HEADERS = Object.freeze({
   'dumate-version': DESKTOP_APP_VERSION,
   'X-Dumate-Client-Type': 'desktop',
@@ -39,7 +39,7 @@ const GATEWAY_BASE = 'https://dumate-svc.baidu.com/gateway/apis/v1';
 const CHAT_URL = GATEWAY_BASE + '/chat/completions';
 
 const UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) DuMate/1.0.82 Chrome/130.0.0.0 Electron/33.0.0 Safari/537.36';
+  `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) DuMate/${DESKTOP_APP_VERSION} Chrome/150.0.7871.114 Electron/43.1.1 Safari/537.36`;
 
 // console 接口 20s；chat 只卡首字节（宿主首字节超时 300s），流开始后不再计时
 const CONSOLE_TIMEOUT_MS = 20000;
@@ -58,6 +58,10 @@ function seatIdOf(raw) {
 const COOKIE_WHITELIST = ['bce-sessionid', 'bce-user-info', 'BDUSS', 'STOKEN'];
 const REASONING_MODEL = 'deepseek-v41-flash';
 const REASONING_EFFORTS = ['none', 'low', 'high', 'max'];
+// PR #22：旧目录名 ernie-4.5-turbo-vl-32k 是自动路由别名；自动路由默认关思考，
+// 避免普通聊天正文跑到 reasoning 字段导致 message.content 为空。
+const AUTO_THINK_MODELS = new Set(['model-text', 'dm-auto-model/text.L0']);
+const MODEL_ALIASES = new Map([['ernie-4.5-turbo-vl-32k', 'model-text']]);
 
 // 上游是否接受 stream_options.include_usage：unknown 时先带，被 400 拒后永久降级（进程内）
 let usageSupport = 'unknown';
@@ -683,6 +687,20 @@ function normalizeReasoningBody(text) {
     return text;
   }
   if (!body || typeof body !== 'object') return text;
+  const alias = MODEL_ALIASES.get(body.model);
+  if (alias) body.model = alias;
+  if (AUTO_THINK_MODELS.has(body.model)) {
+    const hasExplicitThinking = body.thinking !== undefined || body.enable_thinking !== undefined;
+    if (!hasExplicitThinking && body.reasoning_effort === undefined) {
+      body.thinking = { type: 'disabled' };
+      body.enable_thinking = false;
+    } else if (body.reasoning_effort === 'none') {
+      delete body.reasoning_effort;
+      body.thinking = Object.assign({}, body.thinking, { type: 'disabled' });
+      body.enable_thinking = false;
+    }
+    return JSON.stringify(body);
+  }
   if (body.model === REASONING_MODEL && REASONING_EFFORTS.includes(body.reasoning_effort)) {
     const enabled = body.reasoning_effort !== 'none';
     if (!enabled) delete body.reasoning_effort;
@@ -778,7 +796,7 @@ async function fetchLiveModelIds(cookies, opts) {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${cred.token}`,
-      'User-Agent': 'DumateApp/1.0.100.585',
+      'User-Agent': UA,
       'X-Dumate-Api-Protocol': 'openai',
       'X-Dumate-Account-Id': seatIdOf(opts && opts.accountId),
       'X-Dumate-Prd-Source': 'personal',

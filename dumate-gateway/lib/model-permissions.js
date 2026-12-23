@@ -15,6 +15,14 @@ const dumate = require('./dumate');
 const FILE_NAME = 'models.allowed.json';
 const REFRESH_MS = 6 * 60 * 60 * 1000;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+// PR #22 的旧模型名到自动路由的映射：权限按实际路由 id 判断
+const MODEL_ALIASES = { 'ernie-4.5-turbo-vl-32k': 'model-text' };
+
+function idsForPermission(modelId) {
+  const id = String(modelId);
+  const alias = MODEL_ALIASES[id];
+  return alias ? [id, alias] : [id];
+}
 
 let cache = null;
 let refreshing = null;
@@ -69,7 +77,7 @@ function hasData(uid) {
 function allows(uid, modelId) {
   const set = allowedSet(uid);
   if (!set) return true;
-  return set.has(String(modelId));
+  return idsForPermission(modelId).some((id) => set.has(id));
 }
 
 function needsRefresh(uid, now = Date.now()) {
@@ -81,9 +89,10 @@ function needsRefresh(uid, now = Date.now()) {
 function dropModel(uid, modelId) {
   const entry = load().accounts[String(uid)];
   if (!entry || !Array.isArray(entry.ids)) return false;
-  const id = String(modelId);
-  if (!entry.ids.includes(id)) return false;
-  entry.ids = entry.ids.filter((x) => x !== id);
+  const ids = idsForPermission(modelId);
+  const present = ids.filter((id) => entry.ids.includes(id));
+  if (!present.length) return false;
+  entry.ids = entry.ids.filter((x) => !present.includes(x));
   save();
   return true;
 }
@@ -145,7 +154,7 @@ function visibleModels(models, accountList) {
     else hasUnknown = true;
   }
   if (hasUnknown || !sets.length) return list;
-  return list.filter((m) => sets.some((set) => set.has(String(m.id))));
+  return list.filter((m) => sets.some((set) => idsForPermission(m.id).some((id) => set.has(id))));
 }
 
 function resetForTests() {

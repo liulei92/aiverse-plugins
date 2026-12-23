@@ -165,6 +165,28 @@ await test('reasoning：其它模型不动', () => {
   eq(dumate.normalizeReasoningBody(input), input);
 });
 
+await test('reasoning：ernie 别名转 model-text，自动路由默认关思考', () => {
+  const alias = JSON.parse(
+    dumate.normalizeReasoningBody(JSON.stringify({ model: 'ernie-4.5-turbo-vl-32k', messages: [] })),
+  );
+  eq(alias.model, 'model-text');
+  eq(alias.thinking, { type: 'disabled' });
+  eq(alias.enable_thinking, false);
+  for (const model of ['model-text', 'dm-auto-model/text.L0']) {
+    const out = JSON.parse(dumate.normalizeReasoningBody(JSON.stringify({ model, messages: [] })));
+    eq(out.thinking, { type: 'disabled' });
+    eq(out.enable_thinking, false);
+  }
+  const explicit = JSON.stringify({ model: 'model-text', thinking: { type: 'enabled' }, messages: [] });
+  eq(dumate.normalizeReasoningBody(explicit), explicit, '显式思考设置不应被覆盖');
+  const none = JSON.parse(
+    dumate.normalizeReasoningBody(JSON.stringify({ model: 'model-text', reasoning_effort: 'none', messages: [] })),
+  );
+  eq(none.reasoning_effort === undefined, true, 'none 应删除 reasoning_effort');
+  eq(none.thinking, { type: 'disabled' });
+  eq(none.enable_thinking, false);
+});
+
 await test('body：默认透传 stream_options 且强流式', () => {
   const body = JSON.parse(dumate.prepareChatBody({ model: 'kimi-k3', stream: false, stream_options: { include_usage: true }, messages: [] }));
   eq(body.stream, true);
@@ -247,12 +269,11 @@ await test('models：/v1/models 载荷含 context_length / max_output_tokens / t
       'deepseek-v4-flash-0731',
       'deepseek-v4-pro',
       'deepseek-v41-flash',
-      'ernie-4.5-turbo-vl-32k',
       'glm-53',
       'glm-53-flash',
       'kimi-k3',
     ],
-    '7 个会员限制模型应标 member_only',
+    '6 个会员限制模型应标 member_only（ernie 已别名到 model-text，不标）',
   );
 });
 
@@ -1985,8 +2006,10 @@ await test('console：桌面签到头齐全（dumate-version + X-Dumate-Client-T
       dumate.parseCookieString('bce-sessionid=desk'),
     );
     const h = calls[0].init.headers;
-    eq(h['dumate-version'], '1.0.102');
+    eq(h['dumate-version'], '1.0.103');
     eq(h['X-Dumate-Client-Type'], 'desktop');
+    assert(String(h['User-Agent']).includes('DuMate/1.0.103'), 'UA 应跟随桌面版本');
+    assert(String(h['User-Agent']).includes('Chrome/150.0.7871.114'), 'UA 应使用新版 Chrome 标识');
   } finally {
     restoreFetch();
   }
@@ -2001,7 +2024,7 @@ await test('模型权限：按 live /models 缓存过滤并剔除 403 模型', a
   const calls = mockFetch({
     'token/get': jsonResponse({ code: 0, result: { token: 'tk-perm', expired_at: new Date(Date.now() + 3600_000).toISOString() } }),
     'gateway/apis/v1/models': jsonResponse({
-      data: [{ id: 'kimi-k31' }, { id: 'qwen38-flash' }, { id: 'internal-x' }],
+      data: [{ id: 'kimi-k31' }, { id: 'qwen38-flash' }, { id: 'model-text' }, { id: 'internal-x' }],
     }),
   });
   try {
@@ -2012,19 +2035,21 @@ await test('模型权限：按 live /models 缓存过滤并剔除 403 模型', a
     assert(modelPermissions.hasData(accounts[0].uid), '应写入权限缓存');
     eq(modelPermissions.allows(accounts[0].uid, 'kimi-k31'), true);
     eq(modelPermissions.allows(accounts[0].uid, 'deepseek-v41-flash'), false);
+    eq(modelPermissions.allows(accounts[0].uid, 'ernie-4.5-turbo-vl-32k'), true, 'ernie 别名按 model-text 权限判断');
     const liveCall = calls.find((c) => c.url.includes('gateway/apis/v1/models'));
     assert(liveCall && liveCall.init.headers.Authorization === 'Bearer tk-perm', '应带 Bearer token');
     eq(liveCall.init.headers['X-Dumate-Api-Protocol'], 'openai');
     eq(liveCall.init.headers['X-Dumate-Account-Id'], accounts[0].uid);
     const visible = modelPermissions.visibleModels(MODELS, accounts);
-    eq(visible.map((m) => m.id).sort(), ['kimi-k31', 'qwen38-flash']);
+    eq(visible.map((m) => m.id).sort(), ['ernie-4.5-turbo-vl-32k', 'kimi-k31', 'model-text', 'qwen38-flash']);
     const payload = gateway.modelPayload();
-    eq(payload.length, 2, '/v1/models 应按权限过滤');
-    eq(payload.map((m) => m.internal_id).sort(), ['kimi-k31', 'qwen38-flash']);
+    eq(payload.length, 4, '/v1/models 应按权限过滤（含 ernie 别名）');
+    eq(payload.map((m) => m.internal_id).sort(), ['ernie-4.5-turbo-vl-32k', 'kimi-k31', 'model-text', 'qwen38-flash']);
     const again = await modelPermissions.refreshIfNeeded(accounts);
     eq(again.length, 0, '6h 内不应重复刷新');
-    eq(modelPermissions.dropModel(accounts[0].uid, 'kimi-k31'), true);
-    eq(modelPermissions.allows(accounts[0].uid, 'kimi-k31'), false);
+    eq(modelPermissions.dropModel(accounts[0].uid, 'ernie-4.5-turbo-vl-32k'), true);
+    eq(modelPermissions.allows(accounts[0].uid, 'ernie-4.5-turbo-vl-32k'), false);
+    eq(modelPermissions.allows(accounts[0].uid, 'model-text'), false, '删 ernie 别名应同时剔除 model-text');
   } finally {
     restoreFetch();
     modelPermissions.resetForTests();

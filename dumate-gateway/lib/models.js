@@ -16,7 +16,8 @@
  * 渠道声明 ≠ 账号一定有调用权限；调用失败按上游错误透传。
  * 会员限制（2026-12-20 免费档 live `/gateway/apis/v1/models` 实测 42 个，静态 24 个缺 7 个）：
  * deepseek-v4-flash-0731 / deepseek-v4-pro / deepseek-v41-flash / glm-53 / glm-53-flash /
- * ernie-4.5-turbo-vl-32k / kimi-k3 标 memberOnly；其余 17 个免费档可用（实测 glm-5、doubao、dm-auto、kimi-k31、qwen3.5-27b 均 200）。
+ * kimi-k3 标 memberOnly；ernie-4.5-turbo-vl-32k 缺权限但 PR #22 已映射到 model-text 自动路由（不标）。
+ * 其余免费档可用（实测 glm-5、doubao、dm-auto、kimi-k31、qwen3.5-27b 均 200）。
  *
  * 名称映射：`id` 是搭子上游真实 id，`name` 是对外暴露的模型名（宿主模型目录按 models.dev id
  * 匹配上下文/能力，所以能对上的条目改用标准名，聊天请求进来时再反查回 `id` 发上游）。
@@ -126,8 +127,7 @@ const MODELS = [
     "output": 32000,
     "toolCall": true,
     "reasoning": false,
-    "vision": false,
-    "memberOnly": true
+    "vision": false
   },
   {
     "id": "glm-53",
