@@ -6,7 +6,7 @@
     "default": "GPT Gateway",
     "zh-CN": "GPT 网关"
   },
-  "version": "1.0.8",
+  "version": "1.0.9",
   "publisher": "liulei92",
   "repository": "https://github.com/liulei92/aiverse-plugins",
   "description": {
