@@ -14,6 +14,8 @@ description: "AiVerse 插件从开发目录同步进 GitHub 仓库、打包、ta
 4. 根 `index.json` 的 `plugins` 加条目（字段见[索引](#索引indexjson)），`python3 scripts/validate_index.py` 通过；
 5. 提交 `feat(<目录>): 接入插件仓库（<版本>）`。
 
+页面资源：新插件的页面优先用编译版，上游 1.16 起宿主不再内置 Vue 与 UI 组件库，新页面用 Vite + Vue SFC 构建，自行 `import` `vue`、`vue-router`、`@jieapi/plugin-sdk/ui` 与 `@jieapi/plugin-sdk/ui.css`（可从 `npm create aicode-plugin@latest` 起步）；仓库存量插件用的 `pages/vendor/` 静态拷贝只是过渡做法，不照抄到新插件。
+
 ## 发版
 
 版本以本地 `plugin.json` 为准：本地跳到多少就发多少，云端不在远端版本上重算。
@@ -32,7 +34,7 @@ git tag -l "<目录>-v$ver"
 2. `python3 scripts/sync-dev.py <目录>`，`node <目录>/test/harness.mjs` 全绿，`python3 scripts/package.py <目录>` 通过清单校验；
 3. 根 `index.json` 里该插件的 `version` 改成同一版本（漏改时商店仍指旧版），`python3 scripts/validate_index.py` 通过；
 4. 文案同步：改动碰到 `plugin.json` 的贡献项（`contributes.tools` / `uiEntries` / `hooks`）或删除某个功能时，两份 README 一起改——插件目录那份（打进 zip，`package.py` 只收它）与仓库根 `## <目录>` 章节那份。按 `contributes.tools` 的 id 列表逐项核工具表和功能行；loomy-gateway 1.0.1 删了签到只改了前者，根 README 的 `checkin` 挂了一个版本才清掉；
-5. `git add -A && git commit`，`git tag <目录>-v<版本>`，`git push && git push --tags`；
+5. `git add -A && git commit`，`git tag <目录>-v<版本>`，`git push origin main`，tag 按每批最多 3 个推（`git push origin <tag1> <tag2> <tag3>`）；
 6. `release.yml` 校验 tag 与清单版本一致后自动出包 `{id}_{version}.zip`。
 
 ## 网关双写与发布续传
@@ -87,6 +89,7 @@ https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/index.json
 - harness 用绝对路径，不依赖 cwd；
 - 测试 HTTP 客户端加 `agent: false`；
 - workflow 在 `set -e` 下用 `if`，不用 `[ ] &&`；
+- GitHub 对一次推送超过 3 个 tag 不生成 push 事件，`release` 不会触发（官方文档：Events will not be created for tags when more than three tags are pushed at once）；多插件一起发版按每批 ≤3 个 tag 推。2026-12-23 七个 tag 一次推过，删远端 tag 重推才出 Release；
 - PRoot 里不要 `mv` git 仓库；
 - CI 的 node 用 22。
 
