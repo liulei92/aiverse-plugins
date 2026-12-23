@@ -6,7 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const readline = require('readline');
 
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 const DATA_SRC = path.join(PLUGIN_ROOT, 'data');
 const STATE_DIR = process.env.AIVERSE_DATA_DIR

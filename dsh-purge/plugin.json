@@ -5,7 +5,7 @@
     "default": "Purge Lab",
     "zh-CN": "破甲微实验室"
   },
-  "version": "1.2.1",
+  "version": "1.2.2",
   "publisher": "liulei92",
   "icon": "assets/icon.png",
   "repository": "https://github.com/liulei92/aiverse-plugins",

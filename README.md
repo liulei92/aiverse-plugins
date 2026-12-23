@@ -281,7 +281,7 @@ python3 scripts/validate_index.py
 | 入口 | 设置 → 插件 → 破甲微实验室（五个 tab：注入 / 提示词 / 技能包 / 日志 / 关于） |
 | 注入产物 | `~/.aiverse/prompts.custom/<编号>-purge-lab.md` |
 | 运行数据 | `~/.aiverse/plugins/data/liulei92.purge-lab/state.json` |
-| 内容 | 1 份 persona + 16 个角色提示词 + 28 个技能（全在包内 `data/`） |
+| 内容 | 1 份 persona + 15 个角色提示词 + 28 个技能（全在包内 `data/`） |
 
 要点：
 
