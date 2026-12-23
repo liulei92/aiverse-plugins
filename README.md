@@ -332,6 +332,14 @@ python3 scripts/sync-dev.py dumate-gateway
 python3 scripts/restore-dev.py dumate-gateway
 ```
 
+### 页面资源
+
+上游 AiCode 1.16 起移除 App 内置的 Vue 与 UI 组件库，页面需要自带依赖，宿主只继续提供 `/__aicode/aicode.js`（页面桥）与 `/__aicode/theme.css`（主题变量）。本仓库的页面按这个口径准备：
+
+- `vue.global.prod.js`、`aicode-ui-vue.js`、`ui.css` 放在各插件的 `pages/vendor/`，页面用 `./vendor/...` 相对路径引用；只用到其中一部分的插件只放用到的文件。
+- 这三份文件抄自宿主 `app/src/main/assets/plugin-ui/`，升级宿主 UI 库时需重新拷一份并升插件版本。
+- 新页面同样不要引用 `/__aicode/vue.global.prod.js`、`/__aicode/vue-router.global.prod.js`、`/__aicode/aicode-ui-vue.js`、`/__aicode/ui.css`。
+
 ## 技能
 
 `skill/aiverse-plugin-release/` 是插件发布技能的母版（正文、脚本、workflow 镜像）。仓库改完安装到宿主技能目录（目标已存在会拒绝，`--force` 覆盖）：
