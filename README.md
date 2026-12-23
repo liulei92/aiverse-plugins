@@ -339,7 +339,7 @@ python3 scripts/restore-dev.py dumate-gateway
 - `vue.global.prod.js`、`aicode-ui-vue.js`、`ui.css` 放在各插件的 `pages/vendor/`，页面用 `./vendor/...` 相对路径引用；只用到其中一部分的插件只放用到的文件。
 - 这三份文件抄自宿主 `app/src/main/assets/plugin-ui/`，升级宿主 UI 库时需重新拷一份并升插件版本。
 - 新页面同样不要引用 `/__aicode/vue.global.prod.js`、`/__aicode/vue-router.global.prod.js`、`/__aicode/aicode-ui-vue.js`、`/__aicode/ui.css`。
-- 新插件页面优先用编译版（与上游 `npm create aicode-plugin` 脚手架一致）：Vite + Vue SFC，自行 `import` `vue`、`vue-router`、`@jieapi/plugin-sdk/ui` 与 `@jieapi/plugin-sdk/ui.css`；现有插件的 `pages/vendor/` 静态拷贝只是过渡做法，不照抄到新插件。
+- 新插件页面优先用编译版（与上游 `npm create aicode-plugin` 脚手架一致）：Vite + Vue SFC，自行 `import` `vue`、`vue-router`、`@jieapi/plugin-sdk/ui` 与 `@jieapi/plugin-sdk/ui.css`；存量插件继续用 `pages/vendor/` 静态拷贝，不迁到编译版。
 
 ## 技能
 

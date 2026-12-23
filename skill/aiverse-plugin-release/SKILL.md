@@ -14,7 +14,7 @@ description: "AiVerse 插件从开发目录同步进 GitHub 仓库、打包、ta
 4. 根 `index.json` 的 `plugins` 加条目（字段见[索引](#索引indexjson)），`python3 scripts/validate_index.py` 通过；
 5. 提交 `feat(<目录>): 接入插件仓库（<版本>）`。
 
-页面资源：新插件的页面优先用编译版，上游 1.16 起宿主不再内置 Vue 与 UI 组件库，新页面用 Vite + Vue SFC 构建，自行 `import` `vue`、`vue-router`、`@jieapi/plugin-sdk/ui` 与 `@jieapi/plugin-sdk/ui.css`（可从 `npm create aicode-plugin@latest` 起步）；仓库存量插件用的 `pages/vendor/` 静态拷贝只是过渡做法，不照抄到新插件。
+页面资源：新插件的页面优先用编译版，上游 1.16 起宿主不再内置 Vue 与 UI 组件库，新页面用 Vite + Vue SFC 构建，自行 `import` `vue`、`vue-router`、`@jieapi/plugin-sdk/ui` 与 `@jieapi/plugin-sdk/ui.css`（可从 `npm create aicode-plugin@latest` 起步）；仓库存量插件继续用 `pages/vendor/` 静态拷贝，不迁到编译版，也不把静态拷贝照抄到新插件。
 
 ## 发版
 
