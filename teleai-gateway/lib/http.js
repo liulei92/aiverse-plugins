@@ -225,4 +225,57 @@ function stream(opts, onData) {
   });
 }
 
-module.exports = { request, get, postJson, stream };
+/**
+ * 打开流式下载：resolve 时响应头已到，body 由调用方从 stream 逐块读取（不缓冲，用于视频转发）。
+ *
+ * @param {object} opts method/url/headers/timeout
+ * @returns {Promise<{status:number, headers:object, stream: import('http').IncomingMessage, abort: () => void}>}
+ */
+function open(opts) {
+  const o = opts || {};
+  return new Promise((resolve, reject) => {
+    let urlObj;
+    try {
+      urlObj = new URL(o.url);
+    } catch (e) {
+      reject(new Error(`URL 非法：${o.url}`));
+      return;
+    }
+
+    const isHttps = urlObj.protocol === 'https:';
+    const lib = isHttps ? https : http;
+    const timeout = o.timeout || DEFAULT_TIMEOUT;
+    const req = lib.request(
+      {
+        method: o.method || 'GET',
+        protocol: urlObj.protocol,
+        hostname: urlObj.hostname,
+        port: urlObj.port || (isHttps ? 443 : 80),
+        path: urlObj.pathname + urlObj.search,
+        headers: Object.assign({}, o.headers || {}),
+      },
+      (res) => {
+        clearTimeout(timer);
+        resolve({
+          status: res.statusCode || 0,
+          headers: res.headers,
+          stream: res,
+          abort: () => req.destroy(),
+        });
+      },
+    );
+
+    const timer = setTimeout(() => {
+      req.destroy(new Error(`请求超时（${timeout}ms）`));
+    }, timeout);
+
+    req.on('error', (err) => {
+      clearTimeout(timer);
+      reject(new Error(describeNetError(err, o.url)));
+    });
+
+    req.end();
+  });
+}
+
+module.exports = { request, get, postJson, stream, open };

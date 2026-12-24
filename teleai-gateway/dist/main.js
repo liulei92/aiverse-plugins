@@ -15,6 +15,7 @@ const readline = require('readline');
 const gateway = require('../lib/gateway');
 const config = require('../lib/config');
 const teleai = require('../lib/teleai');
+const teleaiVideo = require('../lib/teleai-video');
 const logger = require('../lib/logger');
 
 // ── 宿主通道 ──────────────────────────────────────────────────
@@ -201,6 +202,46 @@ const handlers = {
     }
   },
 
+  // ── 星辰视频生成工具（Agent 可调用）──
+
+  // 视频生成常跑几十秒到几分钟，超过宿主 tool.invoke 的 120s 超时，
+  // 所以拆成两个工具：提交拿 task_id，再用 xingVideoStatus 轮询。
+  'tools.xingVideo': async (args) => {
+    const a = args || {};
+    const cfg = config.read();
+    logger.info(`tools.xingVideo dur=${a.duration != null ? a.duration : 5} res=${a.resolution || '720P'} prompt=${String(a.prompt || '').slice(0, 40)}`);
+    try {
+      const r = await teleaiVideo.submitTask({
+        prompt: a.prompt,
+        duration: a.duration,
+        resolution: a.resolution,
+        ratio: a.ratio,
+        seed: a.seed,
+        first_frame_url: a.first_frame_url,
+        last_frame_url: a.last_frame_url,
+        prompt_extend: a.prompt_extend,
+        watermark: a.watermark,
+        audio: a.audio,
+        apiKey: cfg.apiKey || '',
+      });
+      logger.info(`视频任务已提交 task_id=${r.taskId}`);
+      return { task_id: r.taskId, task_status: r.taskStatus };
+    } catch (e) {
+      logger.error(`视频提交失败：${e.message}`);
+      throw e;
+    }
+  },
+
+  'tools.xingVideoStatus': async (args) => {
+    const taskId = String((args && args.task_id) || '').trim();
+    if (!taskId) throw new Error('task_id 不能为空');
+    const cfg = config.read();
+    const r = await teleaiVideo.pollTask(taskId, { apiKey: cfg.apiKey || '' });
+    if (r.pending) return { task_id: taskId, task_status: r.status || 'PENDING' };
+    logger.info(`视频任务完成 task_id=${taskId}`);
+    return gateway.videoResult(taskId, r);
+  },
+
   // ── 钩子（插件清单声明的生命周期入口）──
 
   // app.started：宿主启动即拉起本插件进程；网关启动交给进程启动逻辑的 autoStart，
@@ -322,6 +363,43 @@ const handlers = {
       width: Number(r.extra && r.extra.width) || 0,
       height: Number(r.extra && r.extra.height) || 0,
       revised_prompt: r.text || '',
+    };
+  },
+
+  // 配置页视频测试：同样拆成「提交」与「单次回查」两个短调用，页面每 5s 轮询。
+  // 视频不能在 RPC 里传 base64（单行 4MB 上限），完成后返回签名直链供页面 <video> 播放。
+  'ui.test_video_start': async (args) => {
+    const a = args || {};
+    const cfg = config.read();
+    const started = await teleaiVideo.submitTask({
+      prompt: a.prompt,
+      duration: a.duration,
+      resolution: a.resolution,
+      ratio: a.ratio,
+      first_frame_url: a.first_frame_url,
+      last_frame_url: a.last_frame_url,
+      apiKey: cfg.apiKey || '',
+    });
+    log('info', `视频测试已提交 task_id=${started.taskId}`);
+    return { ok: true, taskId: started.taskId };
+  },
+
+  'ui.test_video_poll': async (args) => {
+    const taskId = String((args && args.taskId) || '').trim();
+    if (!taskId) throw new Error('缺少 taskId');
+    const cfg = config.read();
+    const r = await teleaiVideo.pollTask(taskId, { apiKey: cfg.apiKey || '' });
+    if (r.pending) return { ok: true, status: 'pending' };
+    const usage = r.usage || {};
+    log('info', `视频测试完成 task_id=${taskId}`);
+    return {
+      ok: true,
+      status: 'done',
+      video_url: teleaiVideo.buildSignedUrl(r.videoUrl),
+      duration: Number(usage.output_video_duration) || 0,
+      width: Number(usage.output_width) || 0,
+      height: Number(usage.output_height) || 0,
+      revised_prompt: r.actualPrompt || '',
     };
   },
 

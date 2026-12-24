@@ -10,7 +10,7 @@
 | 豆包姐网关 | [`doubao-jie-gateway/`](doubao-jie-gateway/) | `liulei92.doubao-jie-gateway` | 把豆包工作账号接成本地 OpenAI 兼容网关：聊天 / Responses / 额度 / Seedream 绘画 |
 | 剪贴板助手 | [`clip/`](clip/) | `liulei92.clip` | 写入或读取系统剪贴板，生成文本后主动复制并弹提示条 |
 | GPT 网关 | [`gpt-gateway/`](gpt-gateway/) | `liulei92.gpt-gateway` | 把 begamob 反代模型与 goatchat 生图接成本地 OpenAI 兼容网关 |
-| 星辰文生图网关 | [`teleai-gateway/`](teleai-gateway/) | `liulei92.teleai-gateway` | 把星辰 MaaS 的 Xing-Image2.0 文生图接成本地 OpenAI 兼容网关 |
+| 星辰网关 | [`teleai-gateway/`](teleai-gateway/) | `liulei92.teleai-gateway` | 把星辰 MaaS 的 Xing-Image2.0 文生图与 Xing-Video2.0 视频生成接成本地 OpenAI 兼容网关 |
 | 汲影 | [`sv-parser/`](sv-parser/) | `liulei92.sv-parser` | 解析抖音、小红书、哔哩哔哩、微博的分享链接并下载到执行环境 |
 | 破甲微实验室 | [`dsh-purge/`](dsh-purge/) | `liulei92.purge-lab` | 浏览、编辑并注入破甲提示词，安装随包红队技能包 |
 | 预设提示词 | [`prompt-presets/`](prompt-presets/) | `liulei92.prompt-presets` | 把常用提示词一键插入输入框光标处，支持开关、排序与增删改 |
@@ -173,9 +173,9 @@ python3 scripts/validate_index.py
 - 免费上游有 CF 限流与模型路由漂移，失败时插件退避重试；
 - 局域网模式与访问鉴权未真机验证。
 
-## teleai-gateway（星辰文生图网关）
+## teleai-gateway（星辰网关）
 
-把星辰 MaaS 的 Xing-Image2.0 文生图封装成本地 OpenAI 兼容网关，供宿主内置生图与对话生图使用。需要星辰平台 API Key + AppID。
+把星辰 MaaS 的 Xing-Image2.0 文生图与 Xing-Video2.0 视频生成封装成本地 OpenAI 兼容网关，供宿主内置生图、对话生图与视频工具使用。需要星辰平台 API Key + AppID（视频接口只用 API Key）。
 
 | 项 | 值 |
 |---|---|
@@ -183,28 +183,31 @@ python3 scripts/validate_index.py
 | 默认地址 | `http://127.0.0.1:8927/v1` |
 | 提供商格式 | OpenAI 兼容 |
 | 访问密钥 | 默认关闭；局域网模式复用星辰 API Key |
-| 内置模型 | `xing-image` |
-| 工具 | `status` / `start` / `stop` |
+| 内置模型 | `xing-image`、`xing-video` |
+| 工具 | `status` / `start` / `stop` / `xingImage` / `xingVideo` / `xingVideoStatus` |
 
 功能：
 
 - 异步生成链路：提交 `seq_id` → 回查轮询 → 签名 URL 下载，对宿主翻译成 OpenAI 格式；
 - `/v1/images/generations` 支持 `n`（1-4，单次 `batch_size`）、`size` 按宽高比映射七档 `resolution_ratio`、`url` / `b64_json`；
 - `/v1/chat/completions` 用 `xing-image` 出图，回 markdown 图链；
-- 图片统一走 `/proxy/image` 白名单代理（只允许星辰文件域名）；
+- `/v1/videos/generations` 提交视频任务（`prompt` / `duration` 5-15 秒 / `resolution` 720P·480P / `ratio` / `first_frame_url` / `last_frame_url` / `seed` / `prompt_extend` / `watermark` / `audio`，仅返回 `task_id`）；`/v1/videos/{task_id}` 查询，成功后给代理地址；
+- 首尾帧图片只接公网 http(s) URL（星辰服务端回源拉图，不支持本地上传）；
+- 图片走 `/proxy/image`、视频走 `/proxy/video` 白名单代理（只允许星辰文件域名，视频流式转发、支持 Range）；
 - 宿主启动与每轮请求前自动看护网关，手动 `stop` 后不再自动拉起；
-- 配置页含凭证、画质分段、生图测试（提交与轮询分两段）与日志查看。
+- 配置页含凭证、画质分段、生图测试与视频测试（提交与轮询分两段）与日志查看。
 
 上手：
 
 1. 插件页填星辰 API Key 与 AppID；
 2. 启动网关（默认 8927）；
-3. 提供商填 `http://127.0.0.1:8927/v1`，模型选 `xing-image`。
+3. 提供商填 `http://127.0.0.1:8927/v1`，模型选 `xing-image`；出视频先调 `xingVideo` 拿 `task_id`，再用 `xingVideoStatus` 轮询。
 
 已知限制：
 
-- 只做文生图，不支持参考图输入；
-- 星辰异步接口通常约 30 秒出图，请求超时需放宽；
+- 生图只做文生图，不支持参考图输入；
+- 视频首尾帧不支持本地上传，只收公网图片 URL；生成耗时可达数分钟，轮询上限 10 分钟；
+- 星辰生图异步接口通常约 30 秒出图，请求超时需放宽；
 - 局域网模式与访问鉴权未真机验证。
 
 ## loomy-gateway（Loomy 网关）

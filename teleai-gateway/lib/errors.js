@@ -13,6 +13,7 @@ const KINDS = {
   auth: { status: 401, retry: false },
   forbidden: { status: 403, retry: false },
   model_not_found: { status: 404, retry: false },
+  not_found: { status: 404, retry: false },
   content_blocked: { status: 400, retry: false },
   client: { status: 400, retry: false },
   upstream: { status: 502, retry: true },
