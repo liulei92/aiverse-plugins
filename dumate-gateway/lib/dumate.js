@@ -183,6 +183,8 @@ function extractCsrfToken(cookies, hostname) {
 
 // ── console 接口 ──────────────────────────────────────────────
 
+const LOGIN_TEXT_RE = /登录凭证|重新登录|请登录|登录已过期|登录态|login/i;
+
 function isHtmlLoginPage(text) {
   return /登录|login|<!DOCTYPE|<html/i.test(String(text || '').slice(0, 500));
 }
@@ -196,7 +198,8 @@ function isHtmlLoginPage(text) {
 
 /**
  * 读 console/web 接口的 JSON 响应并归一结果。
- * 3xx 与 401/403 判登录失效；业务错误带 code，供上层区分（例如签到 410105）。
+ * 3xx 与 401 判登录失效；403 仅正文带登录文案才判失效（其余 403 多为 WAF/风控拦截，不标账号失效）。
+ * 业务错误带 code，供上层区分（例如签到 410105）。
  */
 async function readApiResult(res) {
   if (res.status >= 300 && res.status < 400) throw signInError();
@@ -208,14 +211,13 @@ async function readApiResult(res) {
     payload = null;
   }
   if (payload === null || typeof payload !== 'object') {
-    if (isHtmlLoginPage(text)) throw signInError();
+    if (res.status === 401 || (res.status === 403 ? LOGIN_TEXT_RE.test(text) : isHtmlLoginPage(text))) throw signInError();
     const notJson = new Error(`DuMate 接口 HTTP ${res.status} 非 JSON 响应`);
     notJson.status = res.status;
     throw notJson;
   }
   if (!res.ok) {
-    // 401/403 是控制台会话失效的常规表达：判登录失效，让上层去换号/重登，不要降级成普通 HTTP 错误
-    if (res.status === 401 || res.status === 403) {
+    if (res.status === 401 || (res.status === 403 && LOGIN_TEXT_RE.test(text))) {
       const expired = signInError();
       expired.status = res.status;
       throw expired;
@@ -230,7 +232,7 @@ async function readApiResult(res) {
     // 业务错误说明域名是通的，换 host 没意义
     err.noRetry = true;
     if (payload.code !== undefined) err.code = payload.code;
-    if (/登录凭证|重新登录|login/i.test(raw)) err.signIn = 'expired';
+    if (LOGIN_TEXT_RE.test(raw)) err.signIn = 'expired';
     throw err;
   }
   return payload.result;

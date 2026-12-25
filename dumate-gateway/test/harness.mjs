@@ -376,6 +376,43 @@ await test('console：3xx 判登录失效而不是网络错误', async () => {
   }
 });
 
+await test('console：403 无登录文案不判登录失效（含 WAF HTML 页）', async () => {
+  for (const route of [
+    jsonResponse({ code: 403, message: 'Forbidden by WAF' }, 403),
+    { ok: false, status: 403, headers: { get: () => 'text/html' }, text: async () => '<!DOCTYPE html><html>WAF blocked</html>', body: null },
+  ]) {
+    mockFetch({ 'loginBonusInfo': route });
+    try {
+      const r = await dumate.consoleRequest('GET', '/api/dumate/points/loginBonusInfo', dumate.parseCookieString('bce-sessionid=waf')).then(
+        (ok) => ({ ok }),
+        (e) => ({ err: e }),
+      );
+      assert(r.err && r.err.signIn !== 'expired', '无登录文案的 403 不应判登录失效');
+      eq(r.err.status, 403);
+    } finally {
+      restoreFetch();
+    }
+  }
+});
+
+await test('console：403 带登录文案与 401 仍判登录失效', async () => {
+  for (const route of [
+    jsonResponse({ code: 403, message: '登录凭证已过期' }, 403),
+    jsonResponse({ code: 401, message: 'unauthorized' }, 401),
+  ]) {
+    mockFetch({ 'loginBonusInfo': route });
+    try {
+      const r = await dumate.consoleRequest('GET', '/api/dumate/points/loginBonusInfo', dumate.parseCookieString('bce-sessionid=exp')).then(
+        (ok) => ({ ok }),
+        (e) => ({ err: e }),
+      );
+      assert(r.err && r.err.signIn === 'expired', '应判登录失效');
+    } finally {
+      restoreFetch();
+    }
+  }
+});
+
 // ── 签到五分支 ────────────────────────────────────────────────
 
 await test('积分：只算搭子池 active 包，其它产品池与未生效分期只展示', async () => {
