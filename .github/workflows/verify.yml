@@ -67,8 +67,5 @@ jobs:
           set -e
           echo "${{ steps.changed.outputs.dirs }}" | while read -r dir; do
             [ -n "$dir" ] || continue
-            if [ -f "$dir/test/harness.mjs" ]; then
-              node "$dir/test/harness.mjs"
-            fi
-            python3 scripts/package.py "$dir"
+            python3 scripts/preflight.py --ci "$dir"
           done

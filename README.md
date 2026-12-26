@@ -14,6 +14,7 @@
 | 汲影 | [`sv-parser/`](sv-parser/) | `liulei92.sv-parser` | 解析抖音、小红书、哔哩哔哩、微博的分享链接并下载到执行环境 |
 | 破甲微实验室 | [`dsh-purge/`](dsh-purge/) | `liulei92.purge-lab` | 浏览、编辑并注入破甲提示词，安装随包红队技能包 |
 | 预设提示词 | [`prompt-presets/`](prompt-presets/) | `liulei92.prompt-presets` | 把常用提示词一键插入输入框光标处，支持开关、排序与增删改 |
+| Loomy 网关 | [`loomy-gateway/`](loomy-gateway/) | `liulei92.loomy-gateway` | 把 Loomy 账号接成本地 OpenAI 兼容网关：短信/session 登录、账号池、对话、生图、积分与签到 |
 | WorkBuddy 网关 | [`workbuddy-gateway/`](workbuddy-gateway/) | `liulei92.workbuddy-gateway` | 把 WorkBuddy（腾讯 CodeBuddy / workbuddy.ai）订阅账号接成本地 OpenAI 兼容网关 |
 
 ## 安装
@@ -368,6 +369,14 @@ python3 scripts/sync-dev.py dumate-gateway
 
 同步只覆盖对应插件目录，仓库根的文件不会被改动。
 
+发版前跑一遍预检（同步一致性、构建/测试、页面资源、打包、索引与 README 条目）：
+
+```bash
+python3 scripts/preflight.py workbuddy-gateway
+```
+
+预检只对带 `package.json` 的插件安装依赖并运行 `typecheck` / `build` / `check` / `test`；没有 `package.json` 的插件保持零依赖，只跑 `test/harness.mjs`。`sync-dev.py --check <目录>` 可只检查开发目录与仓库是否一致。
+
 开发目录丢失或换机时，从本仓库恢复到 `~/.aiverse/plugin-dev/`（目标已存在会拒绝，加 `--force` 覆盖）：
 
 ```bash
@@ -400,24 +409,26 @@ python3 scripts/sync-skill.py aiverse-plugin-release
 ## 发布
 
 1. 改插件目录下 `plugin.json` 的 `version`（每次改动都升版本）；
-2. 同步并跑自测：
+2. 同步并跑预检：
 
 ```bash
 python3 scripts/sync-dev.py dumate-gateway
-node dumate-gateway/test/harness.mjs
+python3 scripts/preflight.py dumate-gateway
 ```
 
-3. 提交并打 tag，格式为 `<目录>-v<版本>`：
+3. 先提交并推 `main`，等 `verify` 绿了再打 tag 推送（避免带病 tag 触发失败的 Release），tag 格式为 `<目录>-v<版本>`：
 
 ```bash
 git add -A
 git commit -m "feat(dumate-gateway): 改动说明（1.0.16）"
+git push origin main
 git tag dumate-gateway-v1.0.16
-git push
-git push --tags
+git push origin dumate-gateway-v1.0.16
 ```
 
 4. tag 推送后 `release` workflow 自动打包并创建 Release，资产名固定为 `{插件ID}_{版本}.zip`；
+   `verify` / `release` 都走 `scripts/preflight.py --ci`，只有带 `package.json` 的插件才 `npm ci` 装依赖，其余插件零依赖直接跑 harness；
+   打包固定 zip 内时间戳，相同输入产出相同 sha256，便于核对 Release 资产；
    `verify` workflow 只跑改动过的插件，改 `scripts/`、`.github/` 或根 README 时跑全量；
 5. 上架商店：在 AiVerse 插件管理页上传打包好的 zip，进审核队列；通过后商店自动把源码展开到
    `sources/`、包放进 `packages/`、更新 `index.json`。审核要求单文件 ≤ 2 MiB、解压后 ≤ 16 MiB。

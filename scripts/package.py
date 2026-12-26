@@ -408,9 +408,15 @@ if page is not None:
 out_dir = PLUGIN_DIR / "dist-zip"
 out_dir.mkdir(exist_ok=True)
 out = out_dir / f"{pid}_{version}.zip"
+# 固定包内文件时间戳与权限，让相同输入产出相同 sha256（便于核对 Release 资产）。
+FIXED_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
     for path in files:
-        archive.write(path, path.relative_to(PLUGIN_DIR).as_posix())
+        info = zipfile.ZipInfo(path.relative_to(PLUGIN_DIR).as_posix(), date_time=FIXED_ZIP_TIME)
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.create_system = 3
+        info.external_attr = 0o100644 << 16
+        archive.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
 with zipfile.ZipFile(out) as archive:
     assert archive.testzip() is None, "zip CRC 校验失败"
     names = archive.namelist()
