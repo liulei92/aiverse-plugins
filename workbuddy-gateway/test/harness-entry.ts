@@ -22,3 +22,4 @@ export * as checkinJobs from '../src/core/checkin-jobs';
 export * as systemLog from '../src/core/system-log';
 export * as accountView from '../src/core/account-view';
 export * as tokenDeps from '../src/core/token-deps';
+export * as instance from '../src/core/instance';

@@ -15,7 +15,7 @@
 
 ## 运行参数
 
-- 默认监听 `127.0.0.1:8957`，端口冲突直接报错（可在设置页改端口）；设置页可开「允许局域网访问」，改为监听 `0.0.0.0` 并显示可复制的局域网地址
+- 默认监听 `127.0.0.1:8957`；启动时若端口被占，先探测 `/health`：占用者是同一插件同一数据目录的旧进程（如宿主热重载后未退出的旧实例）就自动结束并接管端口，是另一个实例（正式版/另一份开发版）或被其它程序占用则报错（可在设置页改端口）；设置页可开「允许局域网访问」，改为监听 `0.0.0.0` 并显示可复制的局域网地址
 - 端点：`GET /health`（无鉴权）、`GET /v1/models`、`GET /v1/me`、`POST /v1/chat/completions`、`POST /v1/messages`、`POST /v1/messages/count_tokens`（404，宿主回落估算）
 - 鉴权：`Authorization: Bearer` 与 `x-api-key` 都收；访问密钥为空时放行
 - 供应商只有一个 `workbuddy-local`（OpenAI 格式，`http://127.0.0.1:8957/v1`）。国内 Claude 模型（`claude-*`）通过 `/v1/chat/completions` 调用时，网关内部转成 Anthropic Messages 请求发上游 `/v1/messages`，再把流式/非流式响应转回 OpenAI 格式（含 tools/tool_result/usage/reasoning_content）

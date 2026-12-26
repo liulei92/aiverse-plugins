@@ -33,6 +33,7 @@ import {
 } from './workbuddy';
 import { getRegion, type RegionConfig } from './regions';
 import { readState, writeState } from './state';
+import { pluginVersion } from './version';
 import {
   createAnthropicUsageTracker,
   createChatAggregator,
@@ -88,10 +89,6 @@ interface Selection {
   pool: AccountPool;
   candidates: accounts.Account[];
   nextAvailableAt: number | null;
-}
-
-function pluginVersion(): string {
-  return process.env.AICODE_PLUGIN_VERSION || '1.0.1';
 }
 
 function nowMs(): number {
@@ -1588,6 +1585,7 @@ async function handleHealth(_req: http.IncomingMessage, res: http.ServerResponse
     version: pluginVersion(),
     running: true,
     port: listenPort,
+    pid: process.pid,
     accounts: total,
     available
   });

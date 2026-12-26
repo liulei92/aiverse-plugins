@@ -9,6 +9,7 @@ import * as state from '../core/state';
 import * as checkinJobs from '../core/checkin-jobs';
 import * as login from '../core/login';
 import { gatewaySnapshot, applyConfig, logLine } from './runtime';
+import { pluginVersion } from '../core/version';
 import {
   accountRef,
   addApiKeyAccount,
@@ -41,7 +42,7 @@ export const uiHandlers: Record<string, PluginHandler> = {
     const list = await listAccountsSafe();
     return {
       ...status,
-      version: process.env.AICODE_PLUGIN_VERSION || '1.0.1',
+      version: pluginVersion(),
       apiKey: cfg.apiKey,
       apiKeyRequired: !!String(cfg.apiKey || '').trim(),
       strategy: cfg.strategy,

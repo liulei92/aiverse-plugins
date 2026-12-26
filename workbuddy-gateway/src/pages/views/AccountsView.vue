@@ -38,7 +38,14 @@
     </div>
     <p v-if="error" class="aicode-error group-error">{{ error }}</p>
     <p v-if="exportPath" class="hint-text">已导出凭证（{{ exportTargetName }}）：{{ exportPath }}</p>
-    <aicode-empty v-if="!accounts.length && !loading" text="还没有账号。点「添加账号」用设备码登录、粘贴凭证或 API Key 接入。" />
+    <aicode-empty v-if="initialized && !accounts.length && !loading" text="还没有账号。点「添加账号」用设备码登录、粘贴凭证或 API Key 接入。" />
+    <div v-if="!initialized || (loading && !accounts.length)" class="account-skeleton" aria-hidden="true">
+      <div v-for="n in 2" :key="n" class="account-card skeleton-card">
+        <div class="sk sk-title"></div>
+        <div class="sk sk-sub"></div>
+        <div class="sk sk-line"></div>
+      </div>
+    </div>
     <div v-for="account in accounts" :key="account.id" class="account-card" :class="{ collapsed: isCollapsed(account) }">
       <div class="account-head">
         <div class="account-title" @click="toggleCollapse(account)">
@@ -61,25 +68,27 @@
           </svg>
         </button>
       </div>
-      <template v-if="!isCollapsed(account)">
-        <div class="account-meta">
-          <span>尾号 {{ account.uidSuffix }}</span>
-          <span v-if="account.enterpriseName">企业 {{ account.enterpriseName }}</span>
-          <span>{{ account.kind === 'api_key' ? 'API Key 账号' : `凭据到期 ${fmtTime(account.expiresAt)}` }}</span>
-          <span>最近登录 {{ fmtAgo(account.lastLoginAt) }}</span>
-          <span v-if="quotaOf(account)?.plan" class="pill">{{ quotaOf(account)?.plan }}</span>
+      <div class="account-body" :class="{ open: !isCollapsed(account) }" :aria-hidden="isCollapsed(account)" :inert="isCollapsed(account)">
+        <div class="account-body-inner">
+          <div class="account-meta">
+            <span>尾号 {{ account.uidSuffix }}</span>
+            <span v-if="account.enterpriseName">企业 {{ account.enterpriseName }}</span>
+            <span>{{ account.kind === 'api_key' ? 'API Key 账号' : `凭据到期 ${fmtTime(account.expiresAt)}` }}</span>
+            <span>最近登录 {{ fmtAgo(account.lastLoginAt) }}</span>
+            <span v-if="quotaOf(account)?.plan" class="pill">{{ quotaOf(account)?.plan }}</span>
+          </div>
+          <quota-windows :windows="quotaOf(account)?.windows || []" :error="quotaOf(account)?.error" :notice="quotaOf(account)?.notice" :loading="quotaLoading" />
+          <div class="account-actions">
+            <aicode-button compact :disabled="checkinRunning" @click="startCheckin(account.id)">签到</aicode-button>
+            <span v-if="account.checkin" class="checkin-inline" :title="account.checkin.message || ''">
+              <span class="checkin-label">今日签到</span>
+              <span class="pill" :class="outcomeClass(account.checkin.outcome)">{{ outcomeLabel(account.checkin.outcome) }}</span>
+              <span v-if="account.checkin.credit" class="checkin-credit">+{{ account.checkin.credit }}</span>
+            </span>
+            <aicode-button compact class="more-btn" @click="openOrder(account)">更多</aicode-button>
+          </div>
         </div>
-        <quota-windows :windows="quotaOf(account)?.windows || []" :error="quotaOf(account)?.error" :loading="quotaLoading" />
-        <div class="account-actions">
-          <aicode-button compact :disabled="checkinRunning" @click="startCheckin(account.id)">签到</aicode-button>
-          <span v-if="account.checkin" class="checkin-inline" :title="account.checkin.message || ''">
-            <span class="checkin-label">今日签到</span>
-            <span class="pill" :class="outcomeClass(account.checkin.outcome)">{{ outcomeLabel(account.checkin.outcome) }}</span>
-            <span v-if="account.checkin.credit" class="checkin-credit">+{{ account.checkin.credit }}</span>
-          </span>
-          <aicode-button compact class="more-btn" @click="openOrder(account)">更多</aicode-button>
-        </div>
-      </template>
+      </div>
     </div>
   </aicode-group>
 
@@ -228,6 +237,7 @@ interface QuotaResult {
   plan: string;
   windows: QuotaWindow[];
   error?: string;
+  notice?: string;
   signIn?: string;
 }
 
@@ -261,6 +271,7 @@ interface CheckinJob {
 }
 
 const accounts = ref<AccountItem[]>([]);
+const initialized = ref(false);
 const collapsedIds = ref<Record<string, boolean>>({});
 const quotas = ref<Record<string, QuotaResult>>({});
 const loading = ref(false);
@@ -348,6 +359,8 @@ async function loadAccounts(): Promise<void> {
     gatewayStatus.value.enabled = accounts.value.filter((item) => item.enabled).length;
   } catch (e) {
     error.value = msg(e);
+  } finally {
+    initialized.value = true;
   }
 }
 
@@ -793,6 +806,64 @@ onUnmounted(() => {
   border: 1px solid var(--aicode-subtle-border);
   border-radius: 10px;
   background: var(--aicode-card-surface);
+  animation: account-card-in 0.18s ease both;
+}
+
+@keyframes account-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.account-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.22s ease;
+}
+
+.account-body.open {
+  grid-template-rows: 1fr;
+}
+
+.account-body-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: none;
+}
+
+.sk-title {
+  width: 42%;
+  height: 13px;
+}
+
+.sk-sub {
+  width: 62%;
+  height: 10px;
+}
+
+.sk-line {
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-card,
+  .account-body {
+    animation: none;
+    transition: none;
+  }
 }
 
 .account-head {

@@ -2984,6 +2984,9 @@ function readCallRowsSync() {
 }
 
 // src/core/quota.ts
+function isUsageCacheEmpty(error) {
+  return error instanceof MeterError && error.code === 10084 && /cache is empty|GetUsageCache failed/i.test(error.message);
+}
 var MeterError = class extends Error {
   constructor(message, info = {}) {
     super(message);
@@ -3093,7 +3096,7 @@ function meterEndpoint(region, account) {
     ...account.kind === "api_key" ? { source: "key" } : {}
   });
 }
-async function meterRequest(region, account, path5, body = {}, options = {}, headerOverrides = {}) {
+async function meterRequest(region, account, path6, body = {}, options = {}, headerOverrides = {}) {
   const regionCfg = getRegion(region);
   const fetchImpl = options.fetchImpl ?? fetch;
   const headers = {
@@ -3107,10 +3110,10 @@ async function meterRequest(region, account, path5, body = {}, options = {}, hea
     "X-IDE-Type": "WorkBuddy",
     ...enterpriseHeaders(account)
   };
-  if (headerOverrides.includeLanguage !== false && RESOURCE_PATHS.has(path5)) {
+  if (headerOverrides.includeLanguage !== false && RESOURCE_PATHS.has(path6)) {
     headers["Accept-Language"] = regionCfg.billingLanguage;
   }
-  const res = await fetchImpl(meterEndpoint(region, account) + path5, {
+  const res = await fetchImpl(meterEndpoint(region, account) + path6, {
     method: "POST",
     headers,
     body: JSON.stringify(body ?? {}),
@@ -3433,12 +3436,12 @@ async function packagesOf(region, account, options = {}, now = options.now ?? Da
     ]
   ];
   const out = [];
-  for (const [path5, extra] of lists) {
+  for (const [path6, extra] of lists) {
     for (let page = 1; page <= 10; page += 1) {
       const data = await meterRequest(
         region,
         account,
-        path5,
+        path6,
         { PageNumber: page, PageSize: 200, Status: [0, 3], ...extra },
         options
       );
@@ -3517,8 +3520,17 @@ async function fetchQuota(account, options = {}) {
   let current2 = tokenAccountOf(account);
   let active = account;
   const fail = (error) => {
-    const expired = error instanceof SignInExpiredError;
     invalidateQuotaCache(key);
+    if (isUsageCacheEmpty(error)) {
+      return {
+        plan: "",
+        windows: [],
+        fetchedAt: now,
+        signIn: "kept",
+        notice: "WorkBuddy \u989D\u5EA6\u7F13\u5B58\u5C1A\u672A\u751F\u6210\uFF08\u65B0\u8D26\u53F7\u9996\u6B21\u4F7F\u7528\u540E\u624D\u4F1A\u751F\u6210\uFF09\uFF0C\u7A0D\u540E\u5237\u65B0\u5373\u53EF"
+      };
+    }
+    const expired = error instanceof SignInExpiredError;
     return {
       plan: "",
       windows: [],
@@ -4495,6 +4507,11 @@ function anthropicMessageToChatCompletion(message, model) {
   };
 }
 
+// src/core/version.ts
+function pluginVersion() {
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.2";
+}
+
 // src/core/gateway.ts
 var MAX_BODY_BYTES = 8 * 1024 * 1024;
 var FIRST_BYTE_TIMEOUT_MS = 300 * 1e3;
@@ -4507,9 +4524,6 @@ var listenHost = "127.0.0.1";
 var runtimeOptions = {};
 var poolInstance = null;
 var poolSignature = "";
-function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.1";
-}
 function nowMs() {
   return runtimeOptions.now ? runtimeOptions.now() : Date.now();
 }
@@ -4651,13 +4665,13 @@ function statusForNormalized(error) {
   if (error.status >= 400 && error.status < 600) return error.status;
   return 502;
 }
-function sendNormalizedError(res, path5, error, extraHeaders = {}) {
+function sendNormalizedError(res, path6, error, extraHeaders = {}) {
   const status = statusForNormalized(error);
   const headers = { ...extraHeaders };
   if (error.kind === "rate_limited" && error.resetAt) {
     headers["Retry-After"] = String(Math.max(1, Math.ceil((error.resetAt - nowMs()) / 1e3)));
   }
-  if (path5.startsWith("/v1/messages")) {
+  if (path6.startsWith("/v1/messages")) {
     sendAnthropicError(res, status, error.message, anthropicErrorType(error.type), headers);
   } else {
     sendOpenAiError(res, status, error.message, error.type, error.code, headers);
@@ -4818,14 +4832,14 @@ async function selectCandidates(resolved, conversationId, cfg) {
   const nextAvailableAt = pool.nextAvailableAt(request) ?? refusalNext;
   return { pool, candidates, nextAvailableAt };
 }
-function sendFreeOnlyReject(res, path5, model, unknown) {
+function sendFreeOnlyReject(res, path6, model, unknown) {
   const status = unknown ? 503 : 404;
   const code = unknown ? "free_only_unknown" : "model_not_found";
   const message = unknown ? `WorkBuddy \u6A21\u578B\u76EE\u5F55\u6682\u65F6\u65E0\u6CD5\u8BFB\u53D6\uFF0C\u65E0\u6CD5\u5224\u65AD ${model} \u662F\u5426\u514D\u8D39\uFF1B\u300C\u4EC5\u514D\u8D39\u6A21\u578B\u300D\u5F00\u542F\u65F6\u4E0D\u53D1\u9001\u8BF7\u6C42` : `\u6A21\u578B ${model} \u5728\u300C\u4EC5\u514D\u8D39\u6A21\u578B\u300D\u5F00\u542F\u65F6\u4E0D\u53EF\u7528\uFF1AWorkBuddy \u4F1A\u6536\u53D6\u79EF\u5206\uFF1B\u53EF\u5728\u8BBE\u7F6E\u4E2D\u5173\u95ED\u300C\u4EC5\u514D\u8D39\u6A21\u578B\u300D`;
-  if (path5.startsWith("/v1/messages")) sendAnthropicError(res, status, message, "invalid_request_error");
+  if (path6.startsWith("/v1/messages")) sendAnthropicError(res, status, message, "invalid_request_error");
   else sendOpenAiError(res, status, message, "invalid_request_error", code);
 }
-async function freeOnlyReject(res, path5, region, model, cfg) {
+async function freeOnlyReject(res, path6, region, model, cfg) {
   if (!cfg.freeOnly) return false;
   let list3 = [];
   try {
@@ -4840,12 +4854,12 @@ async function freeOnlyReject(res, path5, region, model, cfg) {
     now: nowMs()
   });
   if (loaded.sources[region] !== "live") {
-    sendFreeOnlyReject(res, path5, model, true);
+    sendFreeOnlyReject(res, path6, model, true);
     return true;
   }
   const found = loaded.models.find((item) => item.region === region && item.id === model);
   if (!found || found.free !== true) {
-    sendFreeOnlyReject(res, path5, model, false);
+    sendFreeOnlyReject(res, path6, model, false);
     return true;
   }
   return false;
@@ -4868,12 +4882,12 @@ function logHiddenRefusal(callInfo, failure) {
     error: failure.normalized.message
   });
 }
-function sendNoCandidates(res, path5, resolved, selection) {
+function sendNoCandidates(res, path6, resolved, selection) {
   const now = nowMs();
   if (selection.nextAvailableAt && selection.nextAvailableAt > now) {
     const retryAfter = Math.max(1, Math.ceil((selection.nextAvailableAt - now) / 1e3));
     const message2 = `WorkBuddy\uFF1A\u8BE5\u6A21\u578B\u6B63\u5728\u51B7\u5374\uFF0C${retryAfter} \u79D2\u540E\u81EA\u52A8\u6062\u590D\uFF1B\u5176\u4ED6\u6A21\u578B\u4E0D\u53D7\u5F71\u54CD`;
-    if (path5.startsWith("/v1/messages")) {
+    if (path6.startsWith("/v1/messages")) {
       sendAnthropicError(res, 429, message2, "rate_limit_error", { "Retry-After": String(retryAfter) });
     } else {
       sendOpenAiError(res, 429, message2, "rate_limit_error", "rate_limit_exceeded", {
@@ -4883,7 +4897,7 @@ function sendNoCandidates(res, path5, resolved, selection) {
     return;
   }
   const message = `WorkBuddy\uFF1A\u533A\u57DF ${resolved.region} \u6CA1\u6709\u53EF\u7528\u8D26\u53F7\uFF08region_unavailable\uFF09`;
-  if (path5.startsWith("/v1/messages")) sendAnthropicError(res, 503, message, "api_error");
+  if (path6.startsWith("/v1/messages")) sendAnthropicError(res, 503, message, "api_error");
   else sendOpenAiError(res, 503, message, "upstream_error", "region_unavailable");
 }
 async function postUpstream(url, headers, body, clientSignal) {
@@ -5851,6 +5865,7 @@ async function handleHealth(_req, res) {
     version: pluginVersion(),
     running: true,
     port: listenPort,
+    pid: process.pid,
     accounts: total,
     available
   });
@@ -5871,17 +5886,17 @@ async function handleRequest(req, res) {
     return;
   }
   const url = new URL(req.url || "/", "http://127.0.0.1");
-  const path5 = url.pathname;
-  if (req.method === "GET" && (path5 === "/health" || path5 === "/")) return handleHealth(req, res);
-  if (req.method === "GET" && path5 === "/v1/models") return handleModels(req, res);
-  if (req.method === "GET" && path5 === "/v1/me") return handleMe(req, res);
-  if (req.method === "POST" && path5 === "/v1/chat/completions") return handleChat(req, res);
-  if (req.method === "POST" && path5 === "/v1/messages") return handleMessages(req, res);
-  if (req.method === "POST" && path5 === "/v1/messages/count_tokens") return handleCountTokens(req, res);
-  if (path5.startsWith("/v1/messages")) {
-    return sendAnthropicError(res, 404, `\u672A\u77E5\u8DEF\u7531 ${req.method} ${path5}`, "not_found_error");
+  const path6 = url.pathname;
+  if (req.method === "GET" && (path6 === "/health" || path6 === "/")) return handleHealth(req, res);
+  if (req.method === "GET" && path6 === "/v1/models") return handleModels(req, res);
+  if (req.method === "GET" && path6 === "/v1/me") return handleMe(req, res);
+  if (req.method === "POST" && path6 === "/v1/chat/completions") return handleChat(req, res);
+  if (req.method === "POST" && path6 === "/v1/messages") return handleMessages(req, res);
+  if (req.method === "POST" && path6 === "/v1/messages/count_tokens") return handleCountTokens(req, res);
+  if (path6.startsWith("/v1/messages")) {
+    return sendAnthropicError(res, 404, `\u672A\u77E5\u8DEF\u7531 ${req.method} ${path6}`, "not_found_error");
   }
-  return sendOpenAiError(res, 404, `\u672A\u77E5\u8DEF\u7531 ${req.method} ${path5}`, "not_found_error", "not_found");
+  return sendOpenAiError(res, 404, `\u672A\u77E5\u8DEF\u7531 ${req.method} ${path6}`, "not_found_error", "not_found");
 }
 
 // src/core/checkin.ts
@@ -6511,6 +6526,175 @@ function checkinJobSnapshot() {
 function resetCheckinJobs() {
   current = null;
 }
+
+// src/core/instance.ts
+var instance_exports = {};
+__export(instance_exports, {
+  findSiblingProcesses: () => findSiblingProcesses,
+  probeGatewayHealth: () => probeGatewayHealth,
+  takeOverOccupiedPort: () => takeOverOccupiedPort,
+  terminateProcess: () => terminateProcess
+});
+import fs4 from "node:fs";
+import http2 from "node:http";
+import path5 from "node:path";
+function probeGatewayHealth(port2, timeoutMs = 800) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const req = http2.get({ host: "127.0.0.1", port: port2, path: "/health", timeout: timeoutMs }, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        finish(null);
+        return;
+      }
+      let raw = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => {
+        raw += chunk;
+        if (raw.length > 4096) req.destroy();
+      });
+      res.on("end", () => {
+        try {
+          const body = JSON.parse(raw);
+          if (body.ok !== true || body.service !== "workbuddy-gateway") {
+            finish(null);
+            return;
+          }
+          finish({
+            ...typeof body.version === "string" ? { version: body.version } : {},
+            ...typeof body.pid === "number" ? { pid: body.pid } : {}
+          });
+        } catch {
+          finish(null);
+        }
+      });
+      res.on("error", () => finish(null));
+    });
+    req.on("timeout", () => {
+      req.destroy();
+      finish(null);
+    });
+    req.on("error", () => finish(null));
+  });
+}
+function readEnviron(pid) {
+  try {
+    const raw = fs4.readFileSync(`/proc/${pid}/environ`, "utf8");
+    const out = {};
+    for (const entry of raw.split("\0")) {
+      const eq = entry.indexOf("=");
+      if (eq > 0) out[entry.slice(0, eq)] = entry.slice(eq + 1);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+function ancestorPids(pid) {
+  const out = /* @__PURE__ */ new Set();
+  let current2 = pid;
+  for (let depth = 0; depth < 64; depth += 1) {
+    let ppid = 0;
+    try {
+      const stat = fs4.readFileSync(`/proc/${current2}/stat`, "utf8");
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      ppid = Number(fields[1]);
+    } catch {
+      break;
+    }
+    if (!Number.isFinite(ppid) || ppid <= 1 || out.has(ppid)) break;
+    out.add(ppid);
+    current2 = ppid;
+  }
+  return out;
+}
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function sleep3(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function findSiblingProcesses(dataDir2, pluginId) {
+  const targetDir = path5.resolve(dataDir2);
+  const found = [];
+  const ancestors = ancestorPids(process.pid);
+  let entries;
+  try {
+    entries = fs4.readdirSync("/proc");
+  } catch {
+    return found;
+  }
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) continue;
+    const pid = Number(entry);
+    if (pid === process.pid || ancestors.has(pid)) continue;
+    const env = readEnviron(pid);
+    if (!env) continue;
+    const envDir = env.AICODE_DATA_DIR;
+    const envPlugin = env.AICODE_PLUGIN_ID;
+    if (!envDir || !envPlugin) continue;
+    if (envPlugin !== pluginId) continue;
+    if (path5.resolve(envDir) !== targetDir) continue;
+    if (!processAlive(pid)) continue;
+    found.push(pid);
+  }
+  return found;
+}
+async function terminateProcess(pid, graceMs = 2e3) {
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    return !processAlive(pid);
+  }
+  const deadline = Date.now() + graceMs;
+  while (Date.now() < deadline) {
+    if (!processAlive(pid)) return true;
+    await sleep3(100);
+  }
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+  }
+  await sleep3(100);
+  return !processAlive(pid);
+}
+function isSameInstance(pid, dataDir2, pluginId) {
+  if (pid === process.pid) return false;
+  const env = readEnviron(pid);
+  if (!env) return false;
+  const envDir = env.AICODE_DATA_DIR;
+  if (!envDir || path5.resolve(envDir) !== path5.resolve(dataDir2)) return false;
+  return env.AICODE_PLUGIN_ID === pluginId;
+}
+async function takeOverOccupiedPort(options) {
+  const health = await probeGatewayHealth(options.port);
+  if (!health) return { status: "not-ours", pids: [] };
+  const version = health.version ? { version: health.version } : {};
+  const candidates = typeof health.pid === "number" ? isSameInstance(health.pid, options.dataDir, options.pluginId) ? [health.pid] : [] : findSiblingProcesses(options.dataDir, options.pluginId);
+  if (!candidates.length) return { status: "other-instance", pids: [], ...version };
+  options.log?.(
+    "warn",
+    `\u7AEF\u53E3 ${options.port} \u88AB\u540C\u4E00\u63D2\u4EF6\u7684\u65E7\u8FDB\u7A0B\u5360\u7528\uFF08PID ${candidates.join("\u3001")}\uFF0C\u7248\u672C ${health.version ?? "\u672A\u77E5"}\uFF09\uFF0C\u6B63\u5728\u63A5\u7BA1`
+  );
+  let allGone = true;
+  for (const pid of candidates) {
+    const gone = await terminateProcess(pid);
+    if (!gone) allGone = false;
+  }
+  if (!allGone) return { status: "failed", pids: candidates, ...version };
+  if (await probeGatewayHealth(options.port, 400)) return { status: "failed", pids: candidates, ...version };
+  return { status: "taken-over", pids: candidates, ...version };
+}
 export {
   account_view_exports as accountView,
   accounts_exports as accounts,
@@ -6522,6 +6706,7 @@ export {
   config_exports as config,
   free_window_exports as freeWindow,
   gateway_exports as gateway,
+  instance_exports as instance,
   account_lock_exports as lock,
   login_exports as login,
   logs_exports as logs,

@@ -1,6 +1,7 @@
 import { hostCall, log as sdkLog, providers } from '@jieapi/plugin-sdk';
-import { readConfig, writeConfig, type PluginConfig } from '../core/config';
+import { PLUGIN_ID, dataDir, readConfig, writeConfig, type PluginConfig } from '../core/config';
 import * as gateway from '../core/gateway';
+import { takeOverOccupiedPort } from '../core/instance';
 import * as systemLog from '../core/system-log';
 
 export function logLine(level: 'debug' | 'info' | 'warn' | 'error', message: string): void {
@@ -73,6 +74,38 @@ function gatewayOptions(): { log: (level: 'debug' | 'info' | 'warn' | 'error', m
 
 let startupTask: Promise<void> | null = null;
 let lastStartError = '';
+
+function pluginIdOf(): string {
+  return process.env.AICODE_PLUGIN_ID || PLUGIN_ID;
+}
+
+/** 启动监听；端口被占时先判断占用者是否是同一插件的旧进程，能接管就接管后再试一次。 */
+async function startListening(port: number, host: string): Promise<{ port: number; host: string }> {
+  try {
+    return await gateway.start(port, host, gatewayOptions());
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'EADDRINUSE') throw error;
+    const result = await takeOverOccupiedPort({
+      port,
+      dataDir: dataDir(),
+      pluginId: pluginIdOf(),
+      log: (level, message) => logLine(level, message)
+    });
+    if (result.status === 'taken-over') {
+      logLine('info', `已接管端口 ${port}：结束了占用它的旧进程（PID ${result.pids.join('、')}）`);
+      return gateway.start(port, host, gatewayOptions());
+    }
+    const failure = new Error(
+      result.status === 'other-instance'
+        ? `端口 ${port} 被另一个 WorkBuddy 网关实例占用（版本 ${result.version ?? '未知'}，可能是正式版或另一份开发版），请停用重复实例或在设置里换一个端口`
+        : result.status === 'failed'
+          ? `端口 ${port} 被旧进程占用且未能自动结束（PID ${result.pids.join('、')}），请重启 App 或停用后重新启用插件`
+          : `端口 ${port} 已被占用（可能同时启用了开发版与正式版，或被其它程序占用），请在插件设置里换一个端口或停用重复实例`
+    ) as Error & { code?: string };
+    failure.code = 'EADDRINUSE';
+    throw failure;
+  }
+}
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let retryAttempt = 0;
 const MAX_START_RETRIES = 6;
@@ -112,7 +145,7 @@ export async function ensureGateway(): Promise<{ running: boolean; port: number;
     return { running: true, port: gateway.port() };
   }
   try {
-    const result = await gateway.start(cfg.port, cfg.lan === true ? '0.0.0.0' : '127.0.0.1', gatewayOptions());
+    const result = await startListening(cfg.port, cfg.lan === true ? '0.0.0.0' : '127.0.0.1');
     lastStartError = '';
     clearStartRetry();
     return { running: true, port: result.port };
@@ -177,7 +210,7 @@ export async function startGateway(args: { port?: number; lan?: boolean } = {}):
     await gateway.stop();
     restarted = true;
   }
-  const started = await gateway.start(port, host, gatewayOptions());
+  const started = await startListening(port, host);
   lastStartError = '';
   await registerProviders(started.port);
   if (restarted) logLine('info', `网关已重启：${host}:${started.port}`);
@@ -207,7 +240,7 @@ export async function applyConfig(next: PluginConfig): Promise<{ restarted: bool
   if (wasRunning && endpointChanged) {
     await gateway.stop();
     try {
-      const started = await gateway.start(next.port, newHost, gatewayOptions());
+      const started = await startListening(next.port, newHost);
       lastStartError = '';
       await registerProviders(started.port);
       restarted = true;
@@ -217,7 +250,7 @@ export async function applyConfig(next: PluginConfig): Promise<{ restarted: bool
       writeConfig(previous);
       let recovery = '';
       try {
-        const started = await gateway.start(oldPort, oldHost, gatewayOptions());
+        const started = await startListening(oldPort, oldHost);
         await registerProviders(started.port);
       } catch (recoveryError) {
         recovery = `；旧监听恢复失败：${recoveryError instanceof Error ? recoveryError.message : String(recoveryError)}`;

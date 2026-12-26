@@ -15,6 +15,8 @@ if (!outfile.startsWith(process.cwd() + path.sep)) {
   throw new Error(`runtime.entry 不能指向项目目录外: ${entry}`);
 }
 
+const define = { __PLUGIN_VERSION__: JSON.stringify(String(manifest.version ?? '')) };
+
 const options = {
   entryPoints: ['src/index.ts'],
   outfile,
@@ -25,7 +27,8 @@ const options = {
   minify,
   sourcemap: false,
   legalComments: 'none',
-  logLevel: 'warning'
+  logLevel: 'warning',
+  define
 };
 
 // 测试核心预构建产物：仓库 CI 没有 node_modules，harness 直接加载这份包。
@@ -40,7 +43,8 @@ const harnessOptions = {
   minify: false,
   sourcemap: false,
   legalComments: 'none',
-  logLevel: 'warning'
+  logLevel: 'warning',
+  define
 };
 
 async function buildPages() {

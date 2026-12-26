@@ -52,6 +52,7 @@ export interface QuotaResult {
   fetchedAt: number;
   signIn: 'kept' | 'expired';
   error?: string;
+  notice?: string;
   packagesKept?: boolean;
   packages?: PackageSummary[];
 }
@@ -64,6 +65,14 @@ export interface QuotaOptions {
   rows?: FreeWindowRow[];
   tokenDeps?: tokens.TokenDeps;
   log?: (level: 'info' | 'warn' | 'error', message: string) => void;
+}
+
+function isUsageCacheEmpty(error: unknown): boolean {
+  return (
+    error instanceof MeterError &&
+    error.code === 10084 &&
+    /cache is empty|GetUsageCache failed/i.test(error.message)
+  );
 }
 
 export class MeterError extends Error {
@@ -742,8 +751,17 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
   let current = tokenAccountOf(account);
   let active = account;
   const fail = (error: unknown): QuotaResult => {
-    const expired = error instanceof tokens.SignInExpiredError;
     invalidateQuotaCache(key);
+    if (isUsageCacheEmpty(error)) {
+      return {
+        plan: '',
+        windows: [],
+        fetchedAt: now,
+        signIn: 'kept',
+        notice: 'WorkBuddy 额度缓存尚未生成（新账号首次使用后才会生成），稍后刷新即可'
+      };
+    }
+    const expired = error instanceof tokens.SignInExpiredError;
     return {
       plan: '',
       windows: [],

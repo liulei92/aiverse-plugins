@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { spawn } from 'node:child_process';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'workbuddy-harness-'));
@@ -27,6 +28,7 @@ function newestSourceMtime() {
 if (!existsSync(bundle) || newestSourceMtime() > statSync(bundle).mtimeMs) {
   try {
     const { build } = await import('esbuild');
+    const manifest = JSON.parse(readFileSync(path.join(root, 'plugin.json'), 'utf8'));
     await build({
       entryPoints: [path.join(root, 'test/harness-entry.ts')],
       bundle: true,
@@ -34,14 +36,15 @@ if (!existsSync(bundle) || newestSourceMtime() > statSync(bundle).mtimeMs) {
       format: 'esm',
       target: 'node22',
       outfile: bundle,
-      logLevel: 'error'
+      logLevel: 'error',
+      define: { __PLUGIN_VERSION__: JSON.stringify(String(manifest.version ?? '')) }
     });
   } catch (error) {
     if (!existsSync(bundle)) throw error;
   }
 }
 
-const { regions, workbuddy: wb, accounts, store, tokens, lock, pool, state, gateway, logs, catalog, quota, freeWindow, checkin, login, checkinJobs, systemLog, accountView, chatMessages } = await import(pathToFileURL(bundle).href);
+const { regions, workbuddy: wb, accounts, store, tokens, lock, pool, state, gateway, logs, catalog, quota, freeWindow, checkin, login, checkinJobs, systemLog, accountView, chatMessages, instance } = await import(pathToFileURL(bundle).href);
 
 const tests = [];
 function test(name, fn) {
@@ -1052,6 +1055,9 @@ test('gateway：鉴权（Bearer / x-api-key / 空密钥）、/v1/models、/v1/me
     assert.equal(health.status, 200);
     assert.equal(health.json.ok, true);
     assert.equal(health.json.service, 'workbuddy-gateway');
+    const manifestVersion = JSON.parse(readFileSync(path.join(root, 'plugin.json'), 'utf8')).version;
+    assert.equal(health.json.version, manifestVersion, '未设 AICODE_PLUGIN_VERSION 时应回落到构建注入的 plugin.json 版本');
+    assert.equal(health.json.pid, process.pid);
   } finally {
     await gateway.stop();
   }
@@ -3469,6 +3475,174 @@ test('gateway：停用模型过滤与拦截，无可用账号区域不返回模�
   } finally {
     await gateway.stop();
   }
+});
+
+test('quota：用量缓存为空（10084 cache is empty）显示提示而非报错', async () => {
+  resetM5Env('quota-cache-empty');
+  const now = Date.parse('2026-12-26T04:00:00Z');
+  const account = {
+    uid: 'u-empty',
+    region: 'global',
+    access: 'access-1',
+    refresh: 'refresh-1',
+    expiresAt: now + 3600_000,
+    domain: 'www.workbuddy.ai'
+  };
+  const fetchEmpty = async (url) => {
+    const u = new URL(String(url));
+    if (u.pathname.endsWith('/get-user-resource-summary')) {
+      return jsonResponse({
+        code: 10084,
+        msg: 'QuerySummary GetUsageCache failed: 9999:cache is empty, key: measure:usage:u-empty, userID:u-empty'
+      });
+    }
+    return jsonResponse({ code: 0, data: {} });
+  };
+  const result = await quota.fetchQuota(account, { fetchImpl: fetchEmpty, now });
+  assert.equal(result.error, undefined);
+  assert.equal(result.signIn, 'kept');
+  assert.ok(result.notice.includes('缓存'));
+  assert.deepEqual(result.windows, []);
+
+  const failing = await quota.fetchQuota(account, {
+    fetchImpl: async () => jsonResponse({ code: 10084, msg: 'QuerySummary other failure' }),
+    now
+  });
+  assert.ok(failing.error);
+});
+
+test('instance：/health 探测与同数据目录旧进程接管（不同目录不碰）', async () => {
+  const listen = (handler) =>
+    new Promise((resolve) => {
+      const server = http.createServer(handler);
+      server.listen(0, '127.0.0.1', () => resolve(server));
+    });
+  const portOf = (server) => server.address().port;
+
+  const ours = await listen((_req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ ok: true, service: 'workbuddy-gateway', version: '9.9.9' }));
+  });
+  const other = await listen((_req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ ok: true, service: 'something-else' }));
+  });
+  try {
+    const health = await instance.probeGatewayHealth(portOf(ours));
+    assert.equal(health.version, '9.9.9');
+    assert.equal(await instance.probeGatewayHealth(portOf(other)), null);
+    assert.equal(await instance.probeGatewayHealth(1), null);
+  } finally {
+    ours.close();
+    other.close();
+  }
+
+  const childScript = [
+    "const http = require('node:http');",
+    "const port = Number(process.argv[1]);",
+    "const s = http.createServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ ok: true, service: 'workbuddy-gateway', version: '9.9.9', port, pid: process.pid })); });",
+    "s.listen(port, '127.0.0.1', () => console.log('ready'));"
+  ].join(' ');
+  const spawnFake = async (dataDir, pluginId) => {
+    const probe = await new Promise((resolve) => {
+      const s = http.createServer();
+      s.listen(0, '127.0.0.1', () => {
+        const port = s.address().port;
+        s.close(() => resolve(port));
+      });
+    });
+    const child = spawn(process.execPath, ['-e', childScript, String(probe)], {
+      env: { ...process.env, AICODE_DATA_DIR: dataDir, AICODE_PLUGIN_ID: pluginId },
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('假实例未就绪')), 5000);
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        if (chunk.includes('ready')) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      child.once('exit', () => reject(new Error('假实例提前退出')));
+    });
+    return { child, port: probe };
+  };
+  const exited = (child) =>
+    new Promise((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) return resolve(true);
+      child.once('exit', () => resolve(true));
+      setTimeout(() => resolve(false), 4000);
+    });
+  const running = (child) => child.exitCode === null && child.signalCode === null;
+
+  const dirA = path.join(tmpDir, 'instance-a');
+  const dirB = path.join(tmpDir, 'instance-b');
+  mkdirSync(dirA, { recursive: true });
+  mkdirSync(dirB, { recursive: true });
+  const same = await spawnFake(dirA, 'dev-test.plugin');
+  const alien = await spawnFake(dirB, 'dev-test.plugin');
+  try {
+    const foreign = await instance.takeOverOccupiedPort({ port: alien.port, dataDir: dirA, pluginId: 'dev-test.plugin' });
+    assert.equal(foreign.status, 'other-instance');
+    assert.equal(running(alien.child), true, '不同数据目录的实例不应被结束');
+
+    const taken = await instance.takeOverOccupiedPort({ port: same.port, dataDir: dirA, pluginId: 'dev-test.plugin' });
+    assert.equal(taken.status, 'taken-over');
+    assert.deepEqual(taken.pids, [same.child.pid]);
+    assert.equal(await exited(same.child), true, '同数据目录旧进程应被结束');
+
+    const none = await instance.takeOverOccupiedPort({ port: alien.port, dataDir: dirA, pluginId: 'another.plugin' });
+    assert.equal(none.status, 'other-instance');
+  } finally {
+    for (const item of [same, alien]) {
+      if (item.child.exitCode === null && item.child.signalCode === null) item.child.kill('SIGKILL');
+    }
+  }
+});
+
+test('instance：findSiblingProcesses 不包含自己的祖先进程（proot 包装器同环境变量）', async () => {
+  const dir = path.join(tmpDir, 'instance-ancestor');
+  mkdirSync(dir, { recursive: true });
+  const innerScript = [
+    "const { instance } = await import(process.env.HARNESS_BUNDLE);",
+    "console.log(JSON.stringify({ self: process.pid, ppid: process.ppid, sibs: instance.findSiblingProcesses(process.env.AICODE_DATA_DIR, process.env.AICODE_PLUGIN_ID) }));"
+  ].join(' ');
+  const wrapperScript = [
+    "const { spawn } = require('node:child_process');",
+    "const child = spawn(process.execPath, ['--input-type=module', '-e', process.env.INNER_SCRIPT], { env: process.env, stdio: 'inherit' });",
+    "child.on('exit', (code) => process.exit(code ?? 0));"
+  ].join(' ');
+  const output = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['-e', wrapperScript], {
+      env: {
+        ...process.env,
+        AICODE_PLUGIN_ID: 'dev-test.plugin',
+        AICODE_DATA_DIR: dir,
+        HARNESS_BUNDLE: pathToFileURL(bundle).href,
+        INNER_SCRIPT: innerScript
+      },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let out = '';
+    let err = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => (out += chunk));
+    child.stderr.on('data', (chunk) => (err += chunk));
+    const timer = setTimeout(() => reject(new Error('祖先排除测试超时')), 8000);
+    child.on('exit', () => {
+      clearTimeout(timer);
+      if (!out.trim()) return reject(new Error(`无输出: ${err.slice(0, 300)}`));
+      try {
+        resolve(JSON.parse(out.trim().split('\n').pop()));
+      } catch (error) {
+        reject(new Error(`输出解析失败: ${out.slice(0, 200)} ${err.slice(0, 200)}`));
+      }
+    });
+  });
+  assert.equal(output.sibs.includes(output.ppid), false, '父进程（同环境变量的包装器）不应被当作可结束的旧进程');
+  assert.equal(output.sibs.includes(output.self), false);
 });
 
 let passed = 0;

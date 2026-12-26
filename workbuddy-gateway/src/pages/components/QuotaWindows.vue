@@ -1,8 +1,16 @@
 <template>
   <div class="quota-block">
     <p v-if="error" class="aicode-error quota-error">{{ error }}</p>
-    <div v-else-if="!windows.length" class="quota-empty">{{ loading ? '额度读取中…' : '暂无额度数据' }}</div>
-    <template v-else>
+    <p v-else-if="notice" class="quota-notice">{{ notice }}</p>
+    <div v-else-if="!windows.length && loading" class="quota-skeleton" aria-hidden="true">
+      <div v-for="n in 2" :key="n" class="qwin-skel">
+        <div class="sk sk-head"></div>
+        <div class="sk sk-bar"></div>
+        <div class="sk sk-meta"></div>
+      </div>
+    </div>
+    <div v-else-if="!windows.length" class="quota-empty">暂无额度数据</div>
+    <div v-else class="quota-list" :class="{ refreshing: loading }">
       <div v-for="(win, index) in windows" :key="index" class="qwin">
         <div class="qwin-head">
           <span class="qwin-name">{{ win.name }}</span>
@@ -18,7 +26,7 @@
           <span v-if="win.outlasts">晚于周期重置 {{ win.outlasts }}</span>
         </div>
       </div>
-    </template>
+    </div>
   </div>
 </template>
 
@@ -37,7 +45,7 @@ interface QuotaWindow {
   outlasts?: number;
 }
 
-defineProps<{ windows: QuotaWindow[]; error?: string; loading?: boolean }>();
+defineProps<{ windows: QuotaWindow[]; error?: string; notice?: string; loading?: boolean }>();
 
 function fmtIso(value?: string): string {
   if (!value) return '—';
@@ -70,9 +78,52 @@ function barClass(win: QuotaWindow): string {
   font-size: calc(11.5px * var(--aicode-font-scale));
 }
 
+.quota-notice {
+  margin: 0;
+  color: var(--aicode-on-surface-variant);
+  font-size: calc(11px * var(--aicode-font-scale));
+  line-height: 1.4;
+}
+
 .quota-empty {
   color: var(--aicode-on-surface-variant);
   font-size: calc(11.5px * var(--aicode-font-scale));
+}
+
+.quota-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.qwin-skel {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sk-head {
+  width: 46%;
+  height: 11px;
+}
+
+.sk-bar {
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.sk-meta {
+  width: 68%;
+  height: 9px;
+}
+
+.quota-list {
+  transition: opacity 0.18s ease;
+}
+
+.quota-list.refreshing {
+  opacity: 0.55;
 }
 
 .qwin {
