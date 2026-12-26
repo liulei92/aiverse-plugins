@@ -17,6 +17,7 @@ const dumate = require('../lib/dumate');
 const checkin = require('../lib/checkin');
 const calllog = require('../lib/logs');
 const modelPermissions = require('../lib/model-permissions');
+const credentialText = require('../lib/credential-text');
 const { MODELS, AS_OF, displayNameOf, resolveModel } = require('../lib/models');
 
 // ── 宿主通道 ──────────────────────────────────────────────────
@@ -216,8 +217,11 @@ async function probeOtherSessions(targetUid) {
   return kicked;
 }
 
+// 页面一次 ui.invoke 上限 60s：批量导入留 10s 余量
+const BATCH_IMPORT_BUDGET_MS = 50 * 1000;
+
 /** 校验 Cookie → 按白名单裁剪 → 查账号信息 → 入库（同 uid 覆盖 cookie）。 */
-async function saveAccountFromCookies(cookies) {
+async function saveAccountFromCookies(cookies, options) {
   const raw = cookies || [];
   const missing = dumate.REQUIRED_COOKIES.filter((name) => !raw.some((c) => c.name === name));
   if (missing.length > 0) {
@@ -248,7 +252,7 @@ async function saveAccountFromCookies(cookies) {
     updated: saved.updated,
     uid: info.uid,
     name: saved.name,
-    kicked: await probeOtherSessions(info.uid),
+    kicked: options && options.probe === false ? [] : await probeOtherSessions(info.uid),
   };
 }// ── handlers ──────────────────────────────────────────────────
 
@@ -511,18 +515,61 @@ const handlers = {
     return saveAccountFromCookies(cookies);
   },
 
+  'ui.import_credentials': async (args) => {
+    const texts = credentialText.splitCredentialTexts(args && args.text);
+    if (!texts.length) throw new Error('导入内容为空');
+    const deadline = Date.now() + BATCH_IMPORT_BUDGET_MS;
+    const results = [];
+    let added = 0;
+    let updated = 0;
+    let failed = 0;
+    for (let i = 0; i < texts.length; i++) {
+      if (Date.now() >= deadline) {
+        for (const rest of texts.slice(i)) {
+          results.push({ type: 'skipped', error: '已跳过：本批耗时超预算，请把剩余内容再导入一次' });
+        }
+        break;
+      }
+      try {
+        const cookies = cookiesFromInput(texts[i]);
+        if (cookies.length === 0) throw new Error('没有解析出 Cookie');
+        const saved = await saveAccountFromCookies(cookies, { probe: false });
+        if (saved.updated) updated += 1;
+        else added += 1;
+        results.push({ type: 'success', updated: saved.updated, uid: saved.uid, name: saved.name });
+      } catch (e) {
+        failed += 1;
+        results.push({ type: 'failed', error: messageOf(e) });
+      }
+    }
+    if (added + updated > 0) {
+      // 单条导入会立刻复检其他会话；批量改成整批结束后统一复检一次，避免 N² 次请求
+      try {
+        const kicked = await probeOtherSessions('');
+        if (kicked.length) {
+          accounts.log('warn', `批量导入后复检：${kicked.map((item) => item.name || item.uid).join('、')} 已被挤下线`);
+        }
+      } catch (e) {
+        // 复检失败不影响导入结果
+      }
+    }
+    return { ok: added + updated > 0, added, updated, failed, results };
+  },
+
   'ui.copy_credentials': async (args) => {
+    if (args && args.scope === 'all') {
+      const bundle = credentialText.exportBundle(accounts.listAll());
+      if (!bundle.count) throw new Error('没有可导出的账号');
+      accounts.log(
+        'info',
+        `已复制 ${bundle.count} 个账号登录凭证${bundle.skipped.length ? `（跳过 ${bundle.skipped.length} 个凭据异常账号）` : ''}`,
+      );
+      return { ok: true, text: bundle.text, count: bundle.count, skipped: bundle.skipped };
+    }
     const uid = String((args && args.uid) || '');
     const account = accounts.find(accounts.listAll(), uid);
     if (!account) throw new Error('账号不存在');
-    const cookie = (Array.isArray(account.cookies) ? account.cookies : [])
-      .map((item) => ({
-        name: String((item && item.name) || '').trim(),
-        value: item && item.value != null ? String(item.value) : '',
-      }))
-      .filter((item) => item.name && item.value !== '')
-      .map((item) => `${item.name}=${item.value}`)
-      .join('; ');
+    const cookie = credentialText.cookieHeaderOf(account.cookies);
     if (!cookie) throw new Error('该账号没有可复制的登录凭证');
     accounts.log('info', `账号 ···${String(account.uid || '').slice(-4)} 登录凭证已复制`);
     return { ok: true, cookie };

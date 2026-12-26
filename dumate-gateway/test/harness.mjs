@@ -19,6 +19,7 @@ const { MODELS, AS_OF, upstreamIdOf, displayNameOf } = require('../lib/models.js
 const configLib = require('../lib/config.js');
 const modelPermissions = require('../lib/model-permissions.js');
 const store = require('../lib/store.js');
+const credentialText = require('../lib/credential-text.js');
 store.attachMemory();
 await accountsLib.warm();
 
@@ -1035,6 +1036,39 @@ await test('页面：账号操作抽屉可复制登录凭证', () => {
   assert(html.includes("invoke('ui.copy_credentials', { uid: target.uid })"), '页面应调用 ui.copy_credentials');
   assert(html.includes('copyCredentials,'), 'copyCredentials 应暴露给模板');
   assert(main.includes("'ui.copy_credentials': async"), 'runtime 应注册 ui.copy_credentials');
+});
+
+await test('凭据文本：导出包一行一个账号并跳过无凭据账号', () => {
+  const bundle = credentialText.exportBundle([
+    { uid: 'u1', name: '甲', cookies: [{ name: 'bce-sessionid', value: 's1' }, { name: 'BDUSS', value: 'b1' }] },
+    { uid: 'u2', name: '乙', cookies: [] },
+    { uid: 'u3', name: '', cookies: [{ name: '', value: 'x' }, { name: 'BDUSS', value: '' }] },
+  ]);
+  eq(bundle.count, 1);
+  eq(bundle.text, 'bce-sessionid=s1; BDUSS=b1');
+  eq(bundle.skipped.length, 2);
+  eq(bundle.skipped[0], '乙');
+});
+
+await test('凭据文本：批量拆分按换行与 --- 分隔并去重', () => {
+  const texts = credentialText.splitCredentialTexts(
+    'bce-sessionid=a; BDUSS=1\n\n---\n bce-sessionid=b; BDUSS=2 \r\nbce-sessionid=a; BDUSS=1\n',
+  );
+  eq(texts.length, 2);
+  eq(texts[0], 'bce-sessionid=a; BDUSS=1');
+  eq(texts[1], 'bce-sessionid=b; BDUSS=2');
+});
+
+await test('页面：账号页有导出按钮，粘贴区走批量导入', () => {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const html = fs.readFileSync(path.join(root, 'pages/config.html'), 'utf8');
+  const main = fs.readFileSync(path.join(root, 'dist/main.js'), 'utf8');
+  assert(html.includes('@click="exportAll"'), '页面应有导出按钮');
+  assert(html.includes("invoke('ui.copy_credentials', { scope: 'all' })"), '导出应调用 ui.copy_credentials scope=all');
+  assert(html.includes("invoke('ui.import_credentials'"), '粘贴区应调用 ui.import_credentials');
+  assert(html.includes('exportAll,'), 'exportAll 应暴露给模板');
+  assert(main.includes("'ui.import_credentials': async"), 'runtime 应注册 ui.import_credentials');
+  assert(main.includes("args.scope === 'all'"), 'copy_credentials 应支持 scope=all');
 });
 
 await test('积分记录：账单与消耗明细接口参数与字段映射', async () => {

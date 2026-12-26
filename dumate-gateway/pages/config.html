@@ -220,7 +220,7 @@
     </div>
 
     <div class="card">
-      <div class="card-h"><span class="grow">账号</span></div>
+      <div class="card-h"><span class="grow">账号</span><button class="btn sm" :disabled="exportBusy || !accounts.length" @click="exportAll">{{ exportBusy ? '复制中…' : '导出' }}</button></div>
       <div class="card-b">
         <div v-if="!accounts.length" class="empty">还没有账号，先在下面添加</div>
         <template v-for="a in accounts" :key="a.uid">
@@ -279,11 +279,12 @@
           <button class="btn ghost wide" @click="pasteOpen = !pasteOpen">{{ pasteOpen ? '收起粘贴 Cookie' : '粘贴 Cookie（兜底）' }}</button>
         </div>
         <div v-if="pasteOpen">
-          <aicode-field label="Cookie（console.bce.baidu.com 请求头，需含 bce-sessionid）">
-            <aicode-textarea v-model="cookieText" placeholder="BDUSS=...; STOKEN=...; bce-sessionid=..."></aicode-textarea>
+          <aicode-field label="Cookie（console.bce.baidu.com 请求头，需含 bce-sessionid；支持多份，每行一份）">
+            <aicode-textarea v-model="cookieText" placeholder="BDUSS=...; STOKEN=...; bce-sessionid=...（多份每行一条，导出的文本可直接粘贴）"></aicode-textarea>
           </aicode-field>
+          <div v-if="pasteFeedback" class="hint" style="white-space:pre-wrap">{{ pasteFeedback }}</div>
           <div class="pad" style="padding-bottom:8px">
-            <button class="btn wide" :disabled="loginBusy || !cookieText.trim()" @click="pasteLogin">验证并添加</button>
+            <button class="btn wide" :disabled="loginBusy || !cookieText.trim()" @click="pasteLogin">{{ loginBusy ? '处理中…' : '验证并添加' }}</button>
           </div>
         </div>
       </div>
@@ -530,6 +531,8 @@ createApp({
     const autoCheckin = ref(true);
     const pasteOpen = ref(false);
     const cookieText = ref('');
+    const pasteFeedback = ref('');
+    const exportBusy = ref(false);
     const loginBusy = ref(false);
     const loginHint = ref('');
     const checkinBusy = ref(false);
@@ -929,16 +932,45 @@ createApp({
     async function pasteLogin() {
       if (!cookieText.value.trim()) return;
       loginBusy.value = true;
+      pasteFeedback.value = '';
       try {
-        const r = await invoke('ui.login_with_cookie', { cookie: cookieText.value.trim() });
-        toast((r.updated ? '已更新 ' : '已添加 ') + (r.name || r.uid));
-        cookieText.value = '';
-        pasteOpen.value = false;
-        await refreshAll();
+        const r = await invoke('ui.import_credentials', { text: cookieText.value.trim() });
+        const results = Array.isArray(r && r.results) ? r.results : [];
+        const added = results.filter((item) => item.type === 'success' && !item.updated);
+        const updated = results.filter((item) => item.type === 'success' && item.updated);
+        const failed = results.filter((item) => item.type === 'failed' || item.type === 'skipped');
+        pasteFeedback.value = [
+          ...added.map((item) => `已添加：${item.name || item.uid || '新账号'}`),
+          ...updated.map((item) => `已更新：${item.name || item.uid || '新账号'}`),
+          ...failed.map((item) => (item.type === 'skipped' ? item.error : `失败：${item.error || '未知错误'}`)),
+        ].join('\n');
+        if (r && r.ok) {
+          toast(`已处理 ${added.length + updated.length} 个账号`);
+          if (!failed.length) {
+            cookieText.value = '';
+            pasteOpen.value = false;
+          }
+          await refreshAll();
+        }
       } catch (e) {
         toast(e.message || '添加失败');
       } finally {
         loginBusy.value = false;
+      }
+    }
+
+    async function exportAll() {
+      if (exportBusy.value || !accounts.value.length) return;
+      exportBusy.value = true;
+      try {
+        const r = await invoke('ui.copy_credentials', { scope: 'all' });
+        await aicode.clipboard.write(String((r && r.text) || ''));
+        const skipped = r && Array.isArray(r.skipped) ? r.skipped.length : 0;
+        toast(`已复制 ${r.count} 个账号的凭证` + (skipped ? `（跳过 ${skipped} 个凭据异常账号）` : ''));
+      } catch (e) {
+        toast(e.message || '导出失败');
+      } finally {
+        exportBusy.value = false;
       }
     }
 
@@ -1162,14 +1194,14 @@ createApp({
     });
 
     return {
-      tab, state, accounts, models, logs, calls, logTab, logTabs, strategy, portText, rateLimitCooldownText, firstByteTimeoutText, lanAccess, autoCheckin, pasteOpen, cookieText,
+      tab, state, accounts, models, logs, calls, logTab, logTabs, strategy, portText, rateLimitCooldownText, firstByteTimeoutText, lanAccess, autoCheckin, pasteOpen, cookieText, pasteFeedback, exportBusy,
       recordKind, recordKinds, recordUsageMode, usageModeOptions, recordUid, recordStart, recordEnd, recordPage, recordLimit, recordTotal, recordConsumed, recordsBusy, recordsError, recordViews, recordPages, formatPts,
       openRecords, loadRecords, changeRecordKind, changeUsageMode, changeRecordPage,
       loginBusy, loginHint, checkinBusy, removeOpen, orderSheetOpen, orderIndex, moving,
       strategyOptions, totalCredit, checkedInToday, removeName, baseUrlText, runningText,
       fmt, time, ago, sessionText, poolNote, callText, callClass, activeModelCooldowns, cooldownRemaining, cooldownOpenUid, toggleCooldowns, resetModelCooldown, start, stop, toggleKey, copyKey, copyUrl, webLogin, pasteLogin, toggle, checkinOne, checkinAll,
       refreshAllPoints, pointsBusy, askRemove, removeConfirmed, saveConfig, loadModels, loadLogs, clearLogs,
-      openOrder, moveAccount, removeFromSheet, copyCredentials,
+      openOrder, moveAccount, removeFromSheet, copyCredentials, exportAll,
     };
   },
 }).use(AicodeUI).mount('#app');

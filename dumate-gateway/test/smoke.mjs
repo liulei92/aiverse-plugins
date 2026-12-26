@@ -139,13 +139,20 @@ try {
   const port = await freePort();
   fs.writeFileSync(path.join(tmp, 'config.json'), JSON.stringify({ port, lan: false, apiKeys: ['dm-smoke'], autoStart: true, autoCheckin: false }));
   fs.writeFileSync(path.join(tmp, 'accounts.json'), JSON.stringify([{
-    uid: 'smoke-1234', name: '离线账号', enabled: true, valid: 'ok',
-    cookies: [{ name: 'bce-sessionid', value: 'offline-session' }, { name: 'BDUSS', value: 'offline-bduss' }],
+    uid: 'uid-offline-s1', name: '离线账号', enabled: true, valid: 'ok',
+    cookies: [{ name: 'bce-sessionid', value: 'offline-s1' }, { name: 'BDUSS', value: 'offline-bduss' }],
   }]));
   fs.writeFileSync(path.join(tmp, 'offline.cjs'), `
 'use strict';
-global.fetch = async (url) => {
+global.fetch = async (url, init) => {
   const text = String(url);
+  if (text.includes('/api/dumate/user/info')) {
+    const headers = (init && init.headers) || {};
+    const cookie = String(headers.Cookie || headers.cookie || '');
+    const matched = /bce-sessionid=([^;]+)/.exec(cookie);
+    const sid = matched ? matched[1] : 'unknown';
+    return new Response(JSON.stringify({ code: 0, result: { bceAccountId: 'uid-' + sid, displayName: '导入-' + sid } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
   if (text.includes('/token/get')) return new Response(JSON.stringify({ code: 0, result: { token: 'offline-token' } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   if (text.includes('/chat/completions')) return new Response('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: 'offline-ok' }, finish_reason: 'stop' }] }) + '\\n\\ndata: [DONE]\\n\\n', { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
   throw new Error('smoke 阻止未预期的外部请求');
@@ -244,6 +251,31 @@ global.fetch = async (url) => {
     assert.equal((await app.call('ui.accounts')).accounts.length, 1);
     const result = await request(nextPort, '/v1/chat/completions', { headers: { Authorization: 'Bearer dm-smoke' }, body: { model: 'kimi-k3', messages: [] } });
     assert.equal(result.status, 200);
+    await test('账号批量导入导出：多行导入、去重、更新与全部导出回灌', async () => {
+      const lineA = 'bce-sessionid=import-a; BDUSS=bduss-a';
+      const lineB = 'bce-sessionid=import-b; BDUSS=bduss-b';
+      const r1 = await app.call('ui.import_credentials', { text: `${lineA}\n${lineA}\n---\n${lineB}` });
+      assert.equal(r1.ok, true);
+      assert.equal(r1.added, 2);
+      assert.equal(r1.updated, 0);
+      assert.equal(r1.failed, 0);
+      assert.equal(r1.results.length, 2);
+      const r2 = await app.call('ui.import_credentials', { text: lineA });
+      assert.equal(r2.updated, 1);
+      assert.equal(r2.added, 0);
+      const exported = await app.call('ui.copy_credentials', { scope: 'all' });
+      assert.equal(exported.count, 3);
+      assert.equal(exported.skipped.length, 0);
+      const lines = exported.text.split('\n');
+      assert(lines.includes('bce-sessionid=offline-s1; BDUSS=offline-bduss'));
+      assert(lines.some((line) => line.includes('bce-sessionid=import-a')));
+      assert(lines.some((line) => line.includes('bce-sessionid=import-b')));
+      assert.equal((await app.call('ui.accounts')).accounts.length, 3);
+      const r3 = await app.call('ui.import_credentials', { text: exported.text });
+      assert.equal(r3.updated, 3);
+      assert.equal(r3.added, 0);
+      assert.equal(r3.failed, 0);
+    });
     await terminate(app.child);
   });
 } finally {
