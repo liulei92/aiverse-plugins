@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -8,17 +7,39 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'workbuddy-harness-'));
-const bundle = path.join(tmpDir, 'core.mjs');
+const bundle = path.join(root, 'test/harness-core.mjs');
 
-await build({
-  entryPoints: [path.join(root, 'test/harness-entry.ts')],
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  target: 'node22',
-  outfile: bundle,
-  logLevel: 'error'
-});
+function newestSourceMtime() {
+  let newest = 0;
+  const visit = (target) => {
+    const info = statSync(target);
+    if (info.isDirectory()) {
+      for (const name of readdirSync(target)) visit(path.join(target, name));
+      return;
+    }
+    if (info.mtimeMs > newest) newest = info.mtimeMs;
+  };
+  visit(path.join(root, 'src/core'));
+  visit(path.join(root, 'test/harness-entry.ts'));
+  return newest;
+}
+
+if (!existsSync(bundle) || newestSourceMtime() > statSync(bundle).mtimeMs) {
+  try {
+    const { build } = await import('esbuild');
+    await build({
+      entryPoints: [path.join(root, 'test/harness-entry.ts')],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      target: 'node22',
+      outfile: bundle,
+      logLevel: 'error'
+    });
+  } catch (error) {
+    if (!existsSync(bundle)) throw error;
+  }
+}
 
 const { regions, workbuddy: wb, accounts, store, tokens, lock, pool, state, gateway, logs, catalog, quota, freeWindow, checkin, login, checkinJobs, systemLog, accountView, chatMessages } = await import(pathToFileURL(bundle).href);
 

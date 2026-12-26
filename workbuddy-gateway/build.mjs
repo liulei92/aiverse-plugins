@@ -28,6 +28,21 @@ const options = {
   logLevel: 'warning'
 };
 
+// 测试核心预构建产物：仓库 CI 没有 node_modules，harness 直接加载这份包。
+const harnessOutfile = path.resolve('test/harness-core.mjs');
+const harnessOptions = {
+  entryPoints: ['test/harness-entry.ts'],
+  outfile: harnessOutfile,
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node22',
+  minify: false,
+  sourcemap: false,
+  legalComments: 'none',
+  logLevel: 'warning'
+};
+
 async function buildPages() {
   if (process.env.AICODE_SKIP_PAGE_BUILD === '1') return;
   const pages = await buildPluginPages(process.cwd(), { minify });
@@ -40,6 +55,8 @@ async function buildPages() {
 if (args.has('--watch')) {
   const ctx = await context(options);
   await ctx.watch();
+  const harnessCtx = await context(harnessOptions);
+  await harnessCtx.watch();
   await buildPages();
 
   const pagesDir = path.join(process.cwd(), 'src/pages');
@@ -60,6 +77,7 @@ if (args.has('--watch')) {
   console.log('正在监听 src/ 与 src/pages/，按 Ctrl+C 退出');
 } else {
   await build(options);
+  await build(harnessOptions);
   await buildPages();
   console.log(`构建完成 -> ${path.relative(process.cwd(), outfile)}`);
 }
