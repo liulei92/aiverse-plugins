@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "账号 id（accounts 工具返回的 id）"
+    }
+  },
+  "required": ["id"]
+}

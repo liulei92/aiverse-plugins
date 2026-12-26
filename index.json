@@ -179,6 +179,26 @@
         "tool"
       ],
       "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/doubao-jie-gateway/assets/icon.png"
+    },
+    {
+      "id": "liulei92.workbuddy-gateway",
+      "name": {
+        "default": "WorkBuddy 网关",
+        "zh-CN": "WorkBuddy 网关"
+      },
+      "description": {
+        "default": "Expose WorkBuddy (Tencent CodeBuddy / workbuddy.ai) subscription accounts as a local OpenAI-compatible and Anthropic Messages gateway: account pool, token refresh, quota overview, and daily check-in. Protocol ported from the workbuddy package in magpie-community/plugins (MIT).",
+        "zh-CN": "把 WorkBuddy（腾讯 CodeBuddy / workbuddy.ai）订阅账号接成本地 OpenAI 兼容与 Anthropic Messages 网关：账号池、令牌续期、额度查看与每日签到。协议移植自 magpie-community/plugins 的 workbuddy 包（MIT）。"
+      },
+      "author": "liulei92",
+      "repository": "https://github.com/liulei92/aiverse-plugins",
+      "version": "1.0.0",
+      "license": "MIT",
+      "tags": [
+        "provider",
+        "tool"
+      ],
+      "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/workbuddy-gateway/icons/icon.png"
     }
   ]
 }

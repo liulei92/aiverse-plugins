@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "properties": {
+    "region": {
+      "type": "string",
+      "enum": ["cn", "global"],
+      "description": "区域：cn 国内版，global 国际版；默认 cn"
+    },
+    "action": {
+      "type": "string",
+      "enum": ["start", "status", "cancel"],
+      "description": "start 发起设备码/浏览器登录并返回授权地址；status 查询登录状态；cancel 取消；默认 start"
+    },
+    "sessionId": {
+      "type": "string",
+      "description": "登录会话 id；status / cancel 可指定，缺省取最近一次会话"
+    }
+  },
+  "required": []
+}

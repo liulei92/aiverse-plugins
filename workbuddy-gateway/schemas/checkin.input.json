@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "账号 id；留空对全部启用账号签到"
+    },
+    "force": {
+      "type": "boolean",
+      "description": "忽略当日 inactive / 风控拦截记录，强制重试"
+    }
+  },
+  "required": []
+}

@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "refresh": {
+      "type": "boolean",
+      "description": "是否强制重新读取 /v3/config 模型目录"
+    }
+  },
+  "required": []
+}

@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "账号 id；留空查询全部账号"
+    },
+    "refresh": {
+      "type": "boolean",
+      "description": "是否强制重新读取套餐列表（忽略 30 分钟缓存）"
+    }
+  },
+  "required": []
+}

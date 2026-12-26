@@ -14,6 +14,7 @@
 | 汲影 | [`sv-parser/`](sv-parser/) | `liulei92.sv-parser` | 解析抖音、小红书、哔哩哔哩、微博的分享链接并下载到执行环境 |
 | 破甲微实验室 | [`dsh-purge/`](dsh-purge/) | `liulei92.purge-lab` | 浏览、编辑并注入破甲提示词，安装随包红队技能包 |
 | 预设提示词 | [`prompt-presets/`](prompt-presets/) | `liulei92.prompt-presets` | 把常用提示词一键插入输入框光标处，支持开关、排序与增删改 |
+| WorkBuddy 网关 | [`workbuddy-gateway/`](workbuddy-gateway/) | `liulei92.workbuddy-gateway` | 把 WorkBuddy（腾讯 CodeBuddy / workbuddy.ai）订阅账号接成本地 OpenAI 兼容网关 |
 
 ## 安装
 
@@ -318,6 +319,44 @@ python3 scripts/validate_index.py
 - 列表是两列卡片网格，标题一行、正文摘要一行，超出省略；
 - 插入走 `aicode.chat.setDraft(text, { at: 'cursor' })`，落在当前光标处，有选区则替换选区；
 - 预设数据写在插件数据目录，插件升级不覆盖用户内容。
+
+## workbuddy-gateway（WorkBuddy 网关）
+
+把 WorkBuddy（腾讯 CodeBuddy / workbuddy.ai）的订阅账号接成本地 OpenAI 兼容网关，供 AiVerse 聊天直接调用。支持多账号池、令牌自动续期、模型目录、额度查看、每日签到与请求日志。
+
+| 项 | 值 |
+|---|---|
+| 插件 ID | `liulei92.workbuddy-gateway` |
+| 默认地址 | `http://127.0.0.1:8957/v1` |
+| 提供商格式 | OpenAI 兼容（`workbuddy-local` 单供应商；国内 Claude 模型内部转 `/v1/messages`） |
+| 访问密钥 | 默认关闭；开启后校验 `Authorization: Bearer` 与 `x-api-key` |
+| 模型目录 | 实时 `/v3/config` + 企业 `custom:` + 快照兜底；无可用账号的区域不返回模型 |
+| 数据目录 | `~/.aiverse/plugins/data/liulei92.workbuddy-gateway/` |
+
+功能：
+
+- 多账号池：顺序（默认）/ 轮转 / 额度优先三种调度，会话粘性，429 按 reset 做模型冷却，5xx/网络账号冷却 60 秒，403 剔除该账号该模型并换号；同账号请求 FIFO 串行，401 自动续期重试一次；
+- 令牌：到期前刷新，refresh token 轮转立即落盘（单飞 + 失败重试 3 次）；失效只认 `invalid_grant` / `revoked`，续期失败按 1/2/4/8/16 分钟退避；
+- 登录与凭证：系统浏览器登录（两段式轮询）、粘贴导入（桌面 `.info` / JSON / Key: Value / 裸 token）、API Key、企业账号；凭据存宿主 `host.secrets`，元数据文件 0600；
+- 模型：`/v1/models` 带上下文/输出/图片/effort/倍率/免费标记；模型页可逐个启用/停用（停用的模型不出现在列表且请求回 404）；`freeOnly` 开启时只留免费模型；
+- 额度与免费窗口：账号卡片内嵌三窗口（Credits / Extra / Total）与额度包；免费模型 token 窗口固定窗口统计，429 reset 优先；
+- 每日签到：两区域、按北京时间日去重，风控/410105 当日不再自动重试；
+- 页面 5 tab：账号 / 模型 / 记录（签到、额度包）/ 设置 / 日志（系统、请求）；11 个工具；
+- 请求日志不记正文与凭据，错误脱敏。
+
+上手：
+
+1. 插件页「添加账号」用浏览器登录、粘贴凭证或填 API Key；同一账号不要多端同时用；
+2. 宿主提供商选「WorkBuddy（插件内置）」，API Key 必须非空，随便填一个值即可；想加访问校验到「设置 → 访问密钥」生成并填同一个；
+3. 拉取模型列表后按需在模型页停用不需要的模型。国际版需保证设备网络能访问 `www.workbuddy.ai`（代理规则要把该域名走代理）。
+
+已知限制：
+
+- 插件页「隐藏 Harness 名称」为预留项，当前版本不会改写请求提示词（11128 按受限提示处理）；
+- 不做语音、`lcs.workbuddy` 账号迁移、成长任务/自动化、桌面 5.6+ 加密登录文件解密、国际版 Messages 路由；
+- 同账号多端同时用会互相顶掉登录态；11140 为账号被风控限制，需官方申诉。
+
+协议核心移植自 [magpie-community/plugins](https://github.com/magpie-community/plugins) 的 `packages/workbuddy` **0.2.91**（MIT），许可与来源声明见 [`workbuddy-gateway/LICENSE`](workbuddy-gateway/LICENSE)。
 
 ## 开发
 

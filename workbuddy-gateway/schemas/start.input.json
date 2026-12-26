@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "properties": {
+    "port": {
+      "type": "number",
+      "description": "监听端口；留空沿用当前配置（默认 8957）"
+    },
+    "lan": {
+      "type": "boolean",
+      "description": "是否允许局域网访问；留空沿用当前配置"
+    }
+  },
+  "required": []
+}

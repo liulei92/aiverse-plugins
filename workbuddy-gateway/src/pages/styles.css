@@ -1,0 +1,147 @@
+/* 组件库默认尺寸比 App 设置页实测值大，按页面口径压一档；横向留白保持 12px。 */
+.aicode-page-header {
+  min-height: 44px;
+  padding: 0 4px;
+}
+
+.aicode-page-title {
+  font-size: calc(17px * var(--aicode-font-scale));
+}
+
+.aicode-icon-button {
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+}
+
+.aicode-icon-button svg {
+  width: 20px;
+  height: 20px;
+}
+
+.aicode-group-header {
+  padding: 8px 12px 3px 10px;
+  font-size: calc(11.5px * var(--aicode-font-scale));
+}
+
+.aicode-card {
+  border-radius: 12px;
+}
+
+.aicode-row {
+  padding: 6px 12px;
+}
+
+.aicode-row-title {
+  font-size: calc(13.5px * var(--aicode-font-scale));
+}
+
+.aicode-row-subtitle {
+  margin-top: 1px;
+  font-size: calc(11px * var(--aicode-font-scale));
+}
+
+.aicode-info-row {
+  padding: 5px 12px;
+  font-size: calc(12.5px * var(--aicode-font-scale));
+}
+
+.aicode-empty {
+  padding: 8px 12px;
+  font-size: calc(12px * var(--aicode-font-scale));
+}
+
+.aicode-button {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: calc(12.5px * var(--aicode-font-scale));
+}
+
+.aicode-button-compact {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: calc(11.5px * var(--aicode-font-scale));
+}
+
+.aicode-badge {
+  height: 17px;
+  padding: 0 5px;
+  font-size: calc(10px * var(--aicode-font-scale));
+}
+
+.aicode-divider {
+  margin: 0 12px;
+}
+
+.aicode-error {
+  font-size: calc(12px * var(--aicode-font-scale));
+}
+
+.aicode-segmented {
+  height: 30px;
+  border-radius: var(--aicode-radius-sm);
+}
+
+.aicode-field {
+  gap: 4px;
+  margin: 0;
+  padding: 4px 12px;
+}
+
+.aicode-input,
+.aicode-select,
+.aicode-textarea {
+  min-height: 38px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: calc(13.5px * var(--aicode-font-scale));
+  line-height: 1.4;
+}
+
+.aicode-select,
+.aicode-select:focus,
+.aicode-select:disabled {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b8b95' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 16px 16px;
+}
+
+.aicode-textarea {
+  min-height: 70px;
+}
+
+.aicode-input::placeholder,
+.aicode-textarea::placeholder {
+  font-size: calc(13px * var(--aicode-font-scale));
+  line-height: 1.4;
+}
+
+.pill {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--aicode-surface-variant);
+  color: var(--aicode-on-surface-variant);
+  font-size: calc(10px * var(--aicode-font-scale));
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.pill.ok {
+  color: var(--aicode-success, #1f8a4c);
+  background: rgba(31, 138, 76, 0.12);
+}
+
+.pill.warn {
+  color: var(--aicode-warning, #a86a12);
+  background: rgba(168, 106, 18, 0.14);
+}
+
+.pill.bad {
+  color: var(--aicode-error, #d2453d);
+  background: rgba(210, 69, 61, 0.12);
+}

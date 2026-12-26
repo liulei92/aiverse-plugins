@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string",
+      "description": "要导入的登录凭证文本：桌面 .info 明文、JSON、Key: Value、Authorization: Bearer 或裸 token"
+    },
+    "region": {
+      "type": "string",
+      "enum": ["cn", "global"],
+      "description": "区域：cn 国内版，global 国际版；默认 cn"
+    }
+  },
+  "required": ["text"]
+}

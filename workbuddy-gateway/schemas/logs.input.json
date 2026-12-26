@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "limit": {
+      "type": "number",
+      "description": "返回最近多少条日志，默认 100，最大 200"
+    }
+  },
+  "required": []
+}

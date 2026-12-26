@@ -1,0 +1,155 @@
+{
+  "$schema": "https://raw.githubusercontent.com/jieapi/AiCode/main/plugins/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "id": "liulei92.workbuddy-gateway",
+  "name": {
+    "default": "WorkBuddy 网关",
+    "zh-CN": "WorkBuddy 网关"
+  },
+  "version": "1.0.0",
+  "publisher": "liulei92",
+  "repository": "https://github.com/liulei92/aiverse-plugins",
+  "description": {
+    "default": "Expose WorkBuddy (Tencent CodeBuddy / workbuddy.ai) subscription accounts as a local OpenAI-compatible and Anthropic Messages gateway: account pool, token refresh, quota overview, and daily check-in. Protocol ported from the workbuddy package in magpie-community/plugins (MIT).",
+    "zh-CN": "把 WorkBuddy（腾讯 CodeBuddy / workbuddy.ai）订阅账号接成本地 OpenAI 兼容与 Anthropic Messages 网关：账号池、令牌续期、额度查看与每日签到。协议移植自 magpie-community/plugins 的 workbuddy 包（MIT）。"
+  },
+  "license": "MIT",
+  "icon": "icons/icon.png",
+  "engines": {
+    "pluginApi": "^1.1.0"
+  },
+  "runtime": {
+    "type": "javascript",
+    "entry": "dist/main.js",
+    "resident": true
+  },
+  "contributes": {
+    "configPage": "dist/pages/index.html",
+    "uiEntries": [
+      {
+        "id": "console",
+        "title": {
+          "default": "WorkBuddy Gateway",
+          "zh-CN": "WorkBuddy 网关"
+        },
+        "slot": "settings.ai",
+        "page": "dist/pages/index.html",
+        "icon": "zap"
+      }
+    ],
+    "providers": [
+      {
+        "id": "workbuddy-local",
+        "name": {
+          "default": "WorkBuddy (Plugin)",
+          "zh-CN": "WorkBuddy（插件内置）"
+        },
+        "description": {
+          "default": "OpenAI-compatible gateway served by this plugin on 127.0.0.1:8957 (LAN access can be enabled in the plugin page).",
+          "zh-CN": "由本插件提供的 OpenAI 兼容网关，默认监听 127.0.0.1:8957，可在插件页面开启局域网访问。"
+        },
+        "format": "openai",
+        "baseUrl": "http://127.0.0.1:8957/v1"
+      }
+    ],
+    "tools": [
+      {
+        "id": "status",
+        "title": { "default": "Gateway status", "zh-CN": "网关状态" },
+        "description": { "default": "Report WorkBuddy gateway state, listen port and account counts.", "zh-CN": "查看 WorkBuddy 网关运行状态、监听端口与账号数。" },
+        "inputSchema": "schemas/status.input.json",
+        "handler": "tools.status"
+      },
+      {
+        "id": "start",
+        "title": { "default": "Start gateway", "zh-CN": "启动网关" },
+        "description": { "default": "Start the local WorkBuddy HTTP gateway, optionally with a new port or LAN setting.", "zh-CN": "启动本地 WorkBuddy HTTP 网关，可指定端口与局域网开关。" },
+        "inputSchema": "schemas/start.input.json",
+        "handler": "tools.start"
+      },
+      {
+        "id": "stop",
+        "title": { "default": "Stop gateway", "zh-CN": "停止网关" },
+        "description": { "default": "Stop the local WorkBuddy HTTP gateway.", "zh-CN": "停止本地 WorkBuddy HTTP 网关。" },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.stop"
+      },
+      {
+        "id": "login",
+        "title": { "default": "Add account by sign-in", "zh-CN": "登录添加账号" },
+        "description": { "default": "Start a WorkBuddy device-code/browser sign-in and return the authorization URL; poll with action=status.", "zh-CN": "发起 WorkBuddy 设备码/浏览器登录并返回授权地址，可用 action=status 查询结果。" },
+        "inputSchema": "schemas/login.input.json",
+        "handler": "tools.login"
+      },
+      {
+        "id": "import",
+        "title": { "default": "Import account", "zh-CN": "导入账号凭证" },
+        "description": { "default": "Import a WorkBuddy credential (desktop .info, JSON, Key: Value or bare token); refreshes the token once.", "zh-CN": "导入 WorkBuddy 登录凭证（桌面 .info、JSON、Key: Value 或裸 token），导入前会刷新一次凭证。" },
+        "inputSchema": "schemas/import.input.json",
+        "handler": "tools.import"
+      },
+      {
+        "id": "export",
+        "title": { "default": "Export account credential", "zh-CN": "导出账号凭证" },
+        "description": { "default": "Write one account's credential JSON to a 0600 file under the plugin data folder.", "zh-CN": "把指定账号的凭证导出为 0600 权限的 JSON 文件（插件数据目录 exports 下）。" },
+        "inputSchema": "schemas/export.input.json",
+        "handler": "tools.export"
+      },
+      {
+        "id": "accounts",
+        "title": { "default": "List accounts", "zh-CN": "账号列表" },
+        "description": { "default": "List configured WorkBuddy accounts with region, kind, status and last check-in.", "zh-CN": "列出已配置的 WorkBuddy 账号、区域、类型、状态与最近签到。" },
+        "inputSchema": "schemas/empty.input.json",
+        "handler": "tools.accounts"
+      },
+      {
+        "id": "quota",
+        "title": { "default": "Query quota", "zh-CN": "查询额度" },
+        "description": { "default": "Query credits windows, expiry and free-model token windows for one or all accounts.", "zh-CN": "查询一个或全部账号的额度三窗口、到期时间与免费模型 token 窗口。" },
+        "inputSchema": "schemas/quota.input.json",
+        "handler": "tools.quota"
+      },
+      {
+        "id": "checkin",
+        "title": { "default": "Daily check-in", "zh-CN": "每日签到" },
+        "description": { "default": "Run daily check-in for one account or all enabled accounts.", "zh-CN": "对一个账号或全部启用账号执行每日签到。" },
+        "inputSchema": "schemas/checkin.input.json",
+        "handler": "tools.checkin"
+      },
+      {
+        "id": "models",
+        "title": { "default": "List models", "zh-CN": "模型目录" },
+        "description": { "default": "List the live WorkBuddy model catalog with region, free flag, rates and reasoning levels.", "zh-CN": "列出 WorkBuddy 实时模型目录，含区域、免费标记、倍率与 effort 级别。" },
+        "inputSchema": "schemas/models.input.json",
+        "handler": "tools.models"
+      },
+      {
+        "id": "logs",
+        "title": { "default": "View logs", "zh-CN": "查看日志" },
+        "description": { "default": "View recent system and request logs (credentials and bodies are never logged).", "zh-CN": "查看最近的系统日志与请求日志（不记录正文与凭据）。" },
+        "inputSchema": "schemas/logs.input.json",
+        "handler": "tools.logs"
+      }
+    ],
+    "hooks": [
+      {
+        "id": "app-started",
+        "event": "app.started",
+        "handler": "hooks.app_started",
+        "mode": "observe"
+      },
+      {
+        "id": "plugin-enabled",
+        "event": "plugin.enabled",
+        "handler": "hooks.app_started",
+        "mode": "observe"
+      },
+      {
+        "id": "plugin-disabled",
+        "event": "plugin.disabled",
+        "handler": "hooks.plugin_disabled",
+        "mode": "observe"
+      }
+    ]
+  }
+}
