@@ -91,7 +91,7 @@ interface Selection {
 }
 
 function pluginVersion(): string {
-  return process.env.AICODE_PLUGIN_VERSION || '1.0.0';
+  return process.env.AICODE_PLUGIN_VERSION || '1.0.1';
 }
 
 function nowMs(): number {
@@ -164,7 +164,7 @@ export async function start(
       created.removeListener('listening', onListening);
       const message =
         error.code === 'EADDRINUSE'
-          ? `端口 ${requestedPort} 已被占用，请在插件设置里换一个端口`
+          ? `端口 ${requestedPort} 已被占用（可能同时启用了开发版与正式版，或被其它程序占用），请在插件设置里换一个端口或停用重复实例`
           : `网关监听失败：${error.message}`;
       const failure = new Error(message) as Error & { code?: string };
       failure.code = error.code;

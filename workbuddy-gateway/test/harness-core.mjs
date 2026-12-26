@@ -4508,7 +4508,7 @@ var runtimeOptions = {};
 var poolInstance = null;
 var poolSignature = "";
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.0";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.1";
 }
 function nowMs() {
   return runtimeOptions.now ? runtimeOptions.now() : Date.now();
@@ -4568,7 +4568,7 @@ async function start(requestedPort = 8957, host = "127.0.0.1", options = {}) {
   await new Promise((resolve, reject) => {
     const onError = (error) => {
       created.removeListener("listening", onListening);
-      const message = error.code === "EADDRINUSE" ? `\u7AEF\u53E3 ${requestedPort} \u5DF2\u88AB\u5360\u7528\uFF0C\u8BF7\u5728\u63D2\u4EF6\u8BBE\u7F6E\u91CC\u6362\u4E00\u4E2A\u7AEF\u53E3` : `\u7F51\u5173\u76D1\u542C\u5931\u8D25\uFF1A${error.message}`;
+      const message = error.code === "EADDRINUSE" ? `\u7AEF\u53E3 ${requestedPort} \u5DF2\u88AB\u5360\u7528\uFF08\u53EF\u80FD\u540C\u65F6\u542F\u7528\u4E86\u5F00\u53D1\u7248\u4E0E\u6B63\u5F0F\u7248\uFF0C\u6216\u88AB\u5176\u5B83\u7A0B\u5E8F\u5360\u7528\uFF09\uFF0C\u8BF7\u5728\u63D2\u4EF6\u8BBE\u7F6E\u91CC\u6362\u4E00\u4E2A\u7AEF\u53E3\u6216\u505C\u7528\u91CD\u590D\u5B9E\u4F8B` : `\u7F51\u5173\u76D1\u542C\u5931\u8D25\uFF1A${error.message}`;
       const failure = new Error(message);
       failure.code = error.code;
       reject(failure);

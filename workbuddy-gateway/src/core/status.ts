@@ -22,6 +22,6 @@ export async function gatewayStatus(): Promise<GatewayStatus> {
     running,
     port: running ? gateway.port() : cfg.port,
     accounts: count,
-    version: process.env.AICODE_PLUGIN_VERSION || '1.0.0'
+    version: process.env.AICODE_PLUGIN_VERSION || '1.0.1'
   };
 }

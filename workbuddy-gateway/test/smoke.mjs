@@ -118,14 +118,14 @@ child.stdout.on('data', (chunk) => {
 
 try {
   const status = await request('tool.invoke', { handler: 'tools.status', args: {} });
-  assert.equal(status.running, false);
-  assert.equal(status.port, 0);
+  assert.equal(status.running, true);
+  assert.ok(status.port > 0, '插件进程启动后网关未自动监听端口');
   assert.equal(status.accounts, 0);
   assert.equal(status.version, manifest.version);
 
   const started = await request('hook.invoke', { handler: 'hooks.app_started', args: {} });
   assert.equal(started.running, true);
-  assert.ok(started.port > 0, '网关未监听端口');
+  assert.equal(started.port, status.port);
   assert.equal(started.error, undefined);
   assert.equal(registered.length, 1);
 

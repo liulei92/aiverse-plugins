@@ -41,7 +41,7 @@ export const uiHandlers: Record<string, PluginHandler> = {
     const list = await listAccountsSafe();
     return {
       ...status,
-      version: process.env.AICODE_PLUGIN_VERSION || '1.0.0',
+      version: process.env.AICODE_PLUGIN_VERSION || '1.0.1',
       apiKey: cfg.apiKey,
       apiKeyRequired: !!String(cfg.apiKey || '').trim(),
       strategy: cfg.strategy,

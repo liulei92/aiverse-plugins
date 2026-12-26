@@ -22,6 +22,7 @@
       </div>
     </div>
     <p v-if="gatewayError" class="aicode-error group-error">{{ gatewayError }}</p>
+    <p v-else-if="gatewayStatus.error" class="aicode-error group-error">{{ gatewayStatus.error }}</p>
     <p class="hint-text">同账号不要多端同时用：桌面端与插件各持一个 refresh token 会互相顶掉；页面登录/导入会刷新凭证并踢掉原工具。</p>
   </aicode-group>
 
@@ -304,7 +305,7 @@ let checkinTimer: number | null = null;
 const subtitle = computed(() => {
   if (gatewayError.value) return '状态获取失败';
   if (gatewayLoading.value) return '正在读取网关状态…';
-  return gatewayStatus.value.running ? '本地网关正在监听' : '本地网关尚未启动';
+  return gatewayStatus.value.running ? '本地网关正在监听' : '';
 });
 const baseUrl = computed(() => (gatewayStatus.value.port > 0 ? `http://127.0.0.1:${gatewayStatus.value.port}/v1` : '—'));
 

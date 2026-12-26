@@ -13,6 +13,7 @@ export interface GatewayStatus {
   lanUrl?: string;
   enabled?: number;
   invalid?: number;
+  error?: string;
 }
 
 export const gatewayStatus = ref<GatewayStatus>({ running: false, port: 0, accounts: 0, version: '' });

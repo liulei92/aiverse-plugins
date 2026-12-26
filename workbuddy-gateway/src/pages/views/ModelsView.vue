@@ -1,18 +1,16 @@
 <template>
   <aicode-group title="模型目录">
-    <aicode-info-row label="目录日期" :value="asOf || '—'" />
-    <aicode-info-row label="来源" :value="sourceText" />
-    <aicode-info-row label="仅免费模型" :value="freeOnly ? '开启（列表已过滤）' : '关闭'" />
-    <aicode-info-row label="模型数" :value="`${filtered.length} / ${models.length}`" />
+    <aicode-info-row label="目录日期" :value="`${asOf || '—'} · 来源 ${sourceText}`" />
+    <aicode-info-row label="模型" :value="`${filtered.length} / ${models.length} · 仅免费模型${freeOnly ? '开启' : '关闭'}`" />
     <div class="group-actions">
       <aicode-button compact :disabled="loading" @click="load(true)">{{ loading ? '刷新中…' : '刷新目录' }}</aicode-button>
     </div>
-    <p class="hint-text">无可用账号的区域不返回模型；关闭模型开关后，提供商列表不再返回该模型，请求也会被拒绝。</p>
-    <p v-if="error" class="aicode-error group-error">{{ error }}</p>
     <div class="filters">
       <aicode-segmented v-model="filter" :options="filterOptions" />
       <aicode-input v-model="keyword" placeholder="搜索模型名或 id" />
     </div>
+    <p class="hint-text">无可用账号的区域不返回模型；关闭模型开关后，提供商列表不再返回该模型，请求也会被拒绝。</p>
+    <p v-if="error" class="aicode-error group-error">{{ error }}</p>
   </aicode-group>
 
   <aicode-group title="模型">
@@ -164,7 +162,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 2px 12px 8px;
+  padding: 2px 12px 6px;
 }
 
 .model-list {
@@ -192,9 +190,10 @@ onMounted(() => {
 
 .hint-text {
   margin: 0;
-  padding: 0 12px 6px;
+  padding: 0 12px 4px;
   color: var(--aicode-on-surface-variant);
-  font-size: calc(11px * var(--aicode-font-scale));
+  font-size: calc(10.5px * var(--aicode-font-scale));
+  line-height: 1.35;
 }
 
 .model-card.disabled .model-name,
