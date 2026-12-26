@@ -106,6 +106,7 @@ __export(workbuddy_exports, {
   pollLogin: () => pollLogin,
   refreshTokens: () => refreshTokens,
   refreshable: () => refreshable,
+  regionOfDomain: () => regionOfDomain,
   remoteConfigForKey: () => remoteConfigForKey,
   sealedImportMessage: () => sealedImportMessage,
   signInGone: () => signInGone,
@@ -477,14 +478,20 @@ function accountName(who, enterprise) {
   const team = enterprise.name || `enterprise ${enterprise.id.slice(-6)}`;
   return person ? `${person} \xB7 ${team}` : team;
 }
-function otherRegionOf(region, domain) {
+function regionOfDomain(domain) {
   const value = str(domain).toLowerCase();
   if (!value) return "";
-  const cn = /(^|\.)(codebuddy\.cn|tencent\.com|qq\.com)$/.test(value);
-  const ai = /(^|\.)workbuddy\.ai$/.test(value);
-  if (region.id === "global" && cn) return "cn";
-  if (region.id === "cn" && ai) return "global";
+  if (/(^|\.)(codebuddy\.cn|tencent\.com|qq\.com)$/.test(value)) return "cn";
+  if (/(^|\.)workbuddy\.ai$/.test(value)) return "global";
   return "";
+}
+function otherRegionOf(region, domain) {
+  const detected = regionOfDomain(domain);
+  return detected && detected !== region.id ? detected : "";
+}
+function regionHintOf(value) {
+  const text = str(value);
+  return text === "cn" || text === "global" ? text : "";
 }
 function plainWho(who) {
   const out = {};
@@ -544,7 +551,8 @@ function walkJson(value, depth, seen, out, now) {
     const account = isRecord(obj.account) ? obj.account : null;
     const signIn = signInFromFields(auth, str(account?.enterpriseId), now);
     const who = account && str(account.uid) ? plainWho(account) : null;
-    if (signIn.access || signIn.refresh) out.push({ kind: "signin", signIn, who });
+    const hint = regionHintOf(obj.region);
+    if (signIn.access || signIn.refresh) out.push({ kind: "signin", signIn, who, ...hint ? { region: hint } : {} });
     return;
   }
   const accessRaw = obj.access ?? obj.accessToken ?? obj.access_token;
@@ -566,7 +574,8 @@ function walkJson(value, depth, seen, out, now) {
         ...str(obj.enterpriseName) ? { enterpriseName: str(obj.enterpriseName) } : {}
       };
     }
-    out.push({ kind: "signin", signIn, who });
+    const hint = regionHintOf(obj.region);
+    out.push({ kind: "signin", signIn, who, ...hint ? { region: hint } : {} });
     return;
   }
   for (const child of Object.values(obj)) walkJson(child, depth + 1, seen, out, now);
@@ -636,6 +645,12 @@ function parseImportText(text, now = Date.now()) {
     try {
       parsed = JSON.parse(raw);
     } catch {
+      const blocks = raw.split(/\r?\n\s*\r?\n|\r?\n\s*---+\s*\r?\n/).map((block) => block.trim()).filter(Boolean);
+      if (blocks.length > 1) {
+        const out2 = [];
+        for (const block of blocks) out2.push(...parseImportText(block, now));
+        return out2;
+      }
       return [{ kind: "error", error: "\u4E0D\u662F\u5408\u6CD5 JSON" }];
     }
     const out = [];
@@ -815,9 +830,17 @@ async function pollLogin(region, state, options = {}) {
   const account = await completeAuth(region, state, token, options);
   return account ? { status: "done", account } : { status: "pending" };
 }
-async function importSignIns(region, texts, options = {}) {
+function candidateDedupeKey(candidate) {
+  const region = regionOfDomain(candidate.signIn.domain) || candidate.region || "";
+  const uid = str(candidate.who?.uid);
+  if (uid) return `id:${region}|${uid}|${candidate.signIn.enterpriseId ?? ""}`;
+  return `fp:${candidate.signIn.domain}|${candidate.signIn.access}|${candidate.signIn.refresh}`;
+}
+async function importSignIns(regionOrAll, texts, options = {}) {
   const results = [];
   const now = options.now ?? Date.now();
+  const seenCandidates = /* @__PURE__ */ new Set();
+  const seenAccounts = /* @__PURE__ */ new Set();
   for (const text of texts) {
     for (const candidate of parseImportText(text, now)) {
       if (candidate.kind === "error") {
@@ -825,8 +848,25 @@ async function importSignIns(region, texts, options = {}) {
         continue;
       }
       if (candidate.kind === "sealed") {
-        results.push({ type: "failed", error: sealedImportMessage(region) });
+        results.push({
+          type: "failed",
+          error: regionOrAll === "all" ? "\u684C\u9762\u7248 5.6+ \u7684\u767B\u5F55\u51ED\u8BC1\u5DF2\u52A0\u5BC6\uFF0C\u65E0\u6CD5\u8BFB\u53D6\uFF1B\u8BF7\u6539\u7528\u8BBE\u5907\u7801\u767B\u5F55" : sealedImportMessage(regionOrAll)
+        });
         continue;
+      }
+      const preKey = candidateDedupeKey(candidate);
+      if (seenCandidates.has(preKey)) continue;
+      seenCandidates.add(preKey);
+      let region;
+      if (regionOrAll === "all") {
+        const detected = regionOfDomain(candidate.signIn.domain) || candidate.region || "";
+        if (!detected) {
+          results.push({ type: "failed", error: "\u65E0\u6CD5\u5224\u65AD\u533A\u57DF\uFF0C\u8BF7\u9009\u62E9\u56FD\u5185\u6216\u56FD\u5916\u540E\u91CD\u8BD5" });
+          continue;
+        }
+        region = getRegion(detected);
+      } else {
+        region = regionOrAll;
       }
       const who = candidate.who;
       const accountId = who ? accountName(who, null) : "";
@@ -862,6 +902,9 @@ async function importSignIns(region, texts, options = {}) {
           "imported",
           now
         );
+        const accountKey = `${draft.region}|${draft.uid}|${draft.enterpriseId ?? ""}`;
+        if (seenAccounts.has(accountKey)) continue;
+        seenAccounts.add(accountKey);
         results.push({ type: "success", account: draft });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -908,7 +951,9 @@ function exportCredential(account) {
 var accounts_exports = {};
 __export(accounts_exports, {
   exportAccount: () => exportAccount,
+  hasAccount: () => hasAccount,
   listAccounts: () => listAccounts,
+  listAccountsBestEffort: () => listAccountsBestEffort,
   markAccountInvalidAt: () => markAccountInvalidAt,
   moveAccount: () => moveAccount,
   removeAccount: () => removeAccount,
@@ -1149,6 +1194,47 @@ async function listAccounts() {
     });
   }
   return out;
+}
+async function listAccountsBestEffort() {
+  const file2 = readAccountFile();
+  const sorted = [...file2.accounts].sort((a, b) => a.order - b.order);
+  const accounts2 = [];
+  const skipped = [];
+  for (const meta of sorted) {
+    const label = meta.name || meta.uid.slice(-4);
+    const raw = await get(meta.credentialRef);
+    let credential = null;
+    if (raw) {
+      try {
+        credential = JSON.parse(raw);
+      } catch {
+        credential = null;
+      }
+    }
+    if (!credential) {
+      skipped.push({ label, region: meta.region, kind: meta.kind });
+      continue;
+    }
+    accounts2.push({
+      ...meta,
+      access: typeof credential.access === "string" ? credential.access : "",
+      refresh: typeof credential.refresh === "string" ? credential.refresh : "",
+      key: typeof credential.key === "string" ? credential.key : "",
+      tokenType: typeof credential.tokenType === "string" ? credential.tokenType : ""
+    });
+  }
+  return { accounts: accounts2, skipped };
+}
+function hasAccount(draft) {
+  const file2 = readAccountFile();
+  const identity = accountIdentity({
+    region: draft.region,
+    uid: draft.uid,
+    enterpriseId: draft.enterpriseId,
+    kind: draft.kind,
+    key: draft.key
+  });
+  return file2.accounts.some((account) => accountIdentity(account) === identity);
 }
 async function saveAccount(draft, now = Date.now()) {
   const file2 = readAccountFile();
@@ -3096,7 +3182,7 @@ function meterEndpoint(region, account) {
     ...account.kind === "api_key" ? { source: "key" } : {}
   });
 }
-async function meterRequest(region, account, path6, body = {}, options = {}, headerOverrides = {}) {
+async function meterRequest(region, account, path7, body = {}, options = {}, headerOverrides = {}) {
   const regionCfg = getRegion(region);
   const fetchImpl = options.fetchImpl ?? fetch;
   const headers = {
@@ -3110,10 +3196,10 @@ async function meterRequest(region, account, path6, body = {}, options = {}, hea
     "X-IDE-Type": "WorkBuddy",
     ...enterpriseHeaders(account)
   };
-  if (headerOverrides.includeLanguage !== false && RESOURCE_PATHS.has(path6)) {
+  if (headerOverrides.includeLanguage !== false && RESOURCE_PATHS.has(path7)) {
     headers["Accept-Language"] = regionCfg.billingLanguage;
   }
-  const res = await fetchImpl(meterEndpoint(region, account) + path6, {
+  const res = await fetchImpl(meterEndpoint(region, account) + path7, {
     method: "POST",
     headers,
     body: JSON.stringify(body ?? {}),
@@ -3436,12 +3522,12 @@ async function packagesOf(region, account, options = {}, now = options.now ?? Da
     ]
   ];
   const out = [];
-  for (const [path6, extra] of lists) {
+  for (const [path7, extra] of lists) {
     for (let page = 1; page <= 10; page += 1) {
       const data = await meterRequest(
         region,
         account,
-        path6,
+        path7,
         { PageNumber: page, PageSize: 200, Status: [0, 3], ...extra },
         options
       );
@@ -4509,7 +4595,7 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.2";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.3";
 }
 
 // src/core/gateway.ts
@@ -4665,13 +4751,13 @@ function statusForNormalized(error) {
   if (error.status >= 400 && error.status < 600) return error.status;
   return 502;
 }
-function sendNormalizedError(res, path6, error, extraHeaders = {}) {
+function sendNormalizedError(res, path7, error, extraHeaders = {}) {
   const status = statusForNormalized(error);
   const headers = { ...extraHeaders };
   if (error.kind === "rate_limited" && error.resetAt) {
     headers["Retry-After"] = String(Math.max(1, Math.ceil((error.resetAt - nowMs()) / 1e3)));
   }
-  if (path6.startsWith("/v1/messages")) {
+  if (path7.startsWith("/v1/messages")) {
     sendAnthropicError(res, status, error.message, anthropicErrorType(error.type), headers);
   } else {
     sendOpenAiError(res, status, error.message, error.type, error.code, headers);
@@ -4832,14 +4918,14 @@ async function selectCandidates(resolved, conversationId, cfg) {
   const nextAvailableAt = pool.nextAvailableAt(request) ?? refusalNext;
   return { pool, candidates, nextAvailableAt };
 }
-function sendFreeOnlyReject(res, path6, model, unknown) {
+function sendFreeOnlyReject(res, path7, model, unknown) {
   const status = unknown ? 503 : 404;
   const code = unknown ? "free_only_unknown" : "model_not_found";
   const message = unknown ? `WorkBuddy \u6A21\u578B\u76EE\u5F55\u6682\u65F6\u65E0\u6CD5\u8BFB\u53D6\uFF0C\u65E0\u6CD5\u5224\u65AD ${model} \u662F\u5426\u514D\u8D39\uFF1B\u300C\u4EC5\u514D\u8D39\u6A21\u578B\u300D\u5F00\u542F\u65F6\u4E0D\u53D1\u9001\u8BF7\u6C42` : `\u6A21\u578B ${model} \u5728\u300C\u4EC5\u514D\u8D39\u6A21\u578B\u300D\u5F00\u542F\u65F6\u4E0D\u53EF\u7528\uFF1AWorkBuddy \u4F1A\u6536\u53D6\u79EF\u5206\uFF1B\u53EF\u5728\u8BBE\u7F6E\u4E2D\u5173\u95ED\u300C\u4EC5\u514D\u8D39\u6A21\u578B\u300D`;
-  if (path6.startsWith("/v1/messages")) sendAnthropicError(res, status, message, "invalid_request_error");
+  if (path7.startsWith("/v1/messages")) sendAnthropicError(res, status, message, "invalid_request_error");
   else sendOpenAiError(res, status, message, "invalid_request_error", code);
 }
-async function freeOnlyReject(res, path6, region, model, cfg) {
+async function freeOnlyReject(res, path7, region, model, cfg) {
   if (!cfg.freeOnly) return false;
   let list3 = [];
   try {
@@ -4854,12 +4940,12 @@ async function freeOnlyReject(res, path6, region, model, cfg) {
     now: nowMs()
   });
   if (loaded.sources[region] !== "live") {
-    sendFreeOnlyReject(res, path6, model, true);
+    sendFreeOnlyReject(res, path7, model, true);
     return true;
   }
   const found = loaded.models.find((item) => item.region === region && item.id === model);
   if (!found || found.free !== true) {
-    sendFreeOnlyReject(res, path6, model, false);
+    sendFreeOnlyReject(res, path7, model, false);
     return true;
   }
   return false;
@@ -4882,12 +4968,12 @@ function logHiddenRefusal(callInfo, failure) {
     error: failure.normalized.message
   });
 }
-function sendNoCandidates(res, path6, resolved, selection) {
+function sendNoCandidates(res, path7, resolved, selection) {
   const now = nowMs();
   if (selection.nextAvailableAt && selection.nextAvailableAt > now) {
     const retryAfter = Math.max(1, Math.ceil((selection.nextAvailableAt - now) / 1e3));
     const message2 = `WorkBuddy\uFF1A\u8BE5\u6A21\u578B\u6B63\u5728\u51B7\u5374\uFF0C${retryAfter} \u79D2\u540E\u81EA\u52A8\u6062\u590D\uFF1B\u5176\u4ED6\u6A21\u578B\u4E0D\u53D7\u5F71\u54CD`;
-    if (path6.startsWith("/v1/messages")) {
+    if (path7.startsWith("/v1/messages")) {
       sendAnthropicError(res, 429, message2, "rate_limit_error", { "Retry-After": String(retryAfter) });
     } else {
       sendOpenAiError(res, 429, message2, "rate_limit_error", "rate_limit_exceeded", {
@@ -4897,7 +4983,7 @@ function sendNoCandidates(res, path6, resolved, selection) {
     return;
   }
   const message = `WorkBuddy\uFF1A\u533A\u57DF ${resolved.region} \u6CA1\u6709\u53EF\u7528\u8D26\u53F7\uFF08region_unavailable\uFF09`;
-  if (path6.startsWith("/v1/messages")) sendAnthropicError(res, 503, message, "api_error");
+  if (path7.startsWith("/v1/messages")) sendAnthropicError(res, 503, message, "api_error");
   else sendOpenAiError(res, 503, message, "upstream_error", "region_unavailable");
 }
 async function postUpstream(url, headers, body, clientSignal) {
@@ -5886,17 +5972,17 @@ async function handleRequest(req, res) {
     return;
   }
   const url = new URL(req.url || "/", "http://127.0.0.1");
-  const path6 = url.pathname;
-  if (req.method === "GET" && (path6 === "/health" || path6 === "/")) return handleHealth(req, res);
-  if (req.method === "GET" && path6 === "/v1/models") return handleModels(req, res);
-  if (req.method === "GET" && path6 === "/v1/me") return handleMe(req, res);
-  if (req.method === "POST" && path6 === "/v1/chat/completions") return handleChat(req, res);
-  if (req.method === "POST" && path6 === "/v1/messages") return handleMessages(req, res);
-  if (req.method === "POST" && path6 === "/v1/messages/count_tokens") return handleCountTokens(req, res);
-  if (path6.startsWith("/v1/messages")) {
-    return sendAnthropicError(res, 404, `\u672A\u77E5\u8DEF\u7531 ${req.method} ${path6}`, "not_found_error");
+  const path7 = url.pathname;
+  if (req.method === "GET" && (path7 === "/health" || path7 === "/")) return handleHealth(req, res);
+  if (req.method === "GET" && path7 === "/v1/models") return handleModels(req, res);
+  if (req.method === "GET" && path7 === "/v1/me") return handleMe(req, res);
+  if (req.method === "POST" && path7 === "/v1/chat/completions") return handleChat(req, res);
+  if (req.method === "POST" && path7 === "/v1/messages") return handleMessages(req, res);
+  if (req.method === "POST" && path7 === "/v1/messages/count_tokens") return handleCountTokens(req, res);
+  if (path7.startsWith("/v1/messages")) {
+    return sendAnthropicError(res, 404, `\u672A\u77E5\u8DEF\u7531 ${req.method} ${path7}`, "not_found_error");
   }
-  return sendOpenAiError(res, 404, `\u672A\u77E5\u8DEF\u7531 ${req.method} ${path6}`, "not_found_error", "not_found");
+  return sendOpenAiError(res, 404, `\u672A\u77E5\u8DEF\u7531 ${req.method} ${path7}`, "not_found_error", "not_found");
 }
 
 // src/core/checkin.ts
@@ -6695,6 +6781,200 @@ async function takeOverOccupiedPort(options) {
   if (await probeGatewayHealth(options.port, 400)) return { status: "failed", pids: candidates, ...version };
   return { status: "taken-over", pids: candidates, ...version };
 }
+
+// src/handlers/common.ts
+var common_exports = {};
+__export(common_exports, {
+  accountRef: () => accountRef,
+  addApiKeyAccount: () => addApiKeyAccount,
+  checkinItemsFor: () => checkinItemsFor,
+  credentialBundleForScope: () => credentialBundleForScope,
+  credentialTextFor: () => credentialTextFor,
+  findAccountById: () => findAccountById,
+  importCredentialText: () => importCredentialText,
+  importCredentialTexts: () => importCredentialTexts,
+  listAccountsSafe: () => listAccountsSafe,
+  modelsFor: () => modelsFor,
+  parseCredentialScope: () => parseCredentialScope,
+  parseImportRegion: () => parseImportRegion,
+  parseRegion: () => parseRegion,
+  publicAccounts: () => publicAccounts,
+  quotaFor: () => quotaFor,
+  writeCredentialFile: () => writeCredentialFile
+});
+import { chmodSync as chmodSync2, mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import path6 from "node:path";
+function parseRegion(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return "cn";
+  if (text === "cn" || text === "global") return text;
+  throw new Error(`\u672A\u77E5\u533A\u57DF\uFF1A${text}`);
+}
+function parseImportRegion(value) {
+  const text = String(value ?? "").trim();
+  if (text === "all") return "all";
+  return parseRegion(value);
+}
+function parseCredentialScope(value) {
+  const text = String(value ?? "").trim();
+  if (text === "all" || text === "cn" || text === "global") return text;
+  throw new Error(`\u672A\u77E5\u5BFC\u51FA\u8303\u56F4\uFF1A${text}`);
+}
+function accountRef(account) {
+  return {
+    region: account.region,
+    uid: account.uid,
+    enterpriseId: account.enterpriseId,
+    credentialRef: account.credentialRef
+  };
+}
+async function listAccountsSafe() {
+  try {
+    return await listAccounts();
+  } catch (error) {
+    push2("warn", `\u8BFB\u53D6\u8D26\u53F7\u5931\u8D25\uFF1A${error instanceof Error ? error.message : String(error)}`);
+    return [];
+  }
+}
+async function findAccountById(id) {
+  const target = String(id ?? "").trim();
+  if (!target) return null;
+  const list3 = await listAccounts();
+  return list3.find((account) => account.credentialRef === target) ?? null;
+}
+async function publicAccounts() {
+  const list3 = await listAccounts();
+  const saved = readState();
+  return list3.map((account) => publicAccountView(account, saved.checkin[tokenAccountKey(account)]));
+}
+async function importCredentialTexts(texts, regionId, options = {}) {
+  const cleaned = texts.map((text) => String(text ?? "").trim()).filter(Boolean);
+  if (cleaned.length === 0) throw new Error("\u5BFC\u5165\u5185\u5BB9\u4E3A\u7A7A");
+  const now = options.now ?? Date.now();
+  const results = await importSignIns(regionId === "all" ? "all" : getRegion(regionId), cleaned, {
+    ...options,
+    now
+  });
+  const out = [];
+  for (const result of results) {
+    if (result.type === "success") {
+      const updated = hasAccount(result.account);
+      const saved = await saveAccount(result.account, now);
+      invalidateQuotaCache(tokenAccountKey(saved));
+      push2("info", `${updated ? "\u5DF2\u66F4\u65B0" : "\u5DF2\u5BFC\u5165"}\u8D26\u53F7\uFF1A${saved.name || saved.uid.slice(-4)}\uFF08${saved.region}\uFF09`);
+      out.push({
+        type: "success",
+        id: saved.credentialRef,
+        name: saved.name,
+        region: saved.region,
+        updated
+      });
+    } else {
+      out.push({ type: "failed", error: result.error });
+    }
+  }
+  return { ok: out.some((item) => item.type === "success"), results: out };
+}
+async function importCredentialText(text, regionId, options = {}) {
+  return importCredentialTexts([text], regionId, options);
+}
+async function addApiKeyAccount(key, regionId, now = Date.now()) {
+  const trimmed = String(key ?? "").trim();
+  if (!trimmed) throw new Error("API Key \u4E0D\u80FD\u4E3A\u7A7A");
+  const draft = apiKeyAccount(getRegion(regionId), trimmed, now);
+  const saved = await saveAccount(draft, now);
+  invalidateQuotaCache(tokenAccountKey(saved));
+  push2("info", `\u5DF2\u6DFB\u52A0 API Key \u8D26\u53F7\uFF1A${saved.name}`);
+  return publicAccountView(saved);
+}
+function credentialTextFor(account) {
+  return exportAccount(account);
+}
+async function credentialBundleForScope(scope) {
+  const { accounts: list3, skipped } = await listAccountsBestEffort();
+  const picked = list3.filter(
+    (account) => account.kind !== "api_key" && (scope === "all" || account.region === scope)
+  );
+  if (!picked.length) throw new Error("\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u8D26\u53F7");
+  const skippedLabels = skipped.filter((item) => item.kind !== "api_key" && (scope === "all" || item.region === scope)).map((item) => item.label);
+  return {
+    ok: true,
+    text: `[${picked.map((account) => exportAccount(account)).join(",\n")}]`,
+    count: picked.length,
+    skipped: skippedLabels
+  };
+}
+function writeCredentialFile(account, now = Date.now()) {
+  const dir = path6.join(dataDir(), "exports");
+  mkdirSync2(dir, { recursive: true });
+  const safe = (account.name || String(account.uid).slice(-4)).replace(/[^\w.-]+/g, "_").slice(0, 40) || "account";
+  const file2 = path6.join(dir, `workbuddy-${safe}-${String(account.uid).slice(-4)}-${now}.json`);
+  const text = exportAccount(account);
+  writeFileSync2(file2, text, { encoding: "utf8", mode: 384 });
+  try {
+    chmodSync2(file2, 384);
+  } catch {
+  }
+  return file2;
+}
+async function quotaFor(args = {}) {
+  const cfg = readConfig();
+  const list3 = await listAccountsSafe();
+  const filtered = args.id ? list3.filter((account) => account.credentialRef === String(args.id)) : list3;
+  if (args.id && filtered.length === 0) throw new Error("\u8D26\u53F7\u4E0D\u5B58\u5728");
+  const rows = readCallRowsSync();
+  const deps = makeTokenDeps({ log: (level, message) => push2(level, message) });
+  return Promise.all(
+    filtered.map(async (account) => {
+      try {
+        const result = await fetchQuota(account, {
+          now: Date.now(),
+          refresh: args.refresh === true,
+          cnFlashEstimate: cfg.cnFlashEstimate === true,
+          rows,
+          tokenDeps: deps,
+          log: (level, message) => push2(level, message)
+        });
+        return { id: account.credentialRef, name: account.name, region: account.region, quota: result };
+      } catch (error) {
+        return {
+          id: account.credentialRef,
+          name: account.name,
+          region: account.region,
+          quota: {
+            plan: "",
+            windows: [],
+            fetchedAt: Date.now(),
+            signIn: "kept",
+            error: error instanceof Error ? error.message : String(error)
+          }
+        };
+      }
+    })
+  );
+}
+async function modelsFor(args = {}) {
+  const cfg = readConfig();
+  const list3 = await listAccountsSafe();
+  const loaded = await loadCatalog({ accounts: list3, now: Date.now(), refresh: args.refresh === true });
+  const models = catalogModelObjects(loaded.models, cfg.freeOnly === true).map((item) => ({ ...item, disabled: isModelDisabled(cfg, String(item.id ?? "")) }));
+  return {
+    models,
+    asOf: CATALOG_AS_OF,
+    freeOnly: cfg.freeOnly === true,
+    sources: loaded.sources
+  };
+}
+async function checkinItemsFor(args = {}) {
+  const list3 = await listAccountsSafe();
+  const target = args.id ? list3.filter((account) => account.credentialRef === String(args.id)) : list3.filter((account) => account.enabled !== false);
+  if (args.id && target.length === 0) throw new Error("\u8D26\u53F7\u4E0D\u5B58\u5728");
+  return target.map((account) => ({
+    id: account.credentialRef,
+    name: account.name,
+    account
+  }));
+}
 export {
   account_view_exports as accountView,
   accounts_exports as accounts,
@@ -6703,6 +6983,7 @@ export {
   chat_messages_exports as chatMessages,
   checkin_exports as checkin,
   checkin_jobs_exports as checkinJobs,
+  common_exports as common,
   config_exports as config,
   free_window_exports as freeWindow,
   gateway_exports as gateway,

@@ -21,6 +21,22 @@ export function parseRegion(value: unknown): RegionId {
   throw new Error(`未知区域：${text}`);
 }
 
+export type ImportRegion = RegionId | 'all';
+
+export function parseImportRegion(value: unknown): ImportRegion {
+  const text = String(value ?? '').trim();
+  if (text === 'all') return 'all';
+  return parseRegion(value);
+}
+
+export type CredentialScope = 'all' | RegionId;
+
+export function parseCredentialScope(value: unknown): CredentialScope {
+  const text = String(value ?? '').trim();
+  if (text === 'all' || text === 'cn' || text === 'global') return text;
+  throw new Error(`未知导出范围：${text}`);
+}
+
 export function accountRef(account: accounts.Account): {
   region: RegionId;
   uid: string;
@@ -62,24 +78,36 @@ export interface ImportOutcome {
   id?: string;
   name?: string;
   region?: RegionId;
+  updated?: boolean;
   error?: string;
 }
 
 export async function importCredentialTexts(
   texts: string[],
-  regionId: RegionId,
-  now = Date.now()
+  regionId: ImportRegion,
+  options: workbuddy.CallOptions = {}
 ): Promise<{ ok: boolean; results: ImportOutcome[] }> {
   const cleaned = texts.map((text) => String(text ?? '').trim()).filter(Boolean);
   if (cleaned.length === 0) throw new Error('导入内容为空');
-  const results = await workbuddy.importSignIns(getRegion(regionId), cleaned, { now });
+  const now = options.now ?? Date.now();
+  const results = await workbuddy.importSignIns(regionId === 'all' ? 'all' : getRegion(regionId), cleaned, {
+    ...options,
+    now
+  });
   const out: ImportOutcome[] = [];
   for (const result of results) {
     if (result.type === 'success') {
+      const updated = accounts.hasAccount(result.account);
       const saved = await accounts.saveAccount(result.account, now);
       quota.invalidateQuotaCache(tokens.tokenAccountKey(saved));
-      systemLog.push('info', `已导入账号：${saved.name || saved.uid.slice(-4)}（${saved.region}）`);
-      out.push({ type: 'success', id: saved.credentialRef, name: saved.name, region: saved.region });
+      systemLog.push('info', `${updated ? '已更新' : '已导入'}账号：${saved.name || saved.uid.slice(-4)}（${saved.region}）`);
+      out.push({
+        type: 'success',
+        id: saved.credentialRef,
+        name: saved.name,
+        region: saved.region,
+        updated
+      });
     } else {
       out.push({ type: 'failed', error: result.error });
     }
@@ -89,10 +117,10 @@ export async function importCredentialTexts(
 
 export async function importCredentialText(
   text: string,
-  regionId: RegionId,
-  now = Date.now()
+  regionId: ImportRegion,
+  options: workbuddy.CallOptions = {}
 ): Promise<{ ok: boolean; results: ImportOutcome[] }> {
-  return importCredentialTexts([text], regionId, now);
+  return importCredentialTexts([text], regionId, options);
 }
 
 export async function addApiKeyAccount(key: string, regionId: RegionId, now = Date.now()): Promise<PublicAccount> {
@@ -107,6 +135,25 @@ export async function addApiKeyAccount(key: string, regionId: RegionId, now = Da
 
 export function credentialTextFor(account: accounts.Account): string {
   return accounts.exportAccount(account);
+}
+
+export async function credentialBundleForScope(
+  scope: CredentialScope
+): Promise<{ ok: boolean; text: string; count: number; skipped: string[] }> {
+  const { accounts: list, skipped } = await accounts.listAccountsBestEffort();
+  const picked = list.filter(
+    (account) => account.kind !== 'api_key' && (scope === 'all' || account.region === scope)
+  );
+  if (!picked.length) throw new Error('没有可导出的账号');
+  const skippedLabels = skipped
+    .filter((item) => item.kind !== 'api_key' && (scope === 'all' || item.region === scope))
+    .map((item) => item.label);
+  return {
+    ok: true,
+    text: `[${picked.map((account) => accounts.exportAccount(account)).join(',\n')}]`,
+    count: picked.length,
+    skipped: skippedLabels
+  };
 }
 
 export function writeCredentialFile(account: accounts.Account, now = Date.now()): string {

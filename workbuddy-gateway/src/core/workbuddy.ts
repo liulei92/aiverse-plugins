@@ -80,7 +80,7 @@ export interface ImportSignIn {
 }
 
 export type ImportCandidate =
-  | { kind: 'signin'; signIn: ImportSignIn; who: ImportWho | null }
+  | { kind: 'signin'; signIn: ImportSignIn; who: ImportWho | null; region?: RegionId }
   | { kind: 'sealed' }
   | { kind: 'error'; error: string };
 
@@ -557,14 +557,22 @@ export function accountName(
   return person ? `${person} · ${team}` : team;
 }
 
-export function otherRegionOf(region: RegionConfig, domain: string): RegionId | '' {
+export function regionOfDomain(domain: string): RegionId | '' {
   const value = str(domain).toLowerCase();
   if (!value) return '';
-  const cn = /(^|\.)(codebuddy\.cn|tencent\.com|qq\.com)$/.test(value);
-  const ai = /(^|\.)workbuddy\.ai$/.test(value);
-  if (region.id === 'global' && cn) return 'cn';
-  if (region.id === 'cn' && ai) return 'global';
+  if (/(^|\.)(codebuddy\.cn|tencent\.com|qq\.com)$/.test(value)) return 'cn';
+  if (/(^|\.)workbuddy\.ai$/.test(value)) return 'global';
   return '';
+}
+
+export function otherRegionOf(region: RegionConfig, domain: string): RegionId | '' {
+  const detected = regionOfDomain(domain);
+  return detected && detected !== region.id ? detected : '';
+}
+
+function regionHintOf(value: unknown): RegionId | '' {
+  const text = str(value);
+  return text === 'cn' || text === 'global' ? text : '';
 }
 
 function plainWho(who: Record<string, unknown>): ImportWho {
@@ -627,7 +635,8 @@ function walkJson(value: unknown, depth: number, seen: Set<unknown>, out: Import
     const account = isRecord(obj.account) ? obj.account : null;
     const signIn = signInFromFields(auth, str(account?.enterpriseId), now);
     const who = account && str(account.uid) ? plainWho(account) : null;
-    if (signIn.access || signIn.refresh) out.push({ kind: 'signin', signIn, who });
+    const hint = regionHintOf(obj.region);
+    if (signIn.access || signIn.refresh) out.push({ kind: 'signin', signIn, who, ...(hint ? { region: hint } : {}) });
     return;
   }
   const accessRaw = obj.access ?? obj.accessToken ?? obj.access_token;
@@ -649,7 +658,8 @@ function walkJson(value: unknown, depth: number, seen: Set<unknown>, out: Import
         ...(str(obj.enterpriseName) ? { enterpriseName: str(obj.enterpriseName) } : {})
       };
     }
-    out.push({ kind: 'signin', signIn, who });
+    const hint = regionHintOf(obj.region);
+    out.push({ kind: 'signin', signIn, who, ...(hint ? { region: hint } : {}) });
     return;
   }
   for (const child of Object.values(obj)) walkJson(child, depth + 1, seen, out, now);
@@ -722,6 +732,15 @@ export function parseImportText(text: string, now = Date.now()): ImportCandidate
     try {
       parsed = JSON.parse(raw);
     } catch {
+      const blocks = raw
+        .split(/\r?\n\s*\r?\n|\r?\n\s*---+\s*\r?\n/)
+        .map((block) => block.trim())
+        .filter(Boolean);
+      if (blocks.length > 1) {
+        const out: ImportCandidate[] = [];
+        for (const block of blocks) out.push(...parseImportText(block, now));
+        return out;
+      }
       return [{ kind: 'error', error: '不是合法 JSON' }];
     }
     const out: ImportCandidate[] = [];
@@ -950,13 +969,26 @@ export async function pollLogin(
   return account ? { status: 'done', account } : { status: 'pending' };
 }
 
+function candidateDedupeKey(candidate: {
+  signIn: ImportSignIn;
+  who: ImportWho | null;
+  region?: RegionId;
+}): string {
+  const region = regionOfDomain(candidate.signIn.domain) || candidate.region || '';
+  const uid = str(candidate.who?.uid);
+  if (uid) return `id:${region}|${uid}|${candidate.signIn.enterpriseId ?? ''}`;
+  return `fp:${candidate.signIn.domain}|${candidate.signIn.access}|${candidate.signIn.refresh}`;
+}
+
 export async function importSignIns(
-  region: RegionConfig,
+  regionOrAll: RegionConfig | 'all',
   texts: string[],
   options: CallOptions = {}
 ): Promise<ImportResult[]> {
   const results: ImportResult[] = [];
   const now = options.now ?? Date.now();
+  const seenCandidates = new Set<string>();
+  const seenAccounts = new Set<string>();
   for (const text of texts) {
     for (const candidate of parseImportText(text, now)) {
       if (candidate.kind === 'error') {
@@ -964,8 +996,28 @@ export async function importSignIns(
         continue;
       }
       if (candidate.kind === 'sealed') {
-        results.push({ type: 'failed', error: sealedImportMessage(region) });
+        results.push({
+          type: 'failed',
+          error:
+            regionOrAll === 'all'
+              ? '桌面版 5.6+ 的登录凭证已加密，无法读取；请改用设备码登录'
+              : sealedImportMessage(regionOrAll)
+        });
         continue;
+      }
+      const preKey = candidateDedupeKey(candidate);
+      if (seenCandidates.has(preKey)) continue;
+      seenCandidates.add(preKey);
+      let region: RegionConfig;
+      if (regionOrAll === 'all') {
+        const detected = regionOfDomain(candidate.signIn.domain) || candidate.region || '';
+        if (!detected) {
+          results.push({ type: 'failed', error: '无法判断区域，请选择国内或国外后重试' });
+          continue;
+        }
+        region = getRegion(detected);
+      } else {
+        region = regionOrAll;
       }
       const who = candidate.who;
       const accountId = who ? accountName(who, null) : '';
@@ -1003,6 +1055,9 @@ export async function importSignIns(
           'imported',
           now
         );
+        const accountKey = `${draft.region}|${draft.uid}|${draft.enterpriseId ?? ''}`;
+        if (seenAccounts.has(accountKey)) continue;
+        seenAccounts.add(accountKey);
         results.push({ type: 'success', account: draft });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

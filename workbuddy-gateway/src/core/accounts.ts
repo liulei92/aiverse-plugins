@@ -168,6 +168,55 @@ export async function listAccounts(): Promise<Account[]> {
   return out;
 }
 
+export interface AccountListResult {
+  accounts: Account[];
+  skipped: Array<{ label: string; region: RegionId; kind: AccountKind }>;
+}
+
+/** 逐个读取凭据：单个账号凭据缺失或损坏时跳过并记录，不阻断批量操作。 */
+export async function listAccountsBestEffort(): Promise<AccountListResult> {
+  const file = readAccountFile();
+  const sorted = [...file.accounts].sort((a, b) => a.order - b.order);
+  const accounts: Account[] = [];
+  const skipped: AccountListResult['skipped'] = [];
+  for (const meta of sorted) {
+    const label = meta.name || meta.uid.slice(-4);
+    const raw = await store.get(meta.credentialRef);
+    let credential: Partial<StoredCredential> | null = null;
+    if (raw) {
+      try {
+        credential = JSON.parse(raw) as Partial<StoredCredential>;
+      } catch {
+        credential = null;
+      }
+    }
+    if (!credential) {
+      skipped.push({ label, region: meta.region, kind: meta.kind });
+      continue;
+    }
+    accounts.push({
+      ...meta,
+      access: typeof credential.access === 'string' ? credential.access : '',
+      refresh: typeof credential.refresh === 'string' ? credential.refresh : '',
+      key: typeof credential.key === 'string' ? credential.key : '',
+      tokenType: typeof credential.tokenType === 'string' ? credential.tokenType : ''
+    });
+  }
+  return { accounts, skipped };
+}
+
+export function hasAccount(draft: AccountDraft): boolean {
+  const file = readAccountFile();
+  const identity = accountIdentity({
+    region: draft.region,
+    uid: draft.uid,
+    enterpriseId: draft.enterpriseId,
+    kind: draft.kind,
+    key: draft.key
+  });
+  return file.accounts.some((account) => accountIdentity(account) === identity);
+}
+
 export async function saveAccount(draft: AccountDraft, now = Date.now()): Promise<Account> {
   const file = readAccountFile();
   const identity = accountIdentity({

@@ -81,7 +81,9 @@ if (args.has('--watch')) {
   console.log('正在监听 src/ 与 src/pages/，按 Ctrl+C 退出');
 } else {
   await build(options);
-  await build(harnessOptions);
+  // 宿主开发模式构建带 AICODE_SKIP_PAGE_BUILD=1：跳过 test/harness-core.mjs，
+  // 否则写入 test/ 会被宿主 dev watcher 捕获（忽略名单不含 test），形成重载死循环。
+  if (process.env.AICODE_SKIP_PAGE_BUILD !== '1') await build(harnessOptions);
   await buildPages();
   console.log(`构建完成 -> ${path.relative(process.cwd(), outfile)}`);
 }

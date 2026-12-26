@@ -44,7 +44,7 @@ if (!existsSync(bundle) || newestSourceMtime() > statSync(bundle).mtimeMs) {
   }
 }
 
-const { regions, workbuddy: wb, accounts, store, tokens, lock, pool, state, gateway, logs, catalog, quota, freeWindow, checkin, login, checkinJobs, systemLog, accountView, chatMessages, instance } = await import(pathToFileURL(bundle).href);
+const { regions, workbuddy: wb, accounts, store, tokens, lock, pool, state, gateway, logs, catalog, quota, freeWindow, checkin, login, checkinJobs, systemLog, accountView, chatMessages, instance, common } = await import(pathToFileURL(bundle).href);
 
 const tests = [];
 function test(name, fn) {
@@ -3643,6 +3643,217 @@ test('instance：findSiblingProcesses 不包含自己的祖先进程（proot 包
   });
   assert.equal(output.sibs.includes(output.ppid), false, '父进程（同环境变量的包装器）不应被当作可结束的旧进程');
   assert.equal(output.sibs.includes(output.self), false);
+});
+
+test('导出：按范围打包凭证（跳过 API Key 与凭据异常账号）', async () => {
+  resetTokenEnv('credential-bundle');
+  store.attachMemory();
+  const base = {
+    enterpriseId: '',
+    enterpriseName: '',
+    domain: 'www.codebuddy.cn',
+    tokenType: 'Bearer',
+    lastLoginAt: 1000
+  };
+  await accounts.saveAccount({
+    ...base,
+    name: 'Cn',
+    uid: 'u-cn',
+    nickname: 'Cn',
+    region: 'cn',
+    kind: 'oauth',
+    access: 'a-cn',
+    refresh: 'r-cn',
+    expiresAt: 0,
+    refreshExpiresAt: 0
+  });
+  await accounts.saveAccount({
+    ...base,
+    name: 'Gl',
+    uid: 'u-gl',
+    nickname: 'Gl',
+    region: 'global',
+    domain: 'www.workbuddy.ai',
+    kind: 'oauth',
+    access: 'a-gl',
+    refresh: 'r-gl',
+    expiresAt: 0,
+    refreshExpiresAt: 0
+  });
+  await accounts.saveAccount({
+    ...base,
+    name: 'Key',
+    uid: 'u-key',
+    nickname: '',
+    region: 'cn',
+    kind: 'api_key',
+    access: 'ck_12345678',
+    key: 'ck_12345678',
+    refresh: '',
+    expiresAt: 0,
+    refreshExpiresAt: 0
+  });
+  const broken = await accounts.saveAccount({
+    ...base,
+    name: 'Broken',
+    uid: 'u-broken',
+    nickname: 'Broken',
+    region: 'cn',
+    kind: 'oauth',
+    access: 'a-broken',
+    refresh: 'r-broken',
+    expiresAt: 0,
+    refreshExpiresAt: 0
+  });
+  await store.set(broken.credentialRef, '');
+
+  const all = await common.credentialBundleForScope('all');
+  assert.equal(all.count, 2);
+  assert.deepEqual(all.skipped, ['Broken']);
+  const parsed = wb.parseImportText(all.text, 1700000000000);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].kind, 'signin');
+  assert.equal(parsed[0].region, 'cn');
+  assert.equal(parsed[0].signIn.access, 'a-cn');
+  assert.equal(parsed[1].region, 'global');
+  assert.equal(parsed[1].signIn.refresh, 'r-gl');
+
+  const cnOnly = await common.credentialBundleForScope('cn');
+  assert.equal(cnOnly.count, 1);
+  assert.deepEqual(cnOnly.skipped, ['Broken']);
+  const glOnly = await common.credentialBundleForScope('global');
+  assert.equal(glOnly.count, 1);
+  assert.deepEqual(glOnly.skipped, []);
+});
+
+test('导入：区域自动识别（导出数组回灌、混合区域、无区域报错、多块文本）', async () => {
+  const now = 1700000000000;
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(String(url));
+    const headers = new Headers(init?.headers);
+    calls.push({ url: String(url), host: parsed.host });
+    if (parsed.pathname.endsWith('/v2/plugin/auth/token/refresh')) {
+      return jsonResponse({
+        code: 0,
+        data: {
+          accessToken: 'a2-' + headers.get('x-refresh-token'),
+          refreshToken: 'r2-' + headers.get('x-refresh-token'),
+          expiresIn: 3600
+        }
+      });
+    }
+    return jsonResponse({ code: 0, data: {} });
+  };
+  const cnExport = JSON.stringify({
+    type: 'oauth',
+    region: 'cn',
+    uid: 'u-1',
+    nickname: 'Ann',
+    domain: 'www.codebuddy.cn',
+    access: 'a-1',
+    refresh: 'r-1',
+    expiresAt: now + 3600 * 1000,
+    tokenType: 'Bearer'
+  });
+  const glExport = JSON.stringify({
+    type: 'oauth',
+    region: 'global',
+    uid: 'u-2',
+    nickname: 'Gina',
+    domain: 'www.workbuddy.ai',
+    access: 'a-2',
+    refresh: 'r-2',
+    expiresAt: now + 3600 * 1000,
+    tokenType: 'Bearer'
+  });
+  const results = await wb.importSignIns('all', [`[${cnExport},\n${glExport}]`], { fetchImpl, now });
+  assert.equal(results.length, 2);
+  assert.equal(results[0].type, 'success');
+  assert.equal(results[0].account.region, 'cn');
+  assert.equal(results[1].type, 'success');
+  assert.equal(results[1].account.region, 'global');
+  assert.ok(calls.some((call) => call.host === 'copilot.tencent.com'));
+  assert.ok(calls.some((call) => call.host === 'www.workbuddy.ai'));
+
+  const domainOnly = JSON.stringify({ access: 'a-3', refresh: 'r-3', uid: 'u-3', domain: 'www.workbuddy.ai' });
+  const [domainResult] = await wb.importSignIns('all', [domainOnly], { fetchImpl, now });
+  assert.equal(domainResult.type, 'success');
+  assert.equal(domainResult.account.region, 'global');
+
+  const unknown = JSON.stringify({ access: 'a-4', refresh: 'r-4', uid: 'u-4' });
+  const [unknownResult] = await wb.importSignIns('all', [unknown], { fetchImpl, now });
+  assert.equal(unknownResult.type, 'failed');
+  assert.ok(unknownResult.error.includes('无法判断区域'));
+
+  const parsedBlocks = wb.parseImportText(`${cnExport}\n\n${glExport}`, now);
+  assert.equal(parsedBlocks.filter((item) => item.kind === 'signin').length, 2);
+  const dashBlocks = wb.parseImportText(`${cnExport}\n---\n${glExport}`, now);
+  assert.equal(dashBlocks.filter((item) => item.kind === 'signin').length, 2);
+});
+
+test('导入：去重（同批重复只刷新一次、刷新后同身份合并）与新增/更新区分', async () => {
+  resetTokenEnv('import-dedupe');
+  store.attachMemory();
+  const now = 1700000000000;
+  let refreshCount = 0;
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(String(url));
+    const headers = new Headers(init?.headers);
+    if (parsed.pathname.endsWith('/v2/plugin/auth/token/refresh')) {
+      refreshCount++;
+      return jsonResponse({
+        code: 0,
+        data: {
+          accessToken: 'a2-' + headers.get('x-refresh-token'),
+          refreshToken: 'r2-' + headers.get('x-refresh-token'),
+          expiresIn: 3600
+        }
+      });
+    }
+    if (parsed.pathname.endsWith('/v2/plugin/accounts')) {
+      return jsonResponse({
+        code: 0,
+        data: { accounts: [{ uid: 'u-9', nickname: 'Bob', type: 'personal', lastLogin: true }] }
+      });
+    }
+    return jsonResponse({ code: 0, data: {} });
+  };
+  const exported = JSON.stringify({
+    type: 'oauth',
+    region: 'cn',
+    uid: 'u-1',
+    nickname: 'Ann',
+    domain: 'www.codebuddy.cn',
+    access: 'a-1',
+    refresh: 'r-1',
+    expiresAt: now + 3600 * 1000,
+    tokenType: 'Bearer'
+  });
+
+  const first = await common.importCredentialTexts([`${exported}\n\n${exported}`], 'all', { fetchImpl, now });
+  assert.equal(first.ok, true);
+  assert.equal(first.results.length, 1);
+  assert.equal(first.results[0].updated, false);
+  assert.equal(first.results[0].name, 'Ann');
+  assert.equal(refreshCount, 1);
+
+  const second = await common.importCredentialTexts([exported], 'all', { fetchImpl, now });
+  assert.equal(second.results.length, 1);
+  assert.equal(second.results[0].updated, true);
+  assert.equal(refreshCount, 2);
+  const savedList = await accounts.listAccounts();
+  assert.equal(savedList.length, 1);
+  assert.equal(savedList[0].access, 'a2-r-1');
+
+  const kvA = 'access: a-x\nrefresh: r-x\ndomain: www.codebuddy.cn';
+  const kvB = 'access: a-y\nrefresh: r-y\ndomain: www.codebuddy.cn';
+  refreshCount = 0;
+  const merged = await wb.importSignIns('all', [kvA, kvB], { fetchImpl, now });
+  assert.equal(merged.length, 1);
+  assert.equal(refreshCount, 2);
+  assert.equal(merged[0].type, 'success');
+  assert.equal(merged[0].account.uid, 'u-9');
 });
 
 let passed = 0;

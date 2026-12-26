@@ -27,14 +27,19 @@
   </aicode-group>
 
   <aicode-group title="账号">
-    <div class="group-actions">
-      <aicode-button compact variant="primary" @click="openAdd">添加账号</aicode-button>
-      <aicode-button compact :disabled="checkinRunning || !accounts.length" @click="startCheckin()">
-        {{ checkinRunning ? '签到中…' : '全部签到' }}
-      </aicode-button>
-      <aicode-button compact :disabled="quotaLoading || !accounts.length" @click="loadQuota(true)">
-        {{ quotaLoading ? '额度中…' : '刷新额度' }}
-      </aicode-button>
+    <div class="group-actions split">
+      <div class="action-group">
+        <aicode-button compact variant="primary" @click="openAdd">添加账号</aicode-button>
+        <aicode-button compact :disabled="!exportableCount" @click="exportSheetOpen = true">导出</aicode-button>
+      </div>
+      <div class="action-group">
+        <aicode-button compact :disabled="checkinRunning || !accounts.length" @click="startCheckin()">
+          {{ checkinRunning ? '签到中…' : '全部签到' }}
+        </aicode-button>
+        <aicode-button compact :disabled="quotaLoading || !accounts.length" @click="loadQuota(true)">
+          {{ quotaLoading ? '额度中…' : '刷新额度' }}
+        </aicode-button>
+      </div>
     </div>
     <p v-if="error" class="aicode-error group-error">{{ error }}</p>
     <p v-if="exportPath" class="hint-text">已导出凭证（{{ exportTargetName }}）：{{ exportPath }}</p>
@@ -120,16 +125,16 @@
       </template>
       <template v-else-if="addTab === 'import'">
         <aicode-field label="区域">
-          <aicode-select v-model="importRegion" :options="regionOptions" />
+          <aicode-select v-model="importRegion" :options="importRegionOptions" />
         </aicode-field>
         <aicode-field label="登录凭证">
-          <aicode-textarea v-model="importText" placeholder="粘贴桌面 .info 明文、JSON、Key: Value、Authorization: Bearer 或裸 token" />
+          <aicode-textarea v-model="importText" placeholder="粘贴一份或多份登录凭证（导出文本直接粘贴）" />
         </aicode-field>
         <div class="btn-row">
           <aicode-button variant="primary" :disabled="busy" @click="importAccount">{{ busy ? '导入中…' : '导入' }}</aicode-button>
         </div>
         <pre v-if="importFeedback" class="feedback">{{ importFeedback }}</pre>
-        <p class="hint-text">导入前会先用凭证刷新一次（会踢掉原工具）；加密的 5.6+ 桌面文件无法读取，请改用登录。</p>
+        <p class="hint-text">批量导入支持「导出」复制的文本，或多份凭证用空行 / --- 分隔；「全部」按凭证内容自动识别区域。导入前会先用凭证刷新一次（会踢掉原工具）；加密的 5.6+ 桌面文件无法读取，请改用登录。</p>
       </template>
       <template v-else>
         <aicode-field label="区域">
@@ -144,6 +149,26 @@
         <p v-if="keyFeedback" class="aicode-error">{{ keyFeedback }}</p>
         <p class="hint-text">API Key 账号不续期、不能读额度与签到；仅 ck_/pt_ 前缀会拉取实时模型目录。</p>
       </template>
+    </div>
+  </aicode-bottom-sheet>
+
+  <aicode-bottom-sheet v-model="exportSheetOpen" title="导出凭证">
+    <div class="sheet-body">
+      <div class="drawer-section">
+        <div class="drawer-label">范围</div>
+        <div class="btn-row wrap">
+          <aicode-button compact variant="primary" :disabled="busy || !scopeCount('all')" @click="copyScopedCredentials('all')">
+            全部（{{ scopeCount('all') }}）
+          </aicode-button>
+          <aicode-button compact :disabled="busy || !scopeCount('cn')" @click="copyScopedCredentials('cn')">
+            国内（{{ scopeCount('cn') }}）
+          </aicode-button>
+          <aicode-button compact :disabled="busy || !scopeCount('global')" @click="copyScopedCredentials('global')">
+            国外（{{ scopeCount('global') }}）
+          </aicode-button>
+        </div>
+      </div>
+      <p class="hint-text">导出内容含登录令牌，点按后复制到剪贴板，可直接粘贴到另一版本的「添加账号 → 导入」。API Key 账号不包含在内。</p>
     </div>
   </aicode-bottom-sheet>
 
@@ -291,8 +316,9 @@ const regionOptions = [
   { label: '国内版（WorkBuddy）', value: 'cn' },
   { label: '国际版（WorkBuddy AI）', value: 'global' }
 ];
+const importRegionOptions = [{ label: '全部（自动识别）', value: 'all' }, ...regionOptions];
 const region = ref('cn');
-const importRegion = ref('cn');
+const importRegion = ref('all');
 const apiRegion = ref('cn');
 const importText = ref('');
 const apiKey = ref('');
@@ -305,6 +331,7 @@ let loginTimer: number | null = null;
 
 const orderSheetOpen = ref(false);
 const orderTarget = ref<AccountItem | null>(null);
+const exportSheetOpen = ref(false);
 const removeOpen = ref(false);
 const removeTarget = ref<AccountItem | null>(null);
 const removing = ref(false);
@@ -319,6 +346,12 @@ const subtitle = computed(() => {
   return gatewayStatus.value.running ? '本地网关正在监听' : '';
 });
 const baseUrl = computed(() => (gatewayStatus.value.port > 0 ? `http://127.0.0.1:${gatewayStatus.value.port}/v1` : '—'));
+
+function scopeCount(scope: string): number {
+  return accounts.value.filter((account) => account.kind !== 'api_key' && (scope === 'all' || account.region === scope)).length;
+}
+
+const exportableCount = computed(() => scopeCount('all'));
 
 async function copyBaseUrl(): Promise<void> {
   const value = baseUrl.value;
@@ -575,16 +608,22 @@ async function importAccount(): Promise<void> {
   busy.value = true;
   importFeedback.value = '';
   try {
-    const res = await invoke<{ ok: boolean; results: Array<{ type: string; name?: string; error?: string }> }>(
-      'ui.import_credentials',
-      { text, region: importRegion.value }
-    );
-    const okNames = (res.results || []).filter((item) => item.type === 'success').map((item) => item.name || '新账号');
-    const errors = (res.results || []).filter((item) => item.type === 'failed').map((item) => item.error || '导入失败');
-    importFeedback.value = [...okNames.map((name) => `已添加：${name}`), ...errors].join('\n');
+    const res = await invoke<{
+      ok: boolean;
+      results: Array<{ type: string; name?: string; updated?: boolean; error?: string }>;
+    }>('ui.import_credentials', { text, region: importRegion.value });
+    const results = res.results || [];
+    const added = results
+      .filter((item) => item.type === 'success' && !item.updated)
+      .map((item) => `已添加：${item.name || '新账号'}`);
+    const updated = results
+      .filter((item) => item.type === 'success' && item.updated)
+      .map((item) => `已更新：${item.name || '新账号'}`);
+    const errors = results.filter((item) => item.type === 'failed').map((item) => item.error || '导入失败');
+    importFeedback.value = [...added, ...updated, ...errors].join('\n');
     if (res.ok) {
       importText.value = '';
-      await toast(`已导入 ${okNames.length} 个账号`);
+      await toast(`已导入 ${added.length + updated.length} 个账号`);
       await finishAdd();
     }
   } catch (e) {
@@ -636,6 +675,25 @@ async function copyCredentials(account: AccountItem): Promise<void> {
     await toast('登录凭证已复制');
   } catch (e) {
     await toast(`复制失败：${msg(e)}`);
+  }
+}
+
+async function copyScopedCredentials(scope: string): Promise<void> {
+  if (busy.value || !scopeCount(scope)) return;
+  busy.value = true;
+  try {
+    const res = await invoke<{ ok: boolean; text: string; count: number; skipped: string[] }>(
+      'ui.copy_credentials',
+      { scope }
+    );
+    await aicode.clipboard.write(res.text);
+    exportSheetOpen.value = false;
+    const skipped = res.skipped && res.skipped.length ? `，跳过 ${res.skipped.length} 个凭据异常账号` : '';
+    await toast(`已复制 ${res.count} 个账号的凭证${skipped}`);
+  } catch (e) {
+    await toast(`导出失败：${msg(e)}`);
+  } finally {
+    busy.value = false;
   }
 }
 
@@ -773,6 +831,12 @@ onUnmounted(() => {
 .group-actions.split {
   align-items: center;
   justify-content: space-between;
+}
+
+.action-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
 .group-buttons {

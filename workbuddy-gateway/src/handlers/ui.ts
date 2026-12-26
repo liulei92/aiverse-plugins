@@ -14,20 +14,30 @@ import {
   accountRef,
   addApiKeyAccount,
   checkinItemsFor,
+  credentialBundleForScope,
   credentialTextFor,
   findAccountById,
   importCredentialTexts,
   listAccountsSafe,
   modelsFor,
+  parseCredentialScope,
+  parseImportRegion,
   parseRegion,
   publicAccounts,
   quotaFor,
-  writeCredentialFile
+  writeCredentialFile,
+  type CredentialScope
 } from './common';
 
 function textArg(args: PluginArgs, key: string): string {
   const value = args[key];
   return typeof value === 'string' ? value : '';
+}
+
+function scopeLabel(scope: CredentialScope): string {
+  if (scope === 'cn') return '国内';
+  if (scope === 'global') return '国外';
+  return '全部';
 }
 
 function uintArg(args: PluginArgs, key: string, fallback: number): number {
@@ -152,7 +162,7 @@ export const uiHandlers: Record<string, PluginHandler> = {
     const texts = Array.isArray(args.texts)
       ? args.texts.map((item) => String(item ?? ''))
       : [textArg(args, 'text')];
-    return importCredentialTexts(texts, parseRegion(args.region));
+    return importCredentialTexts(texts, parseImportRegion(args.region));
   },
 
   'ui.add_api_key': async (args) => {
@@ -169,6 +179,12 @@ export const uiHandlers: Record<string, PluginHandler> = {
   },
 
   'ui.copy_credentials': async (args) => {
+    if (args.scope !== undefined && args.scope !== null && args.scope !== '') {
+      const scope = parseCredentialScope(args.scope);
+      const bundle = await credentialBundleForScope(scope);
+      logLine('info', `已复制 ${bundle.count} 个账号的凭证（${scopeLabel(scope)}）`);
+      return bundle;
+    }
     const account = await findAccountById(args.id);
     if (!account) throw new Error('账号不存在');
     logLine('info', `账号 ${account.name || account.uid.slice(-4)} 凭证已复制`);
