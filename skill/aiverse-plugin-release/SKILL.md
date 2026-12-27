@@ -82,6 +82,15 @@ https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/index.json
 - `logo` 指向本仓库 `main` 分支的 `assets/icon.png` 时，该文件必须真实存在，否则商店列表裂图；
 - `scripts/validate_index.py` 做结构校验并交叉核对每个 `plugin.json`，漏条目、版本漂移都会报错；CI 的 `verify` 同样跑它。
 
+## 开发与侧载构建注意
+
+官方开发规则在 `aiverse-plugin-skill`，作为子 skill 使用；本技能只记本仓库的发布链路与实测经验。
+
+- 手工构建也带宿主环境变量：`AICODE_SKIP_PAGE_BUILD=1 npm run build`。宿主自动重载本来就带它；不带会多跑一遍 Vite 页面构建并写出 `test/harness-core.mjs`，而宿主 watcher 的忽略名单不含 `test/`，于是多触发一次重载。
+- 侧载单次重载耗时构成（workbuddy-gateway 实测）：`npm install --no-audit --no-fund` 即使 up to date 约 2 s + 宿主构建约 0.78 s（`--no-minify` 约 0.43 s）+ 500 ms 去抖 + `reloadDevelopment` 的目录全量 SHA-256 指纹与内容重读 + `archiveSha256` 变化触发插件进程关闭重启。定位「侧载变慢」按这条链查，不要只看编译。
+- 不给编译型插件推荐常驻 `npm run watch` 或切 pnpm：前者与宿主保存后的 `npm run build` 并行重复构建；后者首次 `pnpm import` + 建 store 更慢（容器可能未装 pnpm）。纯 JS 插件无 `build` 脚本即不触发编译，存量插件不必迁 TS + Vue。
+- 不要从 `build.mjs` 移除 `test/harness-core.mjs` 的生成：`scripts/preflight.py` 的 `GENERATED_PATHS` 在 `npm run build` 与 `npm test` 前后比对产物哈希；`test/harness.mjs` 自带 mtime 检测可按需重编，但 build 不产出会导致 CI 报「构建产物与仓库不一致」。
+
 ## 要点
 
 - 清单限制：贡献项的 `description` ≤ 600 字符、`title`/`name` ≤ 80，超了宿主判「清单无效」，harness 与 CI 都不查这项；
