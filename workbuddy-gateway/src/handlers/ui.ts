@@ -193,19 +193,13 @@ export const uiHandlers: Record<string, PluginHandler> = {
 
   'ui.checkin': async (args) => {
     const items = await checkinItemsFor({ ...(args.id !== undefined ? { id: String(args.id) } : {}) });
-    return checkinJobs.startCheckinJob(items, { force: args.force === true });
+    return checkinJobs.startCheckinJob(items, {
+      force: args.force === true,
+      batch: args.id === undefined
+    });
   },
 
-  'ui.checkin_status': async () =>
-    checkinJobs.checkinJobSnapshot() ?? {
-      jobId: '',
-      running: false,
-      startedAt: 0,
-      finishedAt: 0,
-      total: 0,
-      completed: 0,
-      results: []
-    },
+  'ui.checkin_status': async () => ({ jobs: checkinJobs.checkinJobSnapshots() }),
 
   'ui.move_account': async (args) => {
     const account = await findAccountById(args.id);

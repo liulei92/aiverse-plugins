@@ -1917,7 +1917,7 @@ async function refreshUnderLock(account, deps, trigger, force, alreadyLocked = f
   if (!release) return account;
   try {
     const now = deps.now ? deps.now() : Date.now();
-    let current2 = account;
+    let current = account;
     if (deps.loadAccount) {
       const latest = await deps.loadAccount(account).catch(() => null);
       if (latest) {
@@ -1929,14 +1929,14 @@ async function refreshUnderLock(account, deps, trigger, force, alreadyLocked = f
           } else if (!needsTokenRefresh(latest, now)) {
             return latest;
           }
-          current2 = latest;
+          current = latest;
         } else {
-          current2 = latest;
+          current = latest;
         }
       }
     }
-    if (shouldSkipRefresh(current2, now)) return current2;
-    return await performRefresh(current2, deps, trigger, now);
+    if (shouldSkipRefresh(current, now)) return current;
+    return await performRefresh(current, deps, trigger, now);
   } finally {
     release();
   }
@@ -3054,29 +3054,29 @@ function freeWindowOf(rows, accountKey, now, spec, options = {}) {
     }
     return start2 === null ? null : { start: start2, used };
   };
-  let current2 = null;
+  let current = null;
   for (let index = 0; index < answered.length; index += 1) {
     if (index && answered[index].t - answered[index - 1].t < span) continue;
     const found = head(index);
     if (found === null) continue;
     if (found.start + span <= now) continue;
-    current2 = found;
+    current = found;
     break;
   }
-  if (!current2) return null;
-  const end = current2.start + span;
+  if (!current) return null;
+  const end = current.start + span;
   if (now >= end) return null;
   let live = null;
   for (const row of mine) {
     if (Number(row.status) !== 429) continue;
     const reset3 = resetOf(row);
-    if (!Number.isFinite(reset3) || reset3 <= now || reset3 <= current2.start) continue;
+    if (!Number.isFinite(reset3) || reset3 <= now || reset3 <= current.start) continue;
     if (live === null || reset3 > live) live = reset3;
   }
   if (live !== null) return windowCard(spec, 0, live, true, false);
   if (spec.refusedOnly && !options.estimate) return null;
   const routed = spec.refusedOnly ? options.estimate === true : false;
-  return windowCard(spec, current2.used, end, false, routed);
+  return windowCard(spec, current.used, end, false, routed);
 }
 function routedWindowOf(rows, accountKey, now, spec) {
   const open = freeWindowOf(rows, accountKey, now, spec, { estimate: true });
@@ -3805,7 +3805,7 @@ async function fetchQuota(account, options = {}) {
     now: () => now,
     ...options.log ? { log: options.log } : {}
   };
-  let current2 = tokenAccountOf(account);
+  let current = tokenAccountOf(account);
   let active = account;
   const fail = (error) => {
     if (options.signal?.aborted) {
@@ -3831,10 +3831,10 @@ async function fetchQuota(account, options = {}) {
     };
   };
   try {
-    const fresh = await ensureFreshToken(current2, deps);
+    const fresh = await ensureFreshToken(current, deps);
     if (fresh.refreshed) {
-      current2 = fresh.account;
-      active = applyAccountTokens(active, current2);
+      current = fresh.account;
+      active = applyAccountTokens(active, current);
     }
   } catch (error) {
     return fail(error);
@@ -3846,9 +3846,9 @@ async function fetchQuota(account, options = {}) {
   } catch (error) {
     if (error instanceof MeterError && error.status === 401) {
       try {
-        const renewed = await refreshAfterUnauthorized(current2, deps);
-        current2 = renewed;
-        active = applyAccountTokens(active, current2);
+        const renewed = await refreshAfterUnauthorized(current, deps);
+        current = renewed;
+        active = applyAccountTokens(active, current);
       } catch (refreshError) {
         return fail(refreshError);
       }
@@ -4810,7 +4810,7 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.5";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.6";
 }
 
 // src/core/gateway.ts
@@ -4906,15 +4906,15 @@ async function start(requestedPort = 8957, host = "127.0.0.1", options = {}) {
 }
 async function stop() {
   cancelBackgroundRefresh();
-  const current2 = server;
-  if (!current2) return { stopped: false };
+  const current = server;
+  if (!current) return { stopped: false };
   server = null;
   listenPort = 0;
   poolInstance = null;
   poolSignature = "";
   await new Promise((resolve) => {
-    current2.close(() => resolve());
-    current2.closeAllConnections?.();
+    current.close(() => resolve());
+    current.closeAllConnections?.();
   });
   return { stopped: true };
 }
@@ -6366,13 +6366,13 @@ async function checkin(account, options = {}) {
     now: () => now,
     ...options.log ? { log: options.log } : {}
   };
-  let current2 = tokenAccountOf2(account);
+  let current = tokenAccountOf2(account);
   let active = account;
   try {
-    const fresh = await ensureFreshToken(current2, deps);
+    const fresh = await ensureFreshToken(current, deps);
     if (fresh.refreshed) {
-      current2 = fresh.account;
-      active = applyTokens(active, current2);
+      current = fresh.account;
+      active = applyTokens(active, current);
     }
   } catch (error) {
     if (error instanceof SignInExpiredError) {
@@ -6815,14 +6815,19 @@ function cancelActiveLogin() {
 var checkin_jobs_exports = {};
 __export(checkin_jobs_exports, {
   checkinJobSnapshot: () => checkinJobSnapshot,
+  checkinJobSnapshots: () => checkinJobSnapshots,
   resetCheckinJobs: () => resetCheckinJobs,
   startCheckinJob: () => startCheckinJob
 });
 import { randomBytes as randomBytes4 } from "node:crypto";
-var current = null;
+var MAX_JOBS = 20;
+var jobs = /* @__PURE__ */ new Map();
+var runningIds = /* @__PURE__ */ new Set();
 function snapshot2(job) {
   return {
     jobId: job.id,
+    batch: job.batch,
+    ids: job.ids.slice(),
     running: job.running,
     startedAt: job.startedAt,
     finishedAt: job.finishedAt,
@@ -6832,21 +6837,36 @@ function snapshot2(job) {
     ...job.error ? { error: job.error } : {}
   };
 }
+function pruneJobs() {
+  for (const job of jobs.values()) {
+    if (jobs.size <= MAX_JOBS) return;
+    if (job.running) continue;
+    jobs.delete(job.id);
+  }
+}
 function startCheckinJob(items, options = {}) {
-  if (current && current.running) return snapshot2(current);
+  const fresh = items.filter((item) => !runningIds.has(item.id));
+  if (fresh.length === 0 && items.length > 0) {
+    const running = [...jobs.values()].reverse().find((job2) => job2.running && items.some((item) => job2.ids.includes(item.id)));
+    if (running) return snapshot2(running);
+  }
   const job = {
     id: randomBytes4(6).toString("hex"),
+    batch: options.batch === true,
+    ids: fresh.map((item) => item.id),
     running: true,
     startedAt: Date.now(),
     finishedAt: 0,
-    total: items.length,
+    total: fresh.length,
     results: [],
     error: ""
   };
-  current = job;
+  jobs.set(job.id, job);
+  pruneJobs();
+  for (const id of job.ids) runningIds.add(id);
   const run = async () => {
     try {
-      await checkinMany(items, {
+      await checkinMany(fresh, {
         ...options,
         onResult: (result) => {
           job.results.push(result);
@@ -6855,6 +6875,7 @@ function startCheckinJob(items, options = {}) {
     } catch (error) {
       job.error = error instanceof Error ? error.message : String(error);
     } finally {
+      for (const id of job.ids) runningIds.delete(id);
       job.running = false;
       job.finishedAt = Date.now();
     }
@@ -6862,11 +6883,21 @@ function startCheckinJob(items, options = {}) {
   void run();
   return snapshot2(job);
 }
-function checkinJobSnapshot() {
-  return current ? snapshot2(current) : null;
+function checkinJobSnapshot(jobId) {
+  if (jobId) {
+    const job = jobs.get(jobId);
+    return job ? snapshot2(job) : null;
+  }
+  const list3 = [...jobs.values()];
+  const latest = list3[list3.length - 1];
+  return latest ? snapshot2(latest) : null;
+}
+function checkinJobSnapshots() {
+  return [...jobs.values()].map(snapshot2);
 }
 function resetCheckinJobs() {
-  current = null;
+  jobs.clear();
+  runningIds.clear();
 }
 
 // src/core/instance.ts
@@ -6939,11 +6970,11 @@ function readEnviron(pid) {
 }
 function ancestorPids(pid) {
   const out = /* @__PURE__ */ new Set();
-  let current2 = pid;
+  let current = pid;
   for (let depth = 0; depth < 64; depth += 1) {
     let ppid = 0;
     try {
-      const stat = fs4.readFileSync(`/proc/${current2}/stat`, "utf8");
+      const stat = fs4.readFileSync(`/proc/${current}/stat`, "utf8");
       const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
       ppid = Number(fields[1]);
     } catch {
@@ -6951,7 +6982,7 @@ function ancestorPids(pid) {
     }
     if (!Number.isFinite(ppid) || ppid <= 1 || out.has(ppid)) break;
     out.add(ppid);
-    current2 = ppid;
+    current = ppid;
   }
   return out;
 }
@@ -7101,9 +7132,15 @@ async function findAccountById(id) {
 async function publicAccounts() {
   const list3 = await listAccounts();
   const saved = readState();
-  return list3.map(
-    (account) => publicAccountView(account, saved.checkin[tokenAccountKey(account)], saved.collapsed[account.credentialRef])
-  );
+  const today = beijingDay2(Date.now());
+  return list3.map((account) => {
+    const record = saved.checkin[tokenAccountKey(account)];
+    return publicAccountView(
+      account,
+      record && record.day === today ? record : void 0,
+      saved.collapsed[account.credentialRef]
+    );
+  });
 }
 async function importCredentialTexts(texts, regionId, options = {}) {
   const cleaned = texts.map((text) => String(text ?? "").trim()).filter(Boolean);
@@ -7225,7 +7262,7 @@ async function modelsFor(args = {}) {
 }
 async function checkinItemsFor(args = {}) {
   const list3 = await listAccountsSafe();
-  const target = args.id ? list3.filter((account) => account.credentialRef === String(args.id)) : list3.filter((account) => account.enabled !== false);
+  const target = args.id ? list3.filter((account) => account.credentialRef === String(args.id)) : list3;
   if (args.id && target.length === 0) throw new Error("\u8D26\u53F7\u4E0D\u5B58\u5728");
   return target.map((account) => ({
     id: account.credentialRef,

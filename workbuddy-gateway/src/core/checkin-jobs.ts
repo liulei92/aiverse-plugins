@@ -3,6 +3,8 @@ import { checkinMany, type CheckinBatchItem, type CheckinBatchResult, type Check
 
 export interface CheckinJobSnapshot {
   jobId: string;
+  batch: boolean;
+  ids: string[];
   running: boolean;
   startedAt: number;
   finishedAt: number;
@@ -14,6 +16,8 @@ export interface CheckinJobSnapshot {
 
 interface CheckinJob {
   id: string;
+  batch: boolean;
+  ids: string[];
   running: boolean;
   startedAt: number;
   finishedAt: number;
@@ -22,11 +26,15 @@ interface CheckinJob {
   error: string;
 }
 
-let current: CheckinJob | null = null;
+const MAX_JOBS = 20;
+const jobs = new Map<string, CheckinJob>();
+const runningIds = new Set<string>();
 
 function snapshot(job: CheckinJob): CheckinJobSnapshot {
   return {
     jobId: job.id,
+    batch: job.batch,
+    ids: job.ids.slice(),
     running: job.running,
     startedAt: job.startedAt,
     finishedAt: job.finishedAt,
@@ -37,24 +45,42 @@ function snapshot(job: CheckinJob): CheckinJobSnapshot {
   };
 }
 
+function pruneJobs(): void {
+  for (const job of jobs.values()) {
+    if (jobs.size <= MAX_JOBS) return;
+    if (job.running) continue;
+    jobs.delete(job.id);
+  }
+}
+
 export function startCheckinJob(
   items: CheckinBatchItem[],
-  options: CheckinOptions & { concurrency?: number } = {}
+  options: CheckinOptions & { concurrency?: number; batch?: boolean } = {}
 ): CheckinJobSnapshot {
-  if (current && current.running) return snapshot(current);
+  const fresh = items.filter((item) => !runningIds.has(item.id));
+  if (fresh.length === 0 && items.length > 0) {
+    const running = [...jobs.values()]
+      .reverse()
+      .find((job) => job.running && items.some((item) => job.ids.includes(item.id)));
+    if (running) return snapshot(running);
+  }
   const job: CheckinJob = {
     id: randomBytes(6).toString('hex'),
+    batch: options.batch === true,
+    ids: fresh.map((item) => item.id),
     running: true,
     startedAt: Date.now(),
     finishedAt: 0,
-    total: items.length,
+    total: fresh.length,
     results: [],
     error: ''
   };
-  current = job;
+  jobs.set(job.id, job);
+  pruneJobs();
+  for (const id of job.ids) runningIds.add(id);
   const run = async (): Promise<void> => {
     try {
-      await checkinMany(items, {
+      await checkinMany(fresh, {
         ...options,
         onResult: (result) => {
           job.results.push(result);
@@ -63,6 +89,7 @@ export function startCheckinJob(
     } catch (error) {
       job.error = error instanceof Error ? error.message : String(error);
     } finally {
+      for (const id of job.ids) runningIds.delete(id);
       job.running = false;
       job.finishedAt = Date.now();
     }
@@ -71,10 +98,21 @@ export function startCheckinJob(
   return snapshot(job);
 }
 
-export function checkinJobSnapshot(): CheckinJobSnapshot | null {
-  return current ? snapshot(current) : null;
+export function checkinJobSnapshot(jobId?: string): CheckinJobSnapshot | null {
+  if (jobId) {
+    const job = jobs.get(jobId);
+    return job ? snapshot(job) : null;
+  }
+  const list = [...jobs.values()];
+  const latest = list[list.length - 1];
+  return latest ? snapshot(latest) : null;
+}
+
+export function checkinJobSnapshots(): CheckinJobSnapshot[] {
+  return [...jobs.values()].map(snapshot);
 }
 
 export function resetCheckinJobs(): void {
-  current = null;
+  jobs.clear();
+  runningIds.clear();
 }

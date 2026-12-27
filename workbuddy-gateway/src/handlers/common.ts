@@ -7,7 +7,7 @@ import * as quota from '../core/quota';
 import * as freeWindow from '../core/free-window';
 import * as state from '../core/state';
 import * as catalog from '../core/catalog';
-import type { CheckinBatchItem } from '../core/checkin';
+import { beijingDay, type CheckinBatchItem } from '../core/checkin';
 import { makeTokenDeps } from '../core/token-deps';
 import { publicAccountView, type PublicAccount } from '../core/account-view';
 import { getRegion, type RegionId } from '../core/regions';
@@ -70,9 +70,15 @@ export async function findAccountById(id: unknown): Promise<accounts.Account | n
 export async function publicAccounts(): Promise<PublicAccount[]> {
   const list = await accounts.listAccounts();
   const saved = state.readState();
-  return list.map((account) =>
-    publicAccountView(account, saved.checkin[tokens.tokenAccountKey(account)], saved.collapsed[account.credentialRef])
-  );
+  const today = beijingDay(Date.now());
+  return list.map((account) => {
+    const record = saved.checkin[tokens.tokenAccountKey(account)];
+    return publicAccountView(
+      account,
+      record && record.day === today ? record : undefined,
+      saved.collapsed[account.credentialRef]
+    );
+  });
 }
 
 export interface ImportOutcome {
@@ -241,7 +247,7 @@ export async function checkinItemsFor(args: { id?: string } = {}): Promise<Check
   const list = await listAccountsSafe();
   const target = args.id
     ? list.filter((account) => account.credentialRef === String(args.id))
-    : list.filter((account) => account.enabled !== false);
+    : list;
   if (args.id && target.length === 0) throw new Error('账号不存在');
   return target.map((account) => ({
     id: account.credentialRef,

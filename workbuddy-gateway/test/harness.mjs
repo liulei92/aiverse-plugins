@@ -2760,6 +2760,132 @@ test('checkinJobs：批量签到后台任务与系统日志脱敏', async () => 
   assert.equal(entry.message.includes('secret-token-12345678'), false);
 });
 
+test('签到状态跨天重置：publicAccounts 只回传当天记录', async () => {
+  resetTokenEnv('checkin-day');
+  store.attachMemory();
+  const now = Date.now();
+  const saved = await accounts.saveAccount(
+    {
+      name: 'Day',
+      uid: 'u-day',
+      nickname: 'Day',
+      region: 'cn',
+      domain: 'www.codebuddy.cn',
+      enterpriseId: '',
+      enterpriseName: '',
+      kind: 'oauth',
+      access: 'day-access',
+      refresh: 'day-refresh',
+      expiresAt: 0,
+      refreshExpiresAt: 0,
+      tokenType: 'Bearer',
+      lastLoginAt: now
+    },
+    now
+  );
+  const key = tokens.tokenAccountKey(saved);
+  const writeCheckin = (record) => {
+    const savedState = state.readState();
+    savedState.checkin[key] = record;
+    state.writeState(savedState);
+  };
+  writeCheckin({ day: checkin.beijingDay(now - 86400_000), at: now - 86400_000, outcome: 'claimed', credit: 30 });
+  let view = (await common.publicAccounts()).find((item) => item.id === saved.credentialRef);
+  assert.equal(view.checkin, undefined);
+  assert.equal(state.readState().checkinHistory.length, 0);
+  assert.equal(state.readState().checkin[key].outcome, 'claimed');
+  writeCheckin({ day: checkin.beijingDay(now), at: now, outcome: 'done' });
+  view = (await common.publicAccounts()).find((item) => item.id === saved.credentialRef);
+  assert.equal(view.checkin.outcome, 'done');
+  assert.equal(view.checkin.day, checkin.beijingDay(now));
+});
+
+test('checkinItemsFor：批量签到包含已停用账号', async () => {
+  resetTokenEnv('checkin-disabled');
+  store.attachMemory();
+  const now = Date.now();
+  const save = (uid, name) =>
+    accounts.saveAccount(
+      {
+        name,
+        uid,
+        nickname: name,
+        region: 'cn',
+        domain: 'www.codebuddy.cn',
+        enterpriseId: '',
+        enterpriseName: '',
+        kind: 'oauth',
+        access: `${uid}-access`,
+        refresh: `${uid}-refresh`,
+        expiresAt: 0,
+        refreshExpiresAt: 0,
+        tokenType: 'Bearer',
+        lastLoginAt: now
+      },
+      now
+    );
+  const on = await save('u-on', 'On');
+  const off = await save('u-off', 'Off');
+  await accounts.setAccountEnabled({ region: 'cn', uid: 'u-off' }, false);
+  const batch = await common.checkinItemsFor();
+  assert.deepEqual(batch.map((item) => item.id).sort(), [on.credentialRef, off.credentialRef].sort());
+  const single = await common.checkinItemsFor({ id: off.credentialRef });
+  assert.deepEqual(single.map((item) => item.id), [off.credentialRef]);
+});
+
+test('checkinJobs：多账号任务并发独立、按账号去重与批量跳过运行中账号', async () => {
+  resetM5Env('checkin-jobs-parallel');
+  store.attachMemory();
+  checkinJobs.resetCheckinJobs();
+  tokens.resetTokenRuntime();
+  lock.reset();
+  const now = Date.parse('2026-12-22T14:31:00+08:00');
+  const fetchImpl = async (url) => {
+    const u = new URL(String(url));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    if (u.pathname === '/v2/billing/meter/checkin-activity-status') {
+      return jsonResponse({ code: 0, data: { active: true, todayCheckedIn: false } });
+    }
+    if (u.pathname === '/v2/billing/meter/daily-checkin') {
+      return jsonResponse({ code: 0, data: { credit: 10, streak_days: 1 } });
+    }
+    return jsonResponse({ code: 0, data: {} });
+  };
+  const mk = (id, uid) => ({
+    id,
+    name: id,
+    account: { region: 'cn', uid, domain: '', kind: 'oauth', access: 'a', refresh: 'r', expiresAt: now + 3600_000 }
+  });
+  const jobA = checkinJobs.startCheckinJob([mk('id-a', 'u-pa')], { fetchImpl, now, waits: [0, 0] });
+  const jobB = checkinJobs.startCheckinJob([mk('id-b', 'u-pb')], { fetchImpl, now, waits: [0, 0] });
+  assert.equal(jobA.running, true);
+  assert.equal(jobB.running, true);
+  assert.notEqual(jobA.jobId, jobB.jobId);
+  assert.deepEqual(jobA.ids, ['id-a']);
+  assert.equal(jobA.batch, false);
+  const again = checkinJobs.startCheckinJob([mk('id-a', 'u-pa')], { fetchImpl, now, waits: [0, 0] });
+  assert.equal(again.jobId, jobA.jobId);
+  const batch = checkinJobs.startCheckinJob([mk('id-a', 'u-pa'), mk('id-c', 'u-pc')], {
+    fetchImpl,
+    now,
+    waits: [0, 0],
+    batch: true
+  });
+  assert.equal(batch.batch, true);
+  assert.deepEqual(batch.ids, ['id-c']);
+  for (let i = 0; i < 100; i++) {
+    const jobs = checkinJobs.checkinJobSnapshots();
+    if (jobs.every((job) => !job.running)) break;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const done = checkinJobs.checkinJobSnapshots();
+  assert.equal(done.length, 3);
+  assert.equal(done.every((job) => !job.running), true);
+  assert.deepEqual(done.map((job) => job.results.length), [1, 1, 1]);
+  assert.equal(checkinJobs.checkinJobSnapshot(jobA.jobId).results[0].outcome, 'claimed');
+  assert.equal(checkinJobs.checkinJobSnapshot('nope'), null);
+});
+
 test('login：自动轮询定时器、页面驱动轮询与持久化会话恢复', async () => {
   resetM5Env('login-timer');
   store.attachMemory();

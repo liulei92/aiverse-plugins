@@ -33,8 +33,8 @@
         <aicode-button compact :disabled="!exportableCount" @click="exportSheetOpen = true">导出</aicode-button>
       </div>
       <div class="action-group">
-        <aicode-button compact :disabled="checkinRunning || !accounts.length" @click="startCheckin()">
-          {{ checkinRunning ? '签到中…' : '全部签到' }}
+        <aicode-button compact :disabled="checkinBatchRunning || !accounts.length" @click="startCheckin()">
+          {{ checkinBatchRunning ? '签到中…' : '全部签到' }}
         </aicode-button>
         <aicode-button compact :disabled="quotaLoading || !accounts.length" @click="loadQuota(true)">
           {{ quotaLoading ? '额度中…' : '刷新额度' }}
@@ -84,7 +84,9 @@
           </div>
           <quota-windows :windows="quotaOf(account)?.windows || []" :error="quotaOf(account)?.error" :notice="quotaOf(account)?.notice" :loading="quotaLoading" />
           <div class="account-actions">
-            <aicode-button compact :disabled="checkinRunning" @click="startCheckin(account.id)">签到</aicode-button>
+            <aicode-button compact :disabled="isCheckinBusy(account.id)" @click="startCheckin(account.id)">
+              {{ isCheckinBusy(account.id) ? '签到中…' : '签到' }}
+            </aicode-button>
             <span v-if="account.checkin" class="checkin-inline" :title="account.checkin.message || ''">
               <span class="checkin-label">今日签到</span>
               <span class="pill" :class="outcomeClass(account.checkin.outcome)">{{ outcomeLabel(account.checkin.outcome) }}</span>
@@ -289,6 +291,8 @@ interface CheckinResult {
 
 interface CheckinJob {
   jobId: string;
+  batch: boolean;
+  ids: string[];
   running: boolean;
   total: number;
   completed: number;
@@ -337,9 +341,26 @@ const removeOpen = ref(false);
 const removeTarget = ref<AccountItem | null>(null);
 const removing = ref(false);
 
-const checkinRunning = ref(false);
-const checkinJob = ref<CheckinJob | null>(null);
+const checkinJobs = ref<CheckinJob[]>([]);
+const checkinPendingIds = ref<Record<string, boolean>>({});
+const checkinBatchPending = ref(false);
+const watchedCheckinJobs = new Set<string>();
 let checkinTimer: number | null = null;
+
+const checkinBatchRunning = computed(
+  () => checkinBatchPending.value || checkinJobs.value.some((job) => job.batch)
+);
+const checkinBusyIds = computed(() => {
+  const ids: Record<string, boolean> = { ...checkinPendingIds.value };
+  for (const job of checkinJobs.value) {
+    for (const id of job.ids || []) ids[id] = true;
+  }
+  return ids;
+});
+
+function isCheckinBusy(id: string): boolean {
+  return checkinBusyIds.value[id] === true;
+}
 
 const subtitle = computed(() => {
   if (gatewayError.value) return '状态获取失败';
@@ -769,46 +790,68 @@ function stopCheckinTimer(): void {
   }
 }
 
+function ensureCheckinTimer(): void {
+  if (checkinTimer !== null) return;
+  checkinTimer = window.setInterval(() => {
+    void pollCheckin();
+  }, 1200);
+}
+
+function trackCheckinJob(job: CheckinJob): void {
+  watchedCheckinJobs.add(job.jobId);
+  const rest = checkinJobs.value.filter((item) => item.jobId !== job.jobId);
+  checkinJobs.value = job.running ? [...rest, job] : rest;
+}
+
 async function startCheckin(id?: string): Promise<void> {
-  if (checkinRunning.value) return;
-  checkinRunning.value = true;
-  stopCheckinTimer();
+  if (id) {
+    if (isCheckinBusy(id)) return;
+    checkinPendingIds.value = { ...checkinPendingIds.value, [id]: true };
+  } else {
+    if (checkinBatchRunning.value) return;
+    checkinBatchPending.value = true;
+  }
   try {
     const job = await invoke<CheckinJob>('ui.checkin', id ? { id } : {});
-    checkinJob.value = job;
-    if (job.running) {
-      checkinTimer = window.setInterval(() => {
-        void pollCheckin();
-      }, 1200);
-    } else {
-      await handleCheckinDone(job);
-    }
+    trackCheckinJob(job);
+    if (job.running) ensureCheckinTimer();
+    else await handleCheckinDone([job]);
   } catch (e) {
-    checkinRunning.value = false;
     await toast(`签到失败：${msg(e)}`);
+  } finally {
+    if (id) {
+      const next = { ...checkinPendingIds.value };
+      delete next[id];
+      checkinPendingIds.value = next;
+    } else {
+      checkinBatchPending.value = false;
+    }
   }
 }
 
 async function pollCheckin(): Promise<void> {
   try {
-    const job = await invoke<CheckinJob | null>('ui.checkin_status');
-    if (!job) return;
-    checkinJob.value = job;
-    if (!job.running) {
-      stopCheckinTimer();
-      await handleCheckinDone(job);
+    const res = await invoke<{ jobs: CheckinJob[] }>('ui.checkin_status', {});
+    const all = res.jobs || [];
+    checkinJobs.value = all.filter((job) => job.running);
+    const finished: CheckinJob[] = [];
+    for (const jobId of [...watchedCheckinJobs]) {
+      const job = all.find((item) => item.jobId === jobId);
+      if (job && job.running) continue;
+      watchedCheckinJobs.delete(jobId);
+      if (job) finished.push(job);
     }
+    if (finished.length) await handleCheckinDone(finished);
+    if (!watchedCheckinJobs.size) stopCheckinTimer();
   } catch (e) {
     stopCheckinTimer();
-    checkinRunning.value = false;
+    checkinJobs.value = [];
     await toast(`读取签到状态失败：${msg(e)}`);
   }
 }
 
-async function handleCheckinDone(job: CheckinJob): Promise<void> {
-  stopCheckinTimer();
-  checkinRunning.value = false;
-  const results = job.results || [];
+async function handleCheckinDone(jobs: CheckinJob[]): Promise<void> {
+  const results = jobs.flatMap((job) => job.results || []);
   const claimed = results.filter((item) => item.outcome === 'claimed').length;
   const done = results.filter((item) => item.outcome === 'done').length;
   const inactive = results.filter((item) => item.outcome === 'inactive').length;
