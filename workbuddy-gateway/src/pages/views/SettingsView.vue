@@ -30,7 +30,7 @@
     <aicode-field label="调度策略">
       <aicode-select v-model="strategy" :options="strategyOptions" />
     </aicode-field>
-    <p class="hint-text policy-hint">顺序按账号列表取号；轮转按区域依次轮到下一个账号；额度优先按最近查询到的剩余积分从多到少（未查过额度的账号排后）。会话粘性开启时，同一会话仍优先固定账号。</p>
+    <p class="hint-text policy-hint">顺序按账号列表取号；轮转按区域依次轮到下一个账号；额度优先按最近查询到的剩余积分从多到少（未查过额度的账号排后）；临期优先按剩余积分最早到期的账号先用。额度优先/临期优先在选号时会节流刷新过期额度。会话粘性开启时，同一会话仍优先固定账号。</p>
     <div class="switch-row">
       <div class="switch-text">
         <span class="switch-title">会话粘性</span>
@@ -109,7 +109,8 @@ const strategy = ref('order');
 const strategyOptions = [
   { label: '顺序', value: 'order' },
   { label: '轮转', value: 'roundrobin' },
-  { label: '额度优先', value: 'credit' }
+  { label: '额度优先', value: 'credit' },
+  { label: '临期优先', value: 'expiry' }
 ];
 const sessionSticky = ref(true);
 const maxAccountsText = ref('3');

@@ -1026,10 +1026,17 @@ function readConfig() {
     const parsed = JSON.parse(raw);
     const values = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
     const merged = { ...DEFAULT_CONFIG, ...values };
-    return { ...merged, disabledModels: normalizeDisabledModels(merged.disabledModels) };
+    return {
+      ...merged,
+      strategy: normalizeStrategy(merged.strategy),
+      disabledModels: normalizeDisabledModels(merged.disabledModels)
+    };
   } catch {
     return { ...DEFAULT_CONFIG, disabledModels: [] };
   }
+}
+function normalizeStrategy(value) {
+  return value === "roundrobin" || value === "credit" || value === "expiry" ? value : "order";
 }
 function writeConfig(config) {
   const file2 = configPath();
@@ -1516,7 +1523,9 @@ function reset() {
 // src/core/state.ts
 var state_exports = {};
 __export(state_exports, {
+  clearCollapsed: () => clearCollapsed,
   readState: () => readState,
+  setCollapsed: () => setCollapsed,
   statePath: () => statePath,
   writeState: () => writeState
 });
@@ -1526,7 +1535,15 @@ function statePath() {
   return path3.join(dataDir(), "state.json");
 }
 function emptyState() {
-  return { version: 1, invalid: {}, refreshBackoff: {}, sticky: {}, checkin: {}, checkinHistory: [], login: null };
+  return { version: 1, invalid: {}, refreshBackoff: {}, sticky: {}, checkin: {}, checkinHistory: [], login: null, collapsed: {} };
+}
+function booleansOf(value) {
+  const out = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "boolean") out[key] = item;
+  }
+  return out;
 }
 function asRecord(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -1559,7 +1576,8 @@ function readState() {
       sticky: asRecord(value.sticky),
       checkin: asRecord(value.checkin),
       checkinHistory,
-      login
+      login,
+      collapsed: booleansOf(value.collapsed)
     };
   } catch {
     return emptyState();
@@ -1571,6 +1589,17 @@ function writeState(state) {
   fs2.mkdirSync(path3.dirname(target), { recursive: true });
   fs2.writeFileSync(tmp, JSON.stringify(state, null, 2), { encoding: "utf8", mode: 384 });
   fs2.renameSync(tmp, target);
+}
+function setCollapsed(key, collapsed) {
+  const saved = readState();
+  saved.collapsed[key] = collapsed;
+  writeState(saved);
+}
+function clearCollapsed(key) {
+  const saved = readState();
+  if (!(key in saved.collapsed)) return;
+  delete saved.collapsed[key];
+  writeState(saved);
 }
 
 // src/core/tokens.ts
@@ -1945,8 +1974,9 @@ var AccountPool = class {
     this.modelCooldownMs = options.modelCooldownMs ?? DEFAULT_MODEL_COOLDOWN_MS;
     this.maxAccountsPerRequest = options.maxAccountsPerRequest ?? DEFAULT_MAX_ACCOUNTS;
     this.isUsable = options.isUsable ?? null;
-    this.strategy = options.strategy === "roundrobin" || options.strategy === "credit" ? options.strategy : "order";
+    this.strategy = options.strategy === "roundrobin" || options.strategy === "credit" || options.strategy === "expiry" ? options.strategy : "order";
     this.priority = options.priority ?? null;
+    this.expiry = options.expiry ?? null;
     if (options.sticky) {
       for (const [key, value] of Object.entries(options.sticky)) this.sticky.set(key, value);
     }
@@ -1997,6 +2027,15 @@ var AccountPool = class {
         const av = typeof a.score === "number" && Number.isFinite(a.score) ? a.score : -Infinity;
         const bv = typeof b.score === "number" && Number.isFinite(b.score) ? b.score : -Infinity;
         if (av !== bv) return bv - av;
+        return (a.account.order ?? 0) - (b.account.order ?? 0);
+      });
+      eligible = scored.map((item) => item.account);
+    } else if (this.strategy === "expiry" && this.expiry) {
+      const scored = eligible.map((account) => ({ account, at: this.expiry(account) }));
+      scored.sort((a, b) => {
+        const av = typeof a.at === "number" && Number.isFinite(a.at) && a.at > 0 ? a.at : Infinity;
+        const bv = typeof b.at === "number" && Number.isFinite(b.at) && b.at > 0 ? b.at : Infinity;
+        if (av !== bv) return av - bv;
         return (a.account.order ?? 0) - (b.account.order ?? 0);
       });
       eligible = scored.map((item) => item.account);
@@ -2767,7 +2806,9 @@ __export(quota_exports, {
   PAID_CODES: () => PAID_CODES,
   beijing: () => beijing,
   beijingDay: () => beijingDay,
+  cachedCreditExpiry: () => cachedCreditExpiry,
   cachedCreditRemaining: () => cachedCreditRemaining,
+  cancelBackgroundRefresh: () => cancelBackgroundRefresh,
   capacity: () => capacity,
   changeOf: () => changeOf,
   compact: () => compact,
@@ -2776,6 +2817,7 @@ __export(quota_exports, {
   endOf: () => endOf,
   enterpriseUsageOf: () => enterpriseUsageOf,
   fetchQuota: () => fetchQuota,
+  forgetQuotaAccount: () => forgetQuotaAccount,
   invalidateQuotaCache: () => invalidateQuotaCache,
   kindsOf: () => kindsOf,
   lapsing: () => lapsing,
@@ -2784,6 +2826,7 @@ __export(quota_exports, {
   outlastsOf: () => outlastsOf,
   packagesOf: () => packagesOf,
   planCodes: () => planCodes,
+  refreshQuotaIfStale: () => refreshQuotaIfStale,
   resetQuotaCache: () => resetQuotaCache,
   runsOutOf: () => runsOutOf,
   summarizePackages: () => summarizePackages,
@@ -3203,7 +3246,7 @@ async function meterRequest(region, account, path7, body = {}, options = {}, hea
     method: "POST",
     headers,
     body: JSON.stringify(body ?? {}),
-    signal: AbortSignal.timeout(2e4)
+    signal: requestSignal(2e4, options.signal)
   });
   const raw = await res.text().catch(() => "");
   let parsed = true;
@@ -3237,6 +3280,18 @@ async function meterRequest(region, account, path7, body = {}, options = {}, hea
     });
   }
   return env.data ?? null;
+}
+function requestSignal(timeoutMs, external) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!external) return timeout;
+  const controller = new AbortController();
+  const forward = (source) => {
+    if (source.aborted) controller.abort(source.reason);
+    else source.addEventListener("abort", () => controller.abort(source.reason), { once: true });
+  };
+  forward(timeout);
+  forward(external);
+  return controller.signal;
 }
 function capacity(value) {
   if (value === null || value === void 0 || value === "") return 0;
@@ -3539,6 +3594,11 @@ async function packagesOf(region, account, options = {}, now = options.now ?? Da
   return out;
 }
 var packageCache = /* @__PURE__ */ new Map();
+var lastBackgroundAttempt = /* @__PURE__ */ new Map();
+var backgroundInFlight = /* @__PURE__ */ new Set();
+var backgroundAbort = null;
+var BACKGROUND_TTL_MS = 10 * 6e4;
+var BACKGROUND_MIN_GAP_MS = 5 * 6e4;
 function invalidateQuotaCache(accountKey) {
   if (!accountKey) {
     packageCache.clear();
@@ -3548,13 +3608,66 @@ function invalidateQuotaCache(accountKey) {
 }
 function resetQuotaCache() {
   packageCache.clear();
+  cancelBackgroundRefresh();
+}
+function cancelBackgroundRefresh() {
+  if (backgroundAbort) {
+    backgroundAbort.abort();
+    backgroundAbort = null;
+  }
+  backgroundInFlight.clear();
+  lastBackgroundAttempt.clear();
+}
+function forgetQuotaAccount(accountKey) {
+  packageCache.delete(accountKey);
+  lastBackgroundAttempt.delete(accountKey);
 }
 function cachedCreditRemaining(accountKey) {
   const entry = packageCache.get(accountKey);
   if (!entry) return null;
-  if (entry.total > 0) return Math.max(0, entry.total - entry.used);
-  if (entry.left > 0) return entry.left;
-  return null;
+  const remaining = entry.total > 0 ? Math.max(0, entry.total - entry.used) : entry.left > 0 ? entry.left : 0;
+  return remaining > 0 ? remaining : null;
+}
+function cachedCreditExpiry(accountKey) {
+  const entry = packageCache.get(accountKey);
+  return entry && entry.expiringAt > 0 ? entry.expiringAt : null;
+}
+function refreshQuotaIfStale(account, tokenDeps2, options = {}) {
+  if (account.kind === "api_key") return;
+  const now = options.now ?? Date.now();
+  const key = tokenAccountKey({
+    region: account.region,
+    uid: account.uid,
+    ...account.enterpriseId ? { enterpriseId: account.enterpriseId } : {}
+  });
+  if (backgroundInFlight.has(key)) return;
+  const entry = packageCache.get(key);
+  const ttl = options.ttlMs ?? BACKGROUND_TTL_MS;
+  const stale2 = !entry || now - entry.at >= ttl || entry.expiringAt > 0 && entry.expiringAt <= now;
+  if (!stale2) return;
+  const last = lastBackgroundAttempt.get(key) ?? 0;
+  if (last && now - last < (options.minGapMs ?? BACKGROUND_MIN_GAP_MS)) return;
+  lastBackgroundAttempt.set(key, now);
+  backgroundInFlight.add(key);
+  if (!backgroundAbort) backgroundAbort = new AbortController();
+  const signal = backgroundAbort.signal;
+  void fetchQuota(account, {
+    now,
+    refresh: true,
+    tokenDeps: tokenDeps2,
+    signal,
+    ...tokenDeps2.fetchImpl ? { fetchImpl: tokenDeps2.fetchImpl } : {}
+  }).catch(() => {
+  }).finally(() => {
+    backgroundInFlight.delete(key);
+  });
+}
+function expiringAtOf(sum, packages, region, now) {
+  let at = 0;
+  for (const item of lapsing(sum, packages, () => true, region)) {
+    if (item.end > now && (!at || item.end < at)) at = item.end;
+  }
+  return at;
 }
 function tokenAccountOf(account) {
   return {
@@ -3606,6 +3719,9 @@ async function fetchQuota(account, options = {}) {
   let current2 = tokenAccountOf(account);
   let active = account;
   const fail = (error) => {
+    if (options.signal?.aborted) {
+      return { plan: "", windows: [], fetchedAt: now, signIn: "kept", error: "\u5DF2\u53D6\u6D88" };
+    }
     invalidateQuotaCache(key);
     if (isUsageCacheEmpty(error)) {
       return {
@@ -3637,6 +3753,7 @@ async function fetchQuota(account, options = {}) {
   let sum;
   try {
     sum = await meterRequest(account.region, active, "/billing/meter/get-user-resource-summary", {}, options);
+    if (options.signal?.aborted) return fail(new Error("\u5DF2\u53D6\u6D88"));
   } catch (error) {
     if (error instanceof MeterError && error.status === 401) {
       try {
@@ -3688,6 +3805,10 @@ async function fetchQuota(account, options = {}) {
         used: kinds.plan.used + kinds.extra.used,
         left: kinds.left
       };
+      if (stateNow.total <= 0 && stateNow.left <= 0 && (credits.limit ?? 0) > 0) {
+        stateNow.total = credits.limit ?? 0;
+        stateNow.used = credits.amount ?? 0;
+      }
       const cached = packageCache.get(key);
       const day = beijingDay(now);
       let due = options.refresh === true;
@@ -3702,11 +3823,13 @@ async function fetchQuota(account, options = {}) {
       } else {
         try {
           packages = await packagesOf(account.region, active, options, now);
+          if (options.signal?.aborted) return fail(new Error("\u5DF2\u53D6\u6D88"));
           packageCache.set(key, {
             at: now,
             day,
             packages,
             next: changeOf(packages, now),
+            expiringAt: expiringAtOf(sumRecord, packages, account.region, now),
             ...stateNow
           });
         } catch (error) {
@@ -3723,6 +3846,8 @@ async function fetchQuota(account, options = {}) {
       packages = null;
     }
     if (packages) {
+      const cachedEntry = packageCache.get(key);
+      if (cachedEntry) cachedEntry.expiringAt = expiringAtOf(sumRecord, packages, account.region, now);
       packageSummaries = summarizePackages(packages);
       const cycle = cycleOf(sumRecord, packages, now);
       if (cycle) Object.assign(credits, cycle);
@@ -4595,7 +4720,7 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.3";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.4";
 }
 
 // src/core/gateway.ts
@@ -4603,6 +4728,7 @@ var MAX_BODY_BYTES = 8 * 1024 * 1024;
 var FIRST_BYTE_TIMEOUT_MS = 300 * 1e3;
 var NON_STREAM_TOTAL_TIMEOUT_MS = 600 * 1e3;
 var NETWORK_COOLDOWN_MS = 60 * 1e3;
+var EXHAUSTED_COOLDOWN_MS = 5 * 60 * 1e3;
 var AUTH_ERROR_MESSAGE = "\u8BBF\u95EE\u5BC6\u94A5\u4E0D\u5339\u914D\uFF1A\u8BF7\u5728\u63D2\u4EF6\u9875\u590D\u5236\u300C\u8BBF\u95EE\u5BC6\u94A5\u300D\u586B\u8FDB\u5BBF\u4E3B\u63D0\u4F9B\u5546\uFF0C\u6216\u5728\u8BBE\u7F6E\u91CC\u5173\u95ED\u8BBF\u95EE\u6821\u9A8C";
 var server = null;
 var listenPort = 0;
@@ -4689,6 +4815,7 @@ async function start(requestedPort = 8957, host = "127.0.0.1", options = {}) {
   return { port: listenPort, host: listenHost };
 }
 async function stop() {
+  cancelBackgroundRefresh();
   const current2 = server;
   if (!current2) return { stopped: false };
   server = null;
@@ -4871,6 +4998,12 @@ function getPool(accountsList, cfg) {
       priority: (account) => cachedCreditRemaining(
         tokenAccountKey(account)
       ),
+      expiry: (account) => {
+        const at = cachedCreditExpiry(
+          tokenAccountKey(account)
+        );
+        return at && at > nowMs() ? at : null;
+      },
       isUsable: (account) => !isAccountInvalid(account)
     });
     poolSignature = signature;
@@ -4883,6 +5016,11 @@ function persistSticky(pool) {
   const state = readState();
   state.sticky = pool.stickySnapshot();
   writeState(state);
+}
+function remindQuota(account, cfg) {
+  const strategy = cfg.strategy || "order";
+  if (strategy !== "credit" && strategy !== "expiry") return;
+  refreshQuotaIfStale(account, tokenDeps(), { now: nowMs() });
 }
 async function selectCandidates(resolved, conversationId, cfg) {
   let list3 = await listAccounts();
@@ -4915,6 +5053,7 @@ async function selectCandidates(resolved, conversationId, cfg) {
   };
   const candidates = pool.candidates(request);
   if (sticky && conversationId) persistSticky(pool);
+  for (const account of candidates) remindQuota(account, cfg);
   const nextAvailableAt = pool.nextAvailableAt(request) ?? refusalNext;
   return { pool, candidates, nextAvailableAt };
 }
@@ -5582,10 +5721,13 @@ async function handleChat(req, res) {
             selection.pool.markModelCooldown(account, resolved.requested, failure.normalized.resetAt);
           } else if (failure.status >= 500) {
             selection.pool.markAccountCooldown(account, NETWORK_COOLDOWN_MS);
+          } else if (failure.normalized.kind === "exhausted") {
+            selection.pool.markAccountCooldown(account, EXHAUSTED_COOLDOWN_MS);
           }
+          remindQuota(account, cfg);
           await markInvalidIfNeeded(account, failure.normalized);
           lastFailure = failure;
-          if (failure.status === 401 || failure.status === 403 || failure.status === 429 || failure.status >= 500) {
+          if (failure.status === 401 || failure.status === 403 || failure.status === 429 || failure.status >= 500 || failure.normalized.kind === "exhausted") {
             if (failure.status === 429 && index < selection.candidates.length - 1) {
               logHiddenRefusal(callInfo, failure);
             }
@@ -5810,10 +5952,13 @@ async function handleMessages(req, res) {
             selection.pool.markModelCooldown(account, resolved.requested, failure.normalized.resetAt);
           } else if (failure.status >= 500) {
             selection.pool.markAccountCooldown(account, NETWORK_COOLDOWN_MS);
+          } else if (failure.normalized.kind === "exhausted") {
+            selection.pool.markAccountCooldown(account, EXHAUSTED_COOLDOWN_MS);
           }
+          remindQuota(account, cfg);
           await markInvalidIfNeeded(account, failure.normalized);
           lastFailure = failure;
-          if (failure.status === 401 || failure.status === 403 || failure.status === 429 || failure.status >= 500) {
+          if (failure.status === 401 || failure.status === 403 || failure.status === 429 || failure.status >= 500 || failure.normalized.kind === "exhausted") {
             if (failure.status === 429 && index < selection.candidates.length - 1) {
               logHiddenRefusal(callInfo, failure);
             }
@@ -6275,7 +6420,7 @@ var account_view_exports = {};
 __export(account_view_exports, {
   publicAccountView: () => publicAccountView
 });
-function publicAccountView(account, checkinRecord) {
+function publicAccountView(account, checkinRecord, collapsed) {
   return {
     id: account.credentialRef,
     uidSuffix: String(account.uid).slice(-4),
@@ -6293,6 +6438,7 @@ function publicAccountView(account, checkinRecord) {
     order: account.order,
     hasRefresh: !!account.refresh,
     hasKey: !!account.key,
+    ...collapsed !== void 0 ? { collapsed } : {},
     ...checkinRecord ? { checkin: checkinRecord } : {}
   };
 }
@@ -6845,7 +6991,9 @@ async function findAccountById(id) {
 async function publicAccounts() {
   const list3 = await listAccounts();
   const saved = readState();
-  return list3.map((account) => publicAccountView(account, saved.checkin[tokenAccountKey(account)]));
+  return list3.map(
+    (account) => publicAccountView(account, saved.checkin[tokenAccountKey(account)], saved.collapsed[account.credentialRef])
+  );
 }
 async function importCredentialTexts(texts, regionId, options = {}) {
   const cleaned = texts.map((text) => String(text ?? "").trim()).filter(Boolean);

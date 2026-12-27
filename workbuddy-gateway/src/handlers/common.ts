@@ -70,7 +70,9 @@ export async function findAccountById(id: unknown): Promise<accounts.Account | n
 export async function publicAccounts(): Promise<PublicAccount[]> {
   const list = await accounts.listAccounts();
   const saved = state.readState();
-  return list.map((account) => publicAccountView(account, saved.checkin[tokens.tokenAccountKey(account)]));
+  return list.map((account) =>
+    publicAccountView(account, saved.checkin[tokens.tokenAccountKey(account)], saved.collapsed[account.credentialRef])
+  );
 }
 
 export interface ImportOutcome {

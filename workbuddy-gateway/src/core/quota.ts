@@ -65,6 +65,7 @@ export interface QuotaOptions {
   rows?: FreeWindowRow[];
   tokenDeps?: tokens.TokenDeps;
   log?: (level: 'info' | 'warn' | 'error', message: string) => void;
+  signal?: AbortSignal;
 }
 
 function isUsageCacheEmpty(error: unknown): boolean {
@@ -216,7 +217,7 @@ export async function meterRequest(
   account: QuotaAccount,
   path: string,
   body: unknown = {},
-  options: { fetchImpl?: typeof fetch; now?: number } = {},
+  options: { fetchImpl?: typeof fetch; now?: number; signal?: AbortSignal } = {},
   headerOverrides: { userAgent?: string; includeLanguage?: boolean } = {}
 ): Promise<unknown> {
   const regionCfg = getRegion(region);
@@ -239,7 +240,7 @@ export async function meterRequest(
     method: 'POST',
     headers,
     body: JSON.stringify(body ?? {}),
-    signal: AbortSignal.timeout(20000)
+    signal: requestSignal(20000, options.signal)
   });
   const raw = await res.text().catch(() => '');
   let parsed = true;
@@ -275,6 +276,19 @@ export async function meterRequest(
     });
   }
   return env.data ?? null;
+}
+
+function requestSignal(timeoutMs: number, external?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!external) return timeout;
+  const controller = new AbortController();
+  const forward = (source: AbortSignal): void => {
+    if (source.aborted) controller.abort(source.reason);
+    else source.addEventListener('abort', () => controller.abort(source.reason), { once: true });
+  };
+  forward(timeout);
+  forward(external);
+  return controller.signal;
 }
 
 export function capacity(value: unknown): number {
@@ -634,7 +648,7 @@ export function enterpriseUsageOf(value: unknown): QuotaWindow | null {
 export async function packagesOf(
   region: RegionId,
   account: QuotaAccount,
-  options: { fetchImpl?: typeof fetch; now?: number } = {},
+  options: { fetchImpl?: typeof fetch; now?: number; signal?: AbortSignal } = {},
   now = options.now ?? Date.now()
 ): Promise<Record<string, unknown>[]> {
   const day = beijing(now).slice(0, 10);
@@ -675,9 +689,15 @@ interface PackagesCacheEntry {
   total: number;
   used: number;
   left: number;
+  expiringAt: number;
 }
 
 const packageCache = new Map<string, PackagesCacheEntry>();
+const lastBackgroundAttempt = new Map<string, number>();
+const backgroundInFlight = new Set<string>();
+let backgroundAbort: AbortController | null = null;
+const BACKGROUND_TTL_MS = 10 * 60_000;
+const BACKGROUND_MIN_GAP_MS = 5 * 60_000;
 
 export function invalidateQuotaCache(accountKey?: string): void {
   if (!accountKey) {
@@ -689,14 +709,82 @@ export function invalidateQuotaCache(accountKey?: string): void {
 
 export function resetQuotaCache(): void {
   packageCache.clear();
+  cancelBackgroundRefresh();
+}
+
+export function cancelBackgroundRefresh(): void {
+  if (backgroundAbort) {
+    backgroundAbort.abort();
+    backgroundAbort = null;
+  }
+  backgroundInFlight.clear();
+  lastBackgroundAttempt.clear();
+}
+
+export function forgetQuotaAccount(accountKey: string): void {
+  packageCache.delete(accountKey);
+  lastBackgroundAttempt.delete(accountKey);
 }
 
 export function cachedCreditRemaining(accountKey: string): number | null {
   const entry = packageCache.get(accountKey);
   if (!entry) return null;
-  if (entry.total > 0) return Math.max(0, entry.total - entry.used);
-  if (entry.left > 0) return entry.left;
-  return null;
+  const remaining = entry.total > 0 ? Math.max(0, entry.total - entry.used) : entry.left > 0 ? entry.left : 0;
+  return remaining > 0 ? remaining : null;
+}
+
+export function cachedCreditExpiry(accountKey: string): number | null {
+  const entry = packageCache.get(accountKey);
+  return entry && entry.expiringAt > 0 ? entry.expiringAt : null;
+}
+
+export function refreshQuotaIfStale(
+  account: QuotaAccount,
+  tokenDeps: tokens.TokenDeps,
+  options: { now?: number; ttlMs?: number; minGapMs?: number } = {}
+): void {
+  if (account.kind === 'api_key') return;
+  const now = options.now ?? Date.now();
+  const key = tokens.tokenAccountKey({
+    region: account.region,
+    uid: account.uid,
+    ...(account.enterpriseId ? { enterpriseId: account.enterpriseId } : {})
+  });
+  if (backgroundInFlight.has(key)) return;
+  const entry = packageCache.get(key);
+  const ttl = options.ttlMs ?? BACKGROUND_TTL_MS;
+  const stale = !entry || now - entry.at >= ttl || (entry.expiringAt > 0 && entry.expiringAt <= now);
+  if (!stale) return;
+  const last = lastBackgroundAttempt.get(key) ?? 0;
+  if (last && now - last < (options.minGapMs ?? BACKGROUND_MIN_GAP_MS)) return;
+  lastBackgroundAttempt.set(key, now);
+  backgroundInFlight.add(key);
+  if (!backgroundAbort) backgroundAbort = new AbortController();
+  const signal = backgroundAbort.signal;
+  void fetchQuota(account, {
+    now,
+    refresh: true,
+    tokenDeps,
+    signal,
+    ...(tokenDeps.fetchImpl ? { fetchImpl: tokenDeps.fetchImpl } : {})
+  })
+    .catch(() => {})
+    .finally(() => {
+      backgroundInFlight.delete(key);
+    });
+}
+
+function expiringAtOf(
+  sum: Record<string, unknown>,
+  packages: Record<string, unknown>[],
+  region: RegionId,
+  now: number
+): number {
+  let at = 0;
+  for (const item of lapsing(sum, packages, () => true, region)) {
+    if (item.end > now && (!at || item.end < at)) at = item.end;
+  }
+  return at;
 }
 
 function tokenAccountOf(account: QuotaAccount): tokens.TokenAccount {
@@ -751,6 +839,9 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
   let current = tokenAccountOf(account);
   let active = account;
   const fail = (error: unknown): QuotaResult => {
+    if (options.signal?.aborted) {
+      return { plan: '', windows: [], fetchedAt: now, signIn: 'kept', error: '已取消' };
+    }
     invalidateQuotaCache(key);
     if (isUsageCacheEmpty(error)) {
       return {
@@ -783,6 +874,7 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
   let sum: unknown;
   try {
     sum = await meterRequest(account.region, active, '/billing/meter/get-user-resource-summary', {}, options);
+    if (options.signal?.aborted) return fail(new Error('已取消'));
   } catch (error) {
     if (error instanceof MeterError && error.status === 401) {
       try {
@@ -838,6 +930,11 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
         used: kinds.plan.used + kinds.extra.used,
         left: kinds.left
       };
+      // summary 没个人积分（企业账号等）时，用 Credits 窗口的额度兑底，供额度优先排序
+      if (stateNow.total <= 0 && stateNow.left <= 0 && (credits.limit ?? 0) > 0) {
+        stateNow.total = credits.limit ?? 0;
+        stateNow.used = credits.amount ?? 0;
+      }
       const cached = packageCache.get(key);
       const day = beijingDay(now);
       let due = options.refresh === true;
@@ -852,11 +949,13 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
       } else {
         try {
           packages = await packagesOf(account.region, active, options, now);
+          if (options.signal?.aborted) return fail(new Error('已取消'));
           packageCache.set(key, {
             at: now,
             day,
             packages,
             next: changeOf(packages, now),
+            expiringAt: expiringAtOf(sumRecord, packages, account.region, now),
             ...stateNow
           });
         } catch (error) {
@@ -873,6 +972,8 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
       packages = null;
     }
     if (packages) {
+      const cachedEntry = packageCache.get(key);
+      if (cachedEntry) cachedEntry.expiringAt = expiringAtOf(sumRecord, packages, account.region, now);
       packageSummaries = summarizePackages(packages);
       const cycle = cycleOf(sumRecord, packages, now);
       if (cycle) Object.assign(credits, cycle);

@@ -20,10 +20,11 @@ export interface PublicAccount {
   order: number;
   hasRefresh: boolean;
   hasKey: boolean;
+  collapsed?: boolean;
   checkin?: CheckinRecord;
 }
 
-export function publicAccountView(account: Account, checkinRecord?: CheckinRecord): PublicAccount {
+export function publicAccountView(account: Account, checkinRecord?: CheckinRecord, collapsed?: boolean): PublicAccount {
   return {
     id: account.credentialRef,
     uidSuffix: String(account.uid).slice(-4),
@@ -41,6 +42,7 @@ export function publicAccountView(account: Account, checkinRecord?: CheckinRecor
     order: account.order,
     hasRefresh: !!account.refresh,
     hasKey: !!account.key,
+    ...(collapsed !== undefined ? { collapsed } : {}),
     ...(checkinRecord ? { checkin: checkinRecord } : {})
   };
 }

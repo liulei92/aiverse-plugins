@@ -104,7 +104,7 @@ export const uiHandlers: Record<string, PluginHandler> = {
     if (args.lan !== undefined) next.lan = args.lan === true;
     if (args.strategy !== undefined) {
       const strategy = String(args.strategy);
-      if (strategy !== 'order' && strategy !== 'roundrobin' && strategy !== 'credit') {
+      if (strategy !== 'order' && strategy !== 'roundrobin' && strategy !== 'credit' && strategy !== 'expiry') {
         throw new Error(`未知调度策略：${strategy}`);
       }
       next.strategy = strategy;
@@ -229,12 +229,21 @@ export const uiHandlers: Record<string, PluginHandler> = {
     return { ok: true, enabled };
   },
 
+  'ui.set_collapsed': async (args) => {
+    const account = await findAccountById(args.id);
+    if (!account) throw new Error('账号不存在');
+    const collapsed = args.collapsed === true;
+    state.setCollapsed(account.credentialRef, collapsed);
+    return { ok: true, collapsed };
+  },
+
   'ui.remove_account': async (args) => {
     const account = await findAccountById(args.id);
     if (!account) throw new Error('账号不存在');
     const removed = await accounts.removeAccount(accountRef(account));
     if (removed) {
-      quota.invalidateQuotaCache(tokens.tokenAccountKey(account));
+      quota.forgetQuotaAccount(tokens.tokenAccountKey(account));
+      state.clearCollapsed(account.credentialRef);
       logLine('info', `已删除账号 ${account.name || account.uid.slice(-4)}`);
     }
     return { ok: true, removed };

@@ -240,6 +240,7 @@ interface AccountItem {
   order: number;
   hasRefresh: boolean;
   hasKey: boolean;
+  collapsed?: boolean;
   checkin?: { outcome: string; credit?: number; message?: string; day?: string; at?: number };
 }
 
@@ -388,6 +389,7 @@ async function loadAccounts(): Promise<void> {
   try {
     const res = await invoke<{ accounts: AccountItem[] }>('ui.accounts');
     accounts.value = res.accounts || [];
+    collapsedIds.value = {};
     gatewayStatus.value.accounts = accounts.value.length;
     gatewayStatus.value.enabled = accounts.value.filter((item) => item.enabled).length;
   } catch (e) {
@@ -456,12 +458,21 @@ function quotaOf(account: AccountItem): QuotaResult | undefined {
 function isCollapsed(account: AccountItem): boolean {
   const manual = collapsedIds.value[account.id];
   if (manual !== undefined) return manual;
+  if (typeof account.collapsed === 'boolean') return account.collapsed;
   return account.enabled === false;
 }
 
-function toggleCollapse(account: AccountItem): void {
+async function toggleCollapse(account: AccountItem): Promise<void> {
   const next = !isCollapsed(account);
   collapsedIds.value = { ...collapsedIds.value, [account.id]: next };
+  account.collapsed = next;
+  try {
+    await invoke('ui.set_collapsed', { id: account.id, collapsed: next });
+  } catch (e) {
+    collapsedIds.value = { ...collapsedIds.value, [account.id]: !next };
+    account.collapsed = !next;
+    await toast(`保存折叠状态失败：${msg(e)}`);
+  }
 }
 
 function openAdd(): void {

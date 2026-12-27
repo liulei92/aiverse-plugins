@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const PLUGIN_ID = 'liulei92.workbuddy-gateway';
-export type StrategyId = 'order' | 'roundrobin' | 'credit';
+export type StrategyId = 'order' | 'roundrobin' | 'credit' | 'expiry';
 
 export interface PluginConfig {
   port: number;
@@ -71,10 +71,18 @@ export function readConfig(): PluginConfig {
     const parsed: unknown = JSON.parse(raw);
     const values = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
     const merged = { ...DEFAULT_CONFIG, ...(values as Partial<PluginConfig>) };
-    return { ...merged, disabledModels: normalizeDisabledModels(merged.disabledModels) };
+    return {
+      ...merged,
+      strategy: normalizeStrategy(merged.strategy),
+      disabledModels: normalizeDisabledModels(merged.disabledModels)
+    };
   } catch {
     return { ...DEFAULT_CONFIG, disabledModels: [] };
   }
+}
+
+function normalizeStrategy(value: unknown): StrategyId {
+  return value === 'roundrobin' || value === 'credit' || value === 'expiry' ? value : 'order';
 }
 
 export function writeConfig(config: PluginConfig): void {

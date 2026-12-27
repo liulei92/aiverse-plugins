@@ -3856,6 +3856,326 @@ test('导入：去重（同批重复只刷新一次、刷新后同身份合并�
   assert.equal(merged[0].account.uid, 'u-9');
 });
 
+test('账号卡片折叠状态：state 持久化、公共视图合并与清理', async () => {
+  resetTokenEnv('collapsed-state');
+  store.attachMemory();
+  const saved = await accounts.saveAccount({
+    name: 'Fold',
+    uid: 'u-fold',
+    nickname: 'Fold',
+    region: 'cn',
+    domain: 'www.codebuddy.cn',
+    enterpriseId: '',
+    enterpriseName: '',
+    kind: 'oauth',
+    access: 'fold-access',
+    refresh: 'fold-refresh',
+    expiresAt: 0,
+    refreshExpiresAt: 0,
+    tokenType: 'Bearer',
+    lastLoginAt: 1000
+  });
+  let view = (await common.publicAccounts()).find((item) => item.id === saved.credentialRef);
+  assert.equal(view.collapsed, undefined);
+
+  state.setCollapsed(saved.credentialRef, true);
+  view = (await common.publicAccounts()).find((item) => item.id === saved.credentialRef);
+  assert.equal(view.collapsed, true);
+  const onDisk = JSON.parse(readFileSync(path.join(process.env.AICODE_DATA_DIR, 'state.json'), 'utf8'));
+  assert.equal(onDisk.collapsed[saved.credentialRef], true);
+
+  state.setCollapsed(saved.credentialRef, false);
+  view = (await common.publicAccounts()).find((item) => item.id === saved.credentialRef);
+  assert.equal(view.collapsed, false);
+
+  state.clearCollapsed(saved.credentialRef);
+  view = (await common.publicAccounts()).find((item) => item.id === saved.credentialRef);
+  assert.equal(view.collapsed, undefined);
+
+  writeFileSync(
+    path.join(process.env.AICODE_DATA_DIR, 'state.json'),
+    JSON.stringify({ version: 1, collapsed: { [saved.credentialRef]: 'yes', other: true } }),
+    'utf8'
+  );
+  assert.deepEqual(state.readState().collapsed, { other: true });
+});
+
+test('pool：临期优先策略按最早到期排序（未知排后、平局按顺序）', () => {
+  const accounts = [
+    { uid: 'u-a', region: 'cn', order: 1 },
+    { uid: 'u-b', region: 'cn', order: 2 },
+    { uid: 'u-c', region: 'cn', order: 3 },
+    { uid: 'u-d', region: 'cn', order: 4 }
+  ];
+  const expiries = { 'u-a': 5000, 'u-b': 3000, 'u-c': null, 'u-d': 3000 };
+  const expiryPool = new pool.AccountPool(accounts, {
+    strategy: 'expiry',
+    maxAccountsPerRequest: 4,
+    expiry: (account) => expiries[account.uid] ?? null
+  });
+  assert.deepEqual(
+    expiryPool.candidates({ region: 'cn', model: 'm' }).map((item) => item.uid),
+    ['u-b', 'u-d', 'u-a', 'u-c']
+  );
+});
+
+test('quota：临期到期缓存、企业兑底与剩余归零', async () => {
+  resetM5Env('quota-expiry-cache');
+  const now = Date.parse('2026-12-26T04:00:00Z');
+  let summaryData = {
+    code: 0,
+    data: {
+      IsPaidUser: true,
+      SubscriptionPackageCode: 'TCACA_code_002_AkiJS3ZHF5',
+      CreditGroups: [
+        { Kind: 'plan_base', CycleTotalCapacity: '1000', CycleUsedCapacity: '250' },
+        { Kind: 'addon', CycleTotalCapacity: '100', CycleUsedCapacity: '10' }
+      ],
+      Packages: [
+        { PackageCode: 'TCACA_code_002_AkiJS3ZHF5', CycleTotalCapacity: '1000', CycleUsedCapacity: '250' },
+        { PackageCode: 'TCACA_code_009_0XmEQc2xOf', CycleTotalCapacity: '100', CycleUsedCapacity: '10' }
+      ]
+    }
+  };
+  const paidAccounts = [
+    {
+      PackageCode: 'TCACA_code_002_AkiJS3ZHF5',
+      CycleCapacityRemainPrecise: '750',
+      CycleEndTime: '2026-12-31 23:59:59',
+      CapacityType: '1',
+      Status: 0
+    },
+    { PackageCode: 'TCACA_code_009_0XmEQc2xOf', CycleCapacityRemainPrecise: '90', DeductionEndTime: now + 2 * 3600_000, Status: 0 },
+    { PackageCode: 'TCACA_code_009_0XmEQc2xOf', CycleCapacityRemainPrecise: '0', DeductionEndTime: now + 30 * 60_000, Status: 0 }
+  ];
+  const freeAccounts = [
+    {
+      PackageCode: 'TCACA_code_001_PqouKr6QWV',
+      CapacityType: '4',
+      CycleCapacityRemainPrecise: '500',
+      DeductionEndTime: now + 600_000,
+      SlicePeriodUsageDetails: [{ SlicePeriodCapacitySizePrecise: '500', SlicePeriodCapacityRemainPrecise: '500' }]
+    }
+  ];
+  const fetchImpl = async (url) => {
+    const u = new URL(String(url));
+    if (u.pathname === '/billing/meter/get-user-resource-summary') return jsonResponse(summaryData);
+    if (u.pathname === '/billing/meter/get-user-resource-paid-packages') {
+      return jsonResponse({ code: 0, data: { Accounts: paidAccounts, TotalCount: paidAccounts.length } });
+    }
+    if (u.pathname === '/billing/meter/get-user-resource-free-packages') {
+      return jsonResponse({ code: 0, data: { Accounts: freeAccounts, TotalCount: freeAccounts.length } });
+    }
+    return jsonResponse({ code: 0, data: {} });
+  };
+  const account = { region: 'cn', uid: 'u-x', domain: '', kind: 'oauth', access: 'access-x', refresh: 'refresh-x', expiresAt: now + 3600_000 };
+  await quota.fetchQuota(account, { fetchImpl, now });
+  const key = tokens.tokenAccountKey(account);
+  assert.equal(quota.cachedCreditExpiry(key), now + 2 * 3600_000);
+  assert.equal(quota.cachedCreditRemaining(key), 840);
+  assert.equal(quota.cachedCreditExpiry('missing-key'), null);
+
+  summaryData = {
+    code: 0,
+    data: {
+      ...summaryData.data,
+      CreditGroups: [
+        { Kind: 'plan_base', CycleTotalCapacity: '1000', CycleUsedCapacity: '1000' },
+        { Kind: 'addon', CycleTotalCapacity: '100', CycleUsedCapacity: '100' }
+      ]
+    }
+  };
+  await quota.fetchQuota(account, { fetchImpl, now: now + 1000, refresh: true });
+  assert.equal(quota.cachedCreditRemaining(key), null);
+
+  const ent = { region: 'cn', uid: 'u-ent', enterpriseId: 'ent-1', domain: '', kind: 'oauth', access: 'access-e', refresh: 'r-e', expiresAt: now + 3600_000 };
+  const entFetch = async (url) => {
+    const u = new URL(String(url));
+    if (u.pathname === '/billing/meter/get-user-resource-summary') return jsonResponse({ code: 0, data: { Packages: [] } });
+    if (u.pathname === '/billing/meter/get-enterprise-user-usage') {
+      return jsonResponse({
+        code: 0,
+        data: { limitNum: '500', credit: '100', cycleStartTime: '2026-12-01 00:00:00', cycleResetTime: '2027-01-01 00:00:00' }
+      });
+    }
+    return jsonResponse({ code: 0, data: {} });
+  };
+  await quota.fetchQuota(ent, { fetchImpl: entFetch, now });
+  assert.equal(quota.cachedCreditRemaining(tokens.tokenAccountKey(ent)), 400);
+});
+
+test('quota：按需刷新节流、单飞与取消', async () => {
+  resetM5Env('quota-throttle');
+  const now = 1700000000000;
+  let calls = 0;
+  const fetchImpl = async (url) => {
+    calls++;
+    const u = new URL(String(url));
+    if (u.pathname === '/billing/meter/get-user-resource-summary') return jsonResponse({ code: 0, data: { Packages: [] } });
+    return jsonResponse({ code: 0, data: {} });
+  };
+  const account = { region: 'cn', uid: 'u-t', domain: '', kind: 'oauth', access: 'a-t', refresh: 'r-t', expiresAt: now + 3600_000 };
+  const deps = { fetchImpl, now: () => now };
+  quota.resetQuotaCache();
+
+  quota.refreshQuotaIfStale(account, deps, { now });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(calls >= 1);
+  const firstCalls = calls;
+
+  quota.refreshQuotaIfStale(account, deps, { now: now + 60_000 });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(calls, firstCalls);
+
+  quota.refreshQuotaIfStale(account, deps, { now: now + 11 * 60_000 });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(calls > firstCalls);
+
+  quota.resetQuotaCache();
+  calls = 0;
+  let releaseHold;
+  const hold = new Promise((resolve) => {
+    releaseHold = resolve;
+  });
+  let holdCalls = 0;
+  let seenSignal = null;
+  const holdFetch = async (url, init) => {
+    holdCalls++;
+    seenSignal = init?.signal ?? null;
+    await hold;
+    const u = new URL(String(url));
+    if (u.pathname === '/billing/meter/get-user-resource-summary') return jsonResponse({ code: 0, data: { Packages: [] } });
+    return jsonResponse({ code: 0, data: {} });
+  };
+  const holdDeps = { fetchImpl: holdFetch, now: () => now };
+  quota.refreshQuotaIfStale(account, holdDeps, { now });
+  quota.refreshQuotaIfStale(account, holdDeps, { now });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(holdCalls, 1);
+  assert.ok(seenSignal);
+  assert.equal(seenSignal.aborted, false);
+  quota.cancelBackgroundRefresh();
+  assert.equal(seenSignal.aborted, true);
+  releaseHold();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+});
+
+test('gateway：14018 额度耗尽换号并冷却账号', async () => {
+  await resetGatewayEnv('gateway-exhausted');
+  await saveGatewayAccount({ uid: 'u-a', name: 'A', access: 'access-a', refresh: 'refresh-a' });
+  await saveGatewayAccount({ uid: 'u-b', name: 'B', access: 'access-b', refresh: 'refresh-b' });
+  const attempts = [];
+  const success = () =>
+    sseResponse([
+      'data: {"id":"c1","object":"chat.completion.chunk","model":"x","choices":[{"index":0,"delta":{"content":"ok"}}]}\n\n',
+      'data: {"id":"c1","object":"chat.completion.chunk","model":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n',
+      'data: [DONE]\n\n'
+    ]);
+  const fetchImpl = async (url, init) => {
+    const auth = new Headers(init?.headers).get('authorization') || '';
+    attempts.push(auth);
+    if (auth === 'Bearer access-a') {
+      return jsonResponse({ code: 14018, msg: 'Credits exhausted' }, 429);
+    }
+    return success();
+  };
+  const started = await gateway.start(0, '127.0.0.1', { fetchImpl, log: () => {} });
+  try {
+    const base = `http://127.0.0.1:${started.port}`;
+    let requestSeq = 0;
+    const chat = () =>
+      httpJson(`${base}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: 'glm-5.3',
+          user: `req-${++requestSeq}`,
+          messages: [{ role: 'user', content: 'hi' }]
+        })
+      });
+    const first = await chat();
+    assert.equal(first.status, 200);
+    assert.deepEqual(attempts, ['Bearer access-a', 'Bearer access-b']);
+    attempts.length = 0;
+    const second = await chat();
+    assert.equal(second.status, 200);
+    assert.deepEqual(attempts, ['Bearer access-b']);
+  } finally {
+    await gateway.stop();
+  }
+});
+
+test('gateway：临期优先按缓存的到期时间选号', async () => {
+  await resetGatewayEnv('gateway-expiry-order', { strategy: 'expiry' });
+  await saveGatewayAccount({ uid: 'u-a', name: 'A', access: 'access-a', refresh: 'refresh-a' });
+  await saveGatewayAccount({ uid: 'u-b', name: 'B', access: 'access-b', refresh: 'refresh-b' });
+  const now = Date.now();
+  const billingFetch = async (url, init) => {
+    const auth = new Headers(init?.headers).get('authorization') || '';
+    const u = new URL(String(url));
+    const end = auth.includes('access-b') ? now + 3600_000 : now + 6 * 3600_000;
+    if (u.pathname === '/billing/meter/get-user-resource-summary') {
+      return jsonResponse({
+        code: 0,
+        data: {
+          IsPaidUser: true,
+          SubscriptionPackageCode: 'TCACA_code_002_AkiJS3ZHF5',
+          CreditGroups: [{ Kind: 'plan_base', CycleTotalCapacity: '1000', CycleUsedCapacity: '100' }],
+          Packages: [{ PackageCode: 'TCACA_code_002_AkiJS3ZHF5', CycleTotalCapacity: '1000', CycleUsedCapacity: '100' }]
+        }
+      });
+    }
+    if (u.pathname === '/billing/meter/get-user-resource-paid-packages') {
+      return jsonResponse({
+        code: 0,
+        data: {
+          Accounts: [
+            {
+              PackageCode: 'TCACA_code_002_AkiJS3ZHF5',
+              CycleCapacityRemainPrecise: '900',
+              DeductionEndTime: end,
+              CapacityType: '1',
+              Status: 0
+            }
+          ],
+          TotalCount: 1
+        }
+      });
+    }
+    if (u.pathname === '/billing/meter/get-user-resource-free-packages') {
+      return jsonResponse({ code: 0, data: { Accounts: [], TotalCount: 0 } });
+    }
+    return jsonResponse({ code: 0, data: {} });
+  };
+  for (const account of await accounts.listAccounts()) {
+    await quota.fetchQuota(account, { fetchImpl: billingFetch, now });
+  }
+  assert.ok(quota.cachedCreditExpiry(tokens.tokenAccountKey({ region: 'cn', uid: 'u-b', enterpriseId: '' })) < quota.cachedCreditExpiry(tokens.tokenAccountKey({ region: 'cn', uid: 'u-a', enterpriseId: '' })));
+  const attempts = [];
+  const fetchImpl = async (url, init) => {
+    const auth = new Headers(init?.headers).get('authorization') || '';
+    attempts.push(auth);
+    return sseResponse([
+      'data: {"id":"c1","object":"chat.completion.chunk","model":"x","choices":[{"index":0,"delta":{"content":"ok"}}]}\n\n',
+      'data: {"id":"c1","object":"chat.completion.chunk","model":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n',
+      'data: [DONE]\n\n'
+    ]);
+  };
+  const started = await gateway.start(0, '127.0.0.1', { fetchImpl, log: () => {} });
+  try {
+    const base = `http://127.0.0.1:${started.port}`;
+    const res = await httpJson(`${base}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'glm-5.3', messages: [{ role: 'user', content: 'hi' }] })
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(attempts, ['Bearer access-b']);
+  } finally {
+    await gateway.stop();
+  }
+});
+
 let passed = 0;
 let failed = 0;
 try {

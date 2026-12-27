@@ -53,6 +53,7 @@ const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const FIRST_BYTE_TIMEOUT_MS = 300 * 1000;
 const NON_STREAM_TOTAL_TIMEOUT_MS = 600 * 1000;
 const NETWORK_COOLDOWN_MS = 60 * 1000;
+const EXHAUSTED_COOLDOWN_MS = 5 * 60 * 1000;
 const AUTH_ERROR_MESSAGE = '访问密钥不匹配：请在插件页复制「访问密钥」填进宿主提供商，或在设置里关闭访问校验';
 
 let server: http.Server | null = null;
@@ -184,6 +185,7 @@ export async function start(
 }
 
 export async function stop(): Promise<{ stopped: boolean }> {
+  quota.cancelBackgroundRefresh();
   const current = server;
   if (!current) return { stopped: false };
   server = null;
@@ -425,6 +427,12 @@ function getPool(accountsList: accounts.Account[], cfg: PluginConfig): AccountPo
         quota.cachedCreditRemaining(
           tokens.tokenAccountKey(account as { region: accounts.Account['region']; uid: string; enterpriseId?: string })
         ),
+      expiry: (account) => {
+        const at = quota.cachedCreditExpiry(
+          tokens.tokenAccountKey(account as { region: accounts.Account['region']; uid: string; enterpriseId?: string })
+        );
+        return at && at > nowMs() ? at : null;
+      },
       isUsable: (account) => !tokens.isAccountInvalid(account as tokens.TokenAccount)
     });
     poolSignature = signature;
@@ -438,6 +446,12 @@ function persistSticky(pool: AccountPool): void {
   const state = readState();
   state.sticky = pool.stickySnapshot();
   writeState(state);
+}
+
+function remindQuota(account: accounts.Account, cfg: PluginConfig): void {
+  const strategy = cfg.strategy || 'order';
+  if (strategy !== 'credit' && strategy !== 'expiry') return;
+  quota.refreshQuotaIfStale(account, tokenDeps(), { now: nowMs() });
 }
 
 async function selectCandidates(
@@ -476,6 +490,7 @@ async function selectCandidates(
   };
   const candidates = pool.candidates(request) as accounts.Account[];
   if (sticky && conversationId) persistSticky(pool);
+  for (const account of candidates) remindQuota(account, cfg);
   const nextAvailableAt = pool.nextAvailableAt(request) ?? refusalNext;
   return { pool, candidates, nextAvailableAt };
 }
@@ -1196,14 +1211,18 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
             selection.pool.markModelCooldown(account, resolved.requested, failure.normalized.resetAt);
           } else if (failure.status >= 500) {
             selection.pool.markAccountCooldown(account, NETWORK_COOLDOWN_MS);
+          } else if (failure.normalized.kind === 'exhausted') {
+            selection.pool.markAccountCooldown(account, EXHAUSTED_COOLDOWN_MS);
           }
+          remindQuota(account, cfg);
           await markInvalidIfNeeded(account, failure.normalized);
           lastFailure = failure;
           if (
             failure.status === 401 ||
             failure.status === 403 ||
             failure.status === 429 ||
-            failure.status >= 500
+            failure.status >= 500 ||
+            failure.normalized.kind === 'exhausted'
           ) {
             if (failure.status === 429 && index < selection.candidates.length - 1) {
               logHiddenRefusal(callInfo, failure);
@@ -1433,14 +1452,18 @@ async function handleMessages(req: http.IncomingMessage, res: http.ServerRespons
             selection.pool.markModelCooldown(account, resolved.requested, failure.normalized.resetAt);
           } else if (failure.status >= 500) {
             selection.pool.markAccountCooldown(account, NETWORK_COOLDOWN_MS);
+          } else if (failure.normalized.kind === 'exhausted') {
+            selection.pool.markAccountCooldown(account, EXHAUSTED_COOLDOWN_MS);
           }
+          remindQuota(account, cfg);
           await markInvalidIfNeeded(account, failure.normalized);
           lastFailure = failure;
           if (
             failure.status === 401 ||
             failure.status === 403 ||
             failure.status === 429 ||
-            failure.status >= 500
+            failure.status >= 500 ||
+            failure.normalized.kind === 'exhausted'
           ) {
             if (failure.status === 429 && index < selection.candidates.length - 1) {
               logHiddenRefusal(callInfo, failure);

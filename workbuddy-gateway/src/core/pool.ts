@@ -29,6 +29,7 @@ export interface PoolOptions {
   sticky?: Record<string, string>;
   strategy?: string;
   priority?: (account: PoolAccount) => number | null;
+  expiry?: (account: PoolAccount) => number | null;
 }
 
 const DEFAULT_NETWORK_COOLDOWN_MS = 60 * 1000;
@@ -56,8 +57,9 @@ export class AccountPool {
   private readonly modelCooldownMs: number;
   private readonly maxAccountsPerRequest: number;
   private readonly isUsable: ((account: PoolAccount) => boolean) | null;
-  private readonly strategy: 'order' | 'roundrobin' | 'credit';
+  private readonly strategy: 'order' | 'roundrobin' | 'credit' | 'expiry';
   private readonly priority: ((account: PoolAccount) => number | null) | null;
+  private readonly expiry: ((account: PoolAccount) => number | null) | null;
   private readonly roundRobinCursor = new Map<string, number>();
 
   constructor(accounts: PoolAccount[], options: PoolOptions = {}) {
@@ -69,8 +71,11 @@ export class AccountPool {
     this.maxAccountsPerRequest = options.maxAccountsPerRequest ?? DEFAULT_MAX_ACCOUNTS;
     this.isUsable = options.isUsable ?? null;
     this.strategy =
-      options.strategy === 'roundrobin' || options.strategy === 'credit' ? options.strategy : 'order';
+      options.strategy === 'roundrobin' || options.strategy === 'credit' || options.strategy === 'expiry'
+        ? options.strategy
+        : 'order';
     this.priority = options.priority ?? null;
+    this.expiry = options.expiry ?? null;
     if (options.sticky) {
       for (const [key, value] of Object.entries(options.sticky)) this.sticky.set(key, value);
     }
@@ -128,6 +133,15 @@ export class AccountPool {
         const av = typeof a.score === 'number' && Number.isFinite(a.score) ? a.score : -Infinity;
         const bv = typeof b.score === 'number' && Number.isFinite(b.score) ? b.score : -Infinity;
         if (av !== bv) return bv - av;
+        return (a.account.order ?? 0) - (b.account.order ?? 0);
+      });
+      eligible = scored.map((item) => item.account);
+    } else if (this.strategy === 'expiry' && this.expiry) {
+      const scored = eligible.map((account) => ({ account, at: this.expiry!(account) }));
+      scored.sort((a, b) => {
+        const av = typeof a.at === 'number' && Number.isFinite(a.at) && a.at > 0 ? a.at : Infinity;
+        const bv = typeof b.at === 'number' && Number.isFinite(b.at) && b.at > 0 ? b.at : Infinity;
+        if (av !== bv) return av - bv;
         return (a.account.order ?? 0) - (b.account.order ?? 0);
       });
       eligible = scored.map((item) => item.account);
