@@ -2,6 +2,7 @@ import * as tokens from './tokens';
 import { getRegion, type RegionId } from './regions';
 import { domainOf, endpointOf, enterpriseHeaders } from './workbuddy';
 import { freeWindowsFor, type FreeWindowCard, type FreeWindowRow } from './free-window';
+import * as catalog from './catalog';
 
 export interface QuotaAccount {
   region: RegionId;
@@ -1021,7 +1022,8 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
     accountKey: key,
     now,
     rows: options.rows,
-    cnFlashEstimate: options.cnFlashEstimate === true
+    cnFlashEstimate: options.cnFlashEstimate === true,
+    models: catalog.cachedLiveModels(account.region, account, now)
   });
   for (const card of freeCards) windows.push(card as QuotaWindow);
 

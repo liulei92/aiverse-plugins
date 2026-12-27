@@ -422,8 +422,42 @@ interface CacheEntry {
 
 const cache = new Map<string, CacheEntry>();
 
+const OFFLINE_FOR = 7 * 24 * 3600_000;
+const offlineModels = new Map<string, number>();
+
+export function markModelOffline(region: RegionId, model: string, now = Date.now()): void {
+  const id = String(model ?? '').trim();
+  if (!id) return;
+  offlineModels.set(`${region}|${id}`, now);
+}
+
+export function clearModelOffline(region: RegionId, model: string): void {
+  const id = String(model ?? '').trim();
+  if (!id) return;
+  offlineModels.delete(`${region}|${id}`);
+  if (id.endsWith('-sg')) offlineModels.delete(`${region}|${id.slice(0, -3)}`);
+}
+
+export function isModelOffline(region: RegionId, model: string, now = Date.now()): boolean {
+  const key = `${region}|${model}`;
+  const at = offlineModels.get(key);
+  if (at === undefined) return false;
+  if (now - at >= OFFLINE_FOR) {
+    offlineModels.delete(key);
+    return false;
+  }
+  return true;
+}
+
+export function cachedLiveModels(region: RegionId, account: CatalogAccount, now = Date.now()): CatalogModel[] | null {
+  const entry = cache.get(accountCacheKey(region, account));
+  if (!entry || entry.source !== 'live') return null;
+  return entry.models.filter((model) => !isModelOffline(region, model.id, now));
+}
+
 export function resetCatalogCache(): void {
   cache.clear();
+  offlineModels.clear();
 }
 
 function accountCacheKey(region: RegionId, account: CatalogAccount): string {
@@ -493,6 +527,7 @@ async function loadGroup(
 }
 
 export async function loadCatalog(options: CatalogLoadOptions = {}): Promise<CatalogLoadResult> {
+  const now = options.now ?? Date.now();
   const regions = options.regions ?? REGION_IDS;
   const accounts = (options.accounts ?? []).filter(
     (account) => account.enabled !== false && !(account.invalidAt && account.invalidAt > 0)
@@ -513,6 +548,7 @@ export async function loadCatalog(options: CatalogLoadOptions = {}): Promise<Cat
     for (const entry of entries) {
       if (entry.source === 'live') source = 'live';
       for (const model of entry.models) {
+        if (isModelOffline(region, model.id, now)) continue;
         const key = `${region}|${model.id}`;
         if (seen.has(key)) continue;
         seen.add(key);

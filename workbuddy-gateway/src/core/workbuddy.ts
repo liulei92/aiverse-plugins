@@ -314,6 +314,7 @@ export type WorkbuddyErrorKind =
   | 'refused'
   | 'restricted'
   | 'exhausted'
+  | 'offline'
   | 'bad_signature'
   | 'rate_limited'
   | 'unauthorized'
@@ -328,6 +329,7 @@ export interface NormalizedWorkbuddyError {
   message: string;
   resetAt?: number;
   requestId?: string;
+  offline?: { id: string; since: string; replacement: string };
   loginExpired: boolean;
   parsed: ParsedWorkbuddyError;
 }
@@ -346,19 +348,72 @@ const EXHAUSTED_TEXT = /credits exhausted|额度已用尽|["']code["']\s*:\s*["'
 const BAD_SIGNATURE_TEXT =
   /thinking_signature_invalid|invalid\s+`?signature`?\s+in\s+`?thinking|block is bound to a different conversation|["']internal_code["']\s*:\s*["']?11159/i;
 
+// 上游模型目录仍列出但已下线时返回 11166：model [x] is offline since <date> (replacement: <y>)
+const OFFLINE_CODE = 11166;
+const OFFLINE_TEXT =
+  /model \[([^\]\s]{1,200})\] is offline(?:\s+since\s+([^\s()]{1,40}))?(?:\s*\(replacement:\s*([^\s()]{1,200})\))?/i;
+
+export interface OfflineModelInfo {
+  id: string;
+  since: string;
+  replacement: string;
+  message: string;
+}
+
+export function offlineSaid(text: string, model = '', knownCodes: number[] = []): OfflineModelInfo | null {
+  const raw = String(text ?? '');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = null;
+  }
+  const record = isRecord(parsed) ? parsed : null;
+  const envelope = record && isRecord(record.error) ? record.error : record;
+  const codes = [
+    ...knownCodes,
+    ...[
+      envelope?.internal_code,
+      isRecord(envelope?.data) ? envelope.data.code : undefined,
+      envelope?.code,
+      record?.code,
+      isRecord(record?.data) ? record.data.code : undefined
+    ]
+      .filter((code) => code !== null && code !== undefined)
+      .map(Number)
+  ];
+  const candidates = [
+    envelope?.message,
+    envelope?.msg,
+    isRecord(envelope?.data) ? envelope.data.msg : undefined,
+    record?.msg,
+    isRecord(record?.data) ? record.data.msg : undefined,
+    record && typeof record.error === 'string' ? record.error : undefined
+  ];
+  const said = candidates.find((value): value is string => typeof value === 'string' && OFFLINE_TEXT.test(value));
+  const match = (said ?? raw).match(OFFLINE_TEXT);
+  if (!match && !codes.includes(OFFLINE_CODE)) return null;
+  const id = match?.[1] || String(model ?? '').trim();
+  if (!id) return null;
+  return { id, since: match?.[2] ?? '', replacement: match?.[3] ?? '', message: (said ?? match?.[0] ?? '').trim() };
+}
+
 export function classifyWorkbuddyError(
   status: number,
   bodyText: string,
-  headers?: HeadersInit
+  headers?: HeadersInit,
+  model = ''
 ): NormalizedWorkbuddyError {
   const text = String(bodyText ?? '');
   const parsed = parseWorkbuddyError(status, text);
   const codes = parsed.codes;
   const gone = /invalid_grant/i.test(text) || ((codes.includes(12153) || status === 401) && /revoked/i.test(text));
+  const offline = offlineSaid(text, model, codes);
   let kind: WorkbuddyErrorKind = 'other';
   let type = status >= 500 ? 'server_error' : 'invalid_request_error';
   let message = parsed.message;
   let resetAt: number | undefined;
+  let offlineInfo: NormalizedWorkbuddyError['offline'];
 
   if (gone) {
     kind = 'refresh_revoked';
@@ -385,6 +440,13 @@ export function classifyWorkbuddyError(
     kind = 'bad_signature';
     type = 'invalid_request_error';
     message = `${parsed.message} — ${BAD_SIGNATURE_HINT}`;
+  } else if (offline) {
+    kind = 'offline';
+    type = 'invalid_request_error';
+    offlineInfo = { id: offline.id, since: offline.since, replacement: offline.replacement };
+    const since = offline.since ? `（自 ${offline.since} 起）` : '';
+    const instead = offline.replacement ? `；建议改用 ${offline.replacement}` : '';
+    message = `${offline.message || `model [${offline.id}] is offline`} — 模型 ${offline.id} 已在 WorkBuddy 下线${since}，上游模型列表可能仍列出它${instead}`;
   } else if (status === 429) {
     kind = 'rate_limited';
     type = 'rate_limit_error';
@@ -407,6 +469,7 @@ export function classifyWorkbuddyError(
     message,
     ...(resetAt !== undefined ? { resetAt } : {}),
     ...(parsed.requestId ? { requestId: parsed.requestId } : {}),
+    ...(offlineInfo ? { offline: offlineInfo } : {}),
     loginExpired,
     parsed
   };

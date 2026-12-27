@@ -4176,6 +4176,185 @@ test('gateway：临期优先按缓存的到期时间选号', async () => {
   }
 });
 
+test('错误码归一：11166 模型下线解析与提示', () => {
+  const body = JSON.stringify({
+    code: 11166,
+    msg: 'model [gemini-4-hydrogen] is offline since 2026-12-03 (replacement: gemini-3.5-flash)'
+  });
+  const info = wb.classifyWorkbuddyError(400, body);
+  assert.equal(info.kind, 'offline');
+  assert.deepEqual(info.offline, { id: 'gemini-4-hydrogen', since: '2026-12-03', replacement: 'gemini-3.5-flash' });
+  assert.ok(info.message.includes('gemini-3.5-flash'));
+  assert.ok(info.message.includes('2026-12-03'));
+
+  const nested = JSON.stringify({ error: { data: { code: 11166, msg: 'model [old-model] is offline since 2026-11-01' } } });
+  const nestedInfo = wb.classifyWorkbuddyError(400, nested, undefined, 'req-model');
+  assert.equal(nestedInfo.kind, 'offline');
+  assert.equal(nestedInfo.offline.id, 'old-model');
+  assert.equal(nestedInfo.offline.replacement, '');
+
+  const codeOnly = JSON.stringify({ code: 11166, msg: 'offline' });
+  const codeInfo = wb.classifyWorkbuddyError(400, codeOnly, undefined, 'req-model');
+  assert.equal(codeInfo.kind, 'offline');
+  assert.equal(codeInfo.offline.id, 'req-model');
+
+  const prefixed = JSON.stringify({ error: '11166: quota' });
+  const prefixedInfo = wb.classifyWorkbuddyError(400, prefixed, undefined, 'req-model');
+  assert.equal(prefixedInfo.kind, 'offline');
+  assert.equal(prefixedInfo.offline.id, 'req-model');
+
+  const namingOnly = JSON.stringify({ error: { message: 'model [old-model] is offline' } });
+  const namingInfo = wb.classifyWorkbuddyError(400, namingOnly);
+  assert.equal(namingInfo.kind, 'offline');
+  assert.equal(namingInfo.offline.id, 'old-model');
+  assert.equal(namingInfo.offline.since, '');
+
+  assert.equal(wb.classifyWorkbuddyError(400, JSON.stringify({ code: 111660, msg: 'x' })).kind, 'other');
+  assert.equal(wb.classifyWorkbuddyError(400, JSON.stringify({ code: 140185, msg: 'slow down' })).kind, 'other');
+});
+
+test('catalog：11166 下线模型从目录隐藏，成功后恢复', async () => {
+  catalog.resetCatalogCache();
+  try {
+  const now = Date.parse('2026-12-27T04:00:00Z');
+  const fetchImpl = async () =>
+    jsonResponse({
+      code: 0,
+      data: {
+        agents: [{ name: 'cli', models: ['glm-5.3', 'gemini-4-hydrogen'] }],
+        models: [
+          { id: 'glm-5.3', name: 'GLM-5.3', maxInputTokens: 1000000 },
+          { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', maxInputTokens: 1000000 }
+        ]
+      }
+    });
+  const account = { region: 'global', uid: 'u-off', kind: 'oauth', access: 'a', refresh: 'r', expiresAt: now + 3600_000 };
+  const options = { accounts: [account], regions: ['global'], fetchImpl, now };
+  const before = await catalog.catalogModels(options);
+  assert.ok(before.some((item) => item.id === 'global:gemini-4-hydrogen'));
+  assert.ok(Array.isArray(catalog.cachedLiveModels('global', account, now)));
+
+  catalog.markModelOffline('global', 'gemini-4-hydrogen', now);
+  const hidden = await catalog.catalogModels(options);
+  assert.equal(hidden.some((item) => item.id === 'global:gemini-4-hydrogen'), false);
+  assert.ok(hidden.some((item) => item.id === 'global:glm-5.3'));
+  assert.equal(catalog.cachedLiveModels('global', account, now).some((item) => item.id === 'gemini-4-hydrogen'), false);
+
+  catalog.clearModelOffline('global', 'gemini-4-hydrogen');
+  const restored = await catalog.catalogModels(options);
+  assert.ok(restored.some((item) => item.id === 'global:gemini-4-hydrogen'));
+  } finally {
+    catalog.resetCatalogCache();
+  }
+});
+
+test('free-window：国际版窗口按实时目录是否仍免费显示', () => {
+  const now = Date.parse('2026-12-26T04:00:00Z');
+  const accountKey = 'global:u-g:';
+  const rows = [
+    { t: now - 60_000, kind: 'chat', model: 'global:deepseek-v4.1-flash', region: 'global', accountKey, status: 200, inputTokens: 1000 },
+    { t: now - 30_000, kind: 'chat', model: 'global:kimi-k3.2-flash', region: 'global', accountKey, status: 200, inputTokens: 2000 }
+  ];
+  const both = freeWindow.freeWindowsFor({ region: 'global', accountKey, now, rows });
+  assert.deepEqual(both.map((card) => card.models[0]).sort(), ['deepseek-v4.1-flash', 'kimi-k3.2-flash']);
+
+  const deepseekPaid = freeWindow.freeWindowsFor({
+    region: 'global',
+    accountKey,
+    now,
+    rows,
+    models: [
+      { id: 'deepseek-v4.1-flash', free: false },
+      { id: 'kimi-k3.2-flash', free: true }
+    ]
+  });
+  assert.deepEqual(deepseekPaid.map((card) => card.models[0]), ['kimi-k3.2-flash']);
+
+  const missing = freeWindow.freeWindowsFor({
+    region: 'global',
+    accountKey,
+    now,
+    rows,
+    models: [{ id: 'kimi-k3.2-flash', free: true }]
+  });
+  assert.deepEqual(missing.map((card) => card.models[0]), ['kimi-k3.2-flash']);
+
+  const aliasOnly = freeWindow.freeWindowsFor({
+    region: 'global',
+    accountKey,
+    now,
+    rows,
+    models: [{ id: 'deepseek-v4.1-flash-sg', free: true }]
+  });
+  assert.deepEqual(aliasOnly.map((card) => card.models[0]), ['deepseek-v4.1-flash']);
+
+  const emptyList = freeWindow.freeWindowsFor({ region: 'global', accountKey, now, rows, models: [] });
+  assert.deepEqual(emptyList.map((card) => card.models[0]).sort(), ['deepseek-v4.1-flash', 'kimi-k3.2-flash']);
+});
+
+test('gateway：11166 返回下线提示并从 /v1/models 隐藏，成功后恢复', async () => {
+  await resetGatewayEnv('gateway-offline-model');
+  await saveGatewayAccount({ uid: 'u-a', name: 'A', access: 'access-a', refresh: 'refresh-a' });
+  const config = {
+    code: 0,
+    data: {
+      agents: [{ name: 'cli', models: ['glm-5.3', 'gemini-4-hydrogen'] }],
+      models: [
+        { id: 'glm-5.3', name: 'GLM-5.3', maxInputTokens: 1000000 },
+        { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', maxInputTokens: 1000000 }
+      ]
+    }
+  };
+  let offline = true;
+  const fetchImpl = async (url, init) => {
+    const u = new URL(String(url));
+    if (u.pathname === '/v3/config') return jsonResponse(config);
+    if (u.pathname === '/v2/chat/completions') {
+      if (offline) {
+        return jsonResponse(
+          { code: 11166, msg: 'model [gemini-4-hydrogen] is offline since 2026-12-03 (replacement: gemini-3.5-flash)' },
+          400
+        );
+      }
+      return sseResponse([
+        'data: {"id":"c1","object":"chat.completion.chunk","model":"x","choices":[{"index":0,"delta":{"content":"ok"}}]}\n\n',
+        'data: {"id":"c1","object":"chat.completion.chunk","model":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n',
+        'data: [DONE]\n\n'
+      ]);
+    }
+    return jsonResponse({ code: 0, data: {} });
+  };
+  const started = await gateway.start(0, '127.0.0.1', { fetchImpl, log: () => {} });
+  try {
+    const base = `http://127.0.0.1:${started.port}`;
+    const listed = await httpJson(`${base}/v1/models`);
+    assert.ok(listed.json.data.some((item) => item.id === 'gemini-4-hydrogen'));
+
+    const chat = () =>
+      httpJson(`${base}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'gemini-4-hydrogen', messages: [{ role: 'user', content: 'hi' }] })
+      });
+    const failed = await chat();
+    assert.equal(failed.status, 400);
+    assert.ok(failed.json.error.message.includes('gemini-3.5-flash'));
+    assert.ok(failed.json.error.message.includes('下线'));
+
+    const afterOffline = await httpJson(`${base}/v1/models`);
+    assert.equal(afterOffline.json.data.some((item) => item.id === 'gemini-4-hydrogen'), false);
+    assert.ok(afterOffline.json.data.some((item) => item.id === 'glm-5.3'));
+
+    offline = false;
+    const ok = await chat();
+    assert.equal(ok.status, 200);
+    const restored = await httpJson(`${base}/v1/models`);
+    assert.ok(restored.json.data.some((item) => item.id === 'gemini-4-hydrogen'));
+  } finally {
+    await gateway.stop();
+  }
+});
+
 let passed = 0;
 let failed = 0;
 try {

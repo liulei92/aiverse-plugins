@@ -10,8 +10,11 @@ import { makeTokenDeps } from './token-deps';
 import {
   CATALOG_AS_OF,
   catalogModelObjects,
+  clearModelOffline,
+  isModelOffline,
   isNativeMessagesModel,
   loadCatalog,
+  markModelOffline,
   resolveModel,
   type ResolvedModel
 } from './catalog';
@@ -279,6 +282,7 @@ function statusForNormalized(error: NormalizedWorkbuddyError): number {
   if (error.kind === 'restricted') return 403;
   if (error.kind === 'refused') return error.status === 403 ? 403 : 400;
   if (error.kind === 'exhausted') return error.status >= 400 && error.status < 500 ? error.status : 400;
+  if (error.kind === 'offline') return [400, 404, 410, 422].includes(error.status) ? error.status : 400;
   if (error.kind === 'bad_signature') return 400;
   if (error.kind === 'forbidden') return 403;
   if (error.status >= 400 && error.status < 600) return error.status;
@@ -299,7 +303,8 @@ function sendNormalizedError(
   if (path.startsWith('/v1/messages')) {
     sendAnthropicError(res, status, error.message, anthropicErrorType(error.type), headers);
   } else {
-    sendOpenAiError(res, status, error.message, error.type, error.code, headers);
+    const code = error.kind === 'offline' ? 'model_not_found' : error.code;
+    sendOpenAiError(res, status, error.message, error.type, code, headers);
   }
 }
 
@@ -536,6 +541,12 @@ async function freeOnlyReject(
   }
   const found = loaded.models.find((item) => item.region === region && item.id === model);
   if (!found || found.free !== true) {
+    if (!found && isModelOffline(region, model, nowMs())) {
+      const message = `模型 ${model} 已在 WorkBuddy 下线（11166），上游模型列表可能仍列出它；请更换模型`;
+      if (path.startsWith('/v1/messages')) sendAnthropicError(res, 404, message, 'invalid_request_error');
+      else sendOpenAiError(res, 404, message, 'invalid_request_error', 'model_not_found');
+      return true;
+    }
     sendFreeOnlyReject(res, path, model, false);
     return true;
   }
@@ -614,9 +625,9 @@ async function postUpstream(
   }
 }
 
-async function readFailure(response: Response): Promise<UpstreamFailure> {
+async function readFailure(response: Response, model = ''): Promise<UpstreamFailure> {
   const text = await response.text().catch(() => '');
-  const normalized = classifyWorkbuddyError(response.status, text, response.headers);
+  const normalized = classifyWorkbuddyError(response.status, text, response.headers, model);
   return { status: response.status, text, normalized, headers: response.headers };
 }
 
@@ -1203,8 +1214,13 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
           break;
         }
         if (response.status >= 400) {
-          const failure = await readFailure(response);
+          const failure = await readFailure(response, resolved.upstreamModel);
           posted.dispose();
+          if (failure.normalized.kind === 'offline') {
+            if (failure.normalized.offline) markModelOffline(resolved.region, failure.normalized.offline.id, nowMs());
+            callInfo.error = failure.normalized.message;
+            return sendNormalizedError(res, '/v1/chat/completions', failure.normalized);
+          }
           quota.invalidateQuotaCache(tokens.tokenAccountKey(account));
           if (failure.status === 403) selection.pool.excludeModel(account, resolved.requested);
           else if (failure.status === 429) {
@@ -1232,6 +1248,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
           callInfo.error = failure.normalized.message;
           return sendNormalizedError(res, '/v1/chat/completions', failure.normalized);
         }
+        clearModelOffline(resolved.region, resolved.upstreamModel);
         let totalTimer: ReturnType<typeof setTimeout> | null = null;
         if (!callInfo.stream) {
           totalTimer = setTimeout(
@@ -1436,7 +1453,7 @@ async function handleMessages(req: http.IncomingMessage, res: http.ServerRespons
           break;
         }
         if (response.status >= 400) {
-          const failure = await readFailure(response);
+          const failure = await readFailure(response, resolved.upstreamModel);
           posted.dispose();
           if (failure.status === 400 && failure.normalized.kind === 'bad_signature' && !retriedThinking) {
             const stripped = stripAllThinking(currentBody);
@@ -1445,6 +1462,11 @@ async function handleMessages(req: http.IncomingMessage, res: http.ServerRespons
               retriedThinking = true;
               continue;
             }
+          }
+          if (failure.normalized.kind === 'offline') {
+            if (failure.normalized.offline) markModelOffline(resolved.region, failure.normalized.offline.id, nowMs());
+            callInfo.error = failure.normalized.message;
+            return sendNormalizedError(res, '/v1/messages', failure.normalized);
           }
           quota.invalidateQuotaCache(tokens.tokenAccountKey(account));
           if (failure.status === 403) selection.pool.excludeModel(account, resolved.requested);
@@ -1473,6 +1495,7 @@ async function handleMessages(req: http.IncomingMessage, res: http.ServerRespons
           callInfo.error = failure.normalized.message;
           return sendNormalizedError(res, '/v1/messages', failure.normalized);
         }
+        clearModelOffline(resolved.region, resolved.upstreamModel);
         try {
           await passThroughMessagesResponse({
             res,

@@ -99,6 +99,7 @@ __export(workbuddy_exports, {
   isLoginExpiredResponse: () => isLoginExpiredResponse,
   keySignIn: () => keySignIn,
   mergeToken: () => mergeToken,
+  offlineSaid: () => offlineSaid,
   otherRegionOf: () => otherRegionOf,
   parseImportText: () => parseImportText,
   parseWorkbuddyError: () => parseWorkbuddyError,
@@ -293,15 +294,54 @@ var REFUSED_TEXT = /unapproved channel|illegal api invocation/i;
 var RESTRICTED_TEXT = /account has been restricted due to unusual activity|账号存在异常行为|帳號存在異常行為|["']code["']\s*:\s*["']?11140(?![\d.])/i;
 var EXHAUSTED_TEXT = /credits exhausted|额度已用尽|["']code["']\s*:\s*["']?14018(?![\d.])/i;
 var BAD_SIGNATURE_TEXT = /thinking_signature_invalid|invalid\s+`?signature`?\s+in\s+`?thinking|block is bound to a different conversation|["']internal_code["']\s*:\s*["']?11159/i;
-function classifyWorkbuddyError(status, bodyText, headers) {
+var OFFLINE_CODE = 11166;
+var OFFLINE_TEXT = /model \[([^\]\s]{1,200})\] is offline(?:\s+since\s+([^\s()]{1,40}))?(?:\s*\(replacement:\s*([^\s()]{1,200})\))?/i;
+function offlineSaid(text, model = "", knownCodes = []) {
+  const raw = String(text ?? "");
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = null;
+  }
+  const record = isRecord(parsed) ? parsed : null;
+  const envelope = record && isRecord(record.error) ? record.error : record;
+  const codes = [
+    ...knownCodes,
+    ...[
+      envelope?.internal_code,
+      isRecord(envelope?.data) ? envelope.data.code : void 0,
+      envelope?.code,
+      record?.code,
+      isRecord(record?.data) ? record.data.code : void 0
+    ].filter((code) => code !== null && code !== void 0).map(Number)
+  ];
+  const candidates = [
+    envelope?.message,
+    envelope?.msg,
+    isRecord(envelope?.data) ? envelope.data.msg : void 0,
+    record?.msg,
+    isRecord(record?.data) ? record.data.msg : void 0,
+    record && typeof record.error === "string" ? record.error : void 0
+  ];
+  const said = candidates.find((value) => typeof value === "string" && OFFLINE_TEXT.test(value));
+  const match = (said ?? raw).match(OFFLINE_TEXT);
+  if (!match && !codes.includes(OFFLINE_CODE)) return null;
+  const id = match?.[1] || String(model ?? "").trim();
+  if (!id) return null;
+  return { id, since: match?.[2] ?? "", replacement: match?.[3] ?? "", message: (said ?? match?.[0] ?? "").trim() };
+}
+function classifyWorkbuddyError(status, bodyText, headers, model = "") {
   const text = String(bodyText ?? "");
   const parsed = parseWorkbuddyError(status, text);
   const codes = parsed.codes;
   const gone = /invalid_grant/i.test(text) || (codes.includes(12153) || status === 401) && /revoked/i.test(text);
+  const offline = offlineSaid(text, model, codes);
   let kind = "other";
   let type = status >= 500 ? "server_error" : "invalid_request_error";
   let message = parsed.message;
   let resetAt;
+  let offlineInfo;
   if (gone) {
     kind = "refresh_revoked";
     type = "authentication_error";
@@ -327,6 +367,13 @@ function classifyWorkbuddyError(status, bodyText, headers) {
     kind = "bad_signature";
     type = "invalid_request_error";
     message = `${parsed.message} \u2014 ${BAD_SIGNATURE_HINT}`;
+  } else if (offline) {
+    kind = "offline";
+    type = "invalid_request_error";
+    offlineInfo = { id: offline.id, since: offline.since, replacement: offline.replacement };
+    const since = offline.since ? `\uFF08\u81EA ${offline.since} \u8D77\uFF09` : "";
+    const instead = offline.replacement ? `\uFF1B\u5EFA\u8BAE\u6539\u7528 ${offline.replacement}` : "";
+    message = `${offline.message || `model [${offline.id}] is offline`} \u2014 \u6A21\u578B ${offline.id} \u5DF2\u5728 WorkBuddy \u4E0B\u7EBF${since}\uFF0C\u4E0A\u6E38\u6A21\u578B\u5217\u8868\u53EF\u80FD\u4ECD\u5217\u51FA\u5B83${instead}`;
   } else if (status === 429) {
     kind = "rate_limited";
     type = "rate_limit_error";
@@ -348,6 +395,7 @@ function classifyWorkbuddyError(status, bodyText, headers) {
     message,
     ...resetAt !== void 0 ? { resetAt } : {},
     ...parsed.requestId ? { requestId: parsed.requestId } : {},
+    ...offlineInfo ? { offline: offlineInfo } : {},
     loginExpired,
     parsed
   };
@@ -2334,16 +2382,20 @@ __export(catalog_exports, {
   CATALOG_AS_OF: () => CATALOG_AS_OF,
   CATALOG_MODELS: () => CATALOG_MODELS,
   CATALOG_TTL_MS: () => CATALOG_TTL_MS,
+  cachedLiveModels: () => cachedLiveModels,
   catalogModelObjects: () => catalogModelObjects,
   catalogModels: () => catalogModels,
+  clearModelOffline: () => clearModelOffline,
   creditsOf: () => creditsOf,
   defaultEffortOf: () => defaultEffortOf,
   effortsOf: () => effortsOf,
   fetchLiveModels: () => fetchLiveModels,
   freeCredits: () => freeCredits,
+  isModelOffline: () => isModelOffline,
   isNativeMessagesModel: () => isNativeMessagesModel,
   loadCatalog: () => loadCatalog,
   lookupModel: () => lookupModel,
+  markModelOffline: () => markModelOffline,
   priceOf: () => priceOf,
   resetCatalogCache: () => resetCatalogCache,
   resolveModel: () => resolveModel,
@@ -2641,8 +2693,37 @@ async function fetchLiveModels(region, account, options = {}) {
   return out;
 }
 var cache = /* @__PURE__ */ new Map();
+var OFFLINE_FOR = 7 * 24 * 36e5;
+var offlineModels = /* @__PURE__ */ new Map();
+function markModelOffline(region, model, now = Date.now()) {
+  const id = String(model ?? "").trim();
+  if (!id) return;
+  offlineModels.set(`${region}|${id}`, now);
+}
+function clearModelOffline(region, model) {
+  const id = String(model ?? "").trim();
+  if (!id) return;
+  offlineModels.delete(`${region}|${id}`);
+  if (id.endsWith("-sg")) offlineModels.delete(`${region}|${id.slice(0, -3)}`);
+}
+function isModelOffline(region, model, now = Date.now()) {
+  const key = `${region}|${model}`;
+  const at = offlineModels.get(key);
+  if (at === void 0) return false;
+  if (now - at >= OFFLINE_FOR) {
+    offlineModels.delete(key);
+    return false;
+  }
+  return true;
+}
+function cachedLiveModels(region, account, now = Date.now()) {
+  const entry = cache.get(accountCacheKey(region, account));
+  if (!entry || entry.source !== "live") return null;
+  return entry.models.filter((model) => !isModelOffline(region, model.id, now));
+}
 function resetCatalogCache() {
   cache.clear();
+  offlineModels.clear();
 }
 function accountCacheKey(region, account) {
   if (account.kind === "api_key") {
@@ -2700,6 +2781,7 @@ async function loadGroup(region, account, options) {
   return await refreshGroup(region, account, key, options);
 }
 async function loadCatalog(options = {}) {
+  const now = options.now ?? Date.now();
   const regions = options.regions ?? REGION_IDS;
   const accounts2 = (options.accounts ?? []).filter(
     (account) => account.enabled !== false && !(account.invalidAt && account.invalidAt > 0)
@@ -2720,6 +2802,7 @@ async function loadCatalog(options = {}) {
     for (const entry of entries) {
       if (entry.source === "live") source = "live";
       for (const model of entry.models) {
+        if (isModelOffline(region, model.id, now)) continue;
         const key = `${region}|${model.id}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -2851,6 +2934,11 @@ __export(free_window_exports, {
   tokensShort: () => tokensShort
 });
 import { readFileSync as readFileSync2, statSync } from "node:fs";
+function aiWindowApplies(models, spec) {
+  if (!Array.isArray(models) || models.length === 0) return true;
+  const found = models.find((item) => item && typeof item.id === "string" && windowModel(item.id, spec));
+  return !!found && found.free !== false;
+}
 var FREE_WINDOW_SPAN = 24 * 36e5;
 var FREE_WINDOW_AI_DEEPSEEK = {
   region: "global",
@@ -3019,6 +3107,7 @@ function freeWindowsFor(args) {
   const out = [];
   if (args.region === "global") {
     for (const spec of [FREE_WINDOW_AI_DEEPSEEK, FREE_WINDOW_AI_KIMI]) {
+      if (!aiWindowApplies(args.models, spec)) continue;
       const found = freeWindowOf(rows, args.accountKey, now, spec);
       if (found) out.push(found);
     }
@@ -3894,7 +3983,8 @@ async function fetchQuota(account, options = {}) {
     accountKey: key,
     now,
     rows: options.rows,
-    cnFlashEstimate: options.cnFlashEstimate === true
+    cnFlashEstimate: options.cnFlashEstimate === true,
+    models: cachedLiveModels(account.region, account, now)
   });
   for (const card of freeCards) windows.push(card);
   return {
@@ -4720,7 +4810,7 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.4";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.5";
 }
 
 // src/core/gateway.ts
@@ -4873,6 +4963,7 @@ function statusForNormalized(error) {
   if (error.kind === "restricted") return 403;
   if (error.kind === "refused") return error.status === 403 ? 403 : 400;
   if (error.kind === "exhausted") return error.status >= 400 && error.status < 500 ? error.status : 400;
+  if (error.kind === "offline") return [400, 404, 410, 422].includes(error.status) ? error.status : 400;
   if (error.kind === "bad_signature") return 400;
   if (error.kind === "forbidden") return 403;
   if (error.status >= 400 && error.status < 600) return error.status;
@@ -4887,7 +4978,8 @@ function sendNormalizedError(res, path7, error, extraHeaders = {}) {
   if (path7.startsWith("/v1/messages")) {
     sendAnthropicError(res, status, error.message, anthropicErrorType(error.type), headers);
   } else {
-    sendOpenAiError(res, status, error.message, error.type, error.code, headers);
+    const code = error.kind === "offline" ? "model_not_found" : error.code;
+    sendOpenAiError(res, status, error.message, error.type, code, headers);
   }
 }
 function readBody(req) {
@@ -5084,6 +5176,12 @@ async function freeOnlyReject(res, path7, region, model, cfg) {
   }
   const found = loaded.models.find((item) => item.region === region && item.id === model);
   if (!found || found.free !== true) {
+    if (!found && isModelOffline(region, model, nowMs())) {
+      const message = `\u6A21\u578B ${model} \u5DF2\u5728 WorkBuddy \u4E0B\u7EBF\uFF0811166\uFF09\uFF0C\u4E0A\u6E38\u6A21\u578B\u5217\u8868\u53EF\u80FD\u4ECD\u5217\u51FA\u5B83\uFF1B\u8BF7\u66F4\u6362\u6A21\u578B`;
+      if (path7.startsWith("/v1/messages")) sendAnthropicError(res, 404, message, "invalid_request_error");
+      else sendOpenAiError(res, 404, message, "invalid_request_error", "model_not_found");
+      return true;
+    }
     sendFreeOnlyReject(res, path7, model, false);
     return true;
   }
@@ -5148,9 +5246,9 @@ async function postUpstream(url, headers, body, clientSignal) {
     throw error;
   }
 }
-async function readFailure(response) {
+async function readFailure(response, model = "") {
   const text = await response.text().catch(() => "");
-  const normalized = classifyWorkbuddyError(response.status, text, response.headers);
+  const normalized = classifyWorkbuddyError(response.status, text, response.headers, model);
   return { status: response.status, text, normalized, headers: response.headers };
 }
 function failureFromError(error, status = 502) {
@@ -5713,8 +5811,13 @@ async function handleChat(req, res) {
           break;
         }
         if (response.status >= 400) {
-          const failure = await readFailure(response);
+          const failure = await readFailure(response, resolved.upstreamModel);
           posted.dispose();
+          if (failure.normalized.kind === "offline") {
+            if (failure.normalized.offline) markModelOffline(resolved.region, failure.normalized.offline.id, nowMs());
+            callInfo.error = failure.normalized.message;
+            return sendNormalizedError(res, "/v1/chat/completions", failure.normalized);
+          }
           invalidateQuotaCache(tokenAccountKey(account));
           if (failure.status === 403) selection.pool.excludeModel(account, resolved.requested);
           else if (failure.status === 429) {
@@ -5736,6 +5839,7 @@ async function handleChat(req, res) {
           callInfo.error = failure.normalized.message;
           return sendNormalizedError(res, "/v1/chat/completions", failure.normalized);
         }
+        clearModelOffline(resolved.region, resolved.upstreamModel);
         let totalTimer = null;
         if (!callInfo.stream) {
           totalTimer = setTimeout(
@@ -5936,7 +6040,7 @@ async function handleMessages(req, res) {
           break;
         }
         if (response.status >= 400) {
-          const failure = await readFailure(response);
+          const failure = await readFailure(response, resolved.upstreamModel);
           posted.dispose();
           if (failure.status === 400 && failure.normalized.kind === "bad_signature" && !retriedThinking) {
             const stripped = stripAllThinking(currentBody);
@@ -5945,6 +6049,11 @@ async function handleMessages(req, res) {
               retriedThinking = true;
               continue;
             }
+          }
+          if (failure.normalized.kind === "offline") {
+            if (failure.normalized.offline) markModelOffline(resolved.region, failure.normalized.offline.id, nowMs());
+            callInfo.error = failure.normalized.message;
+            return sendNormalizedError(res, "/v1/messages", failure.normalized);
           }
           invalidateQuotaCache(tokenAccountKey(account));
           if (failure.status === 403) selection.pool.excludeModel(account, resolved.requested);
@@ -5967,6 +6076,7 @@ async function handleMessages(req, res) {
           callInfo.error = failure.normalized.message;
           return sendNormalizedError(res, "/v1/messages", failure.normalized);
         }
+        clearModelOffline(resolved.region, resolved.upstreamModel);
         try {
           await passThroughMessagesResponse({
             res,

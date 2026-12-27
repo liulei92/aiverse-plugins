@@ -49,6 +49,14 @@ export interface FreeWindowArgs {
   now?: number;
   rows?: FreeWindowRow[];
   cnFlashEstimate?: boolean;
+  models?: Array<{ id: string; free?: boolean }> | null;
+}
+
+// 实时目录未确认模型收费（含未读目录、空目录、别名条目）时按适用处理
+function aiWindowApplies(models: FreeWindowArgs['models'], spec: FreeWindowSpec): boolean {
+  if (!Array.isArray(models) || models.length === 0) return true;
+  const found = models.find((item) => item && typeof item.id === 'string' && windowModel(item.id, spec));
+  return !!found && found.free !== false;
 }
 
 export const FREE_WINDOW_SPAN = 24 * 3600_000;
@@ -268,6 +276,7 @@ export function freeWindowsFor(args: FreeWindowArgs): FreeWindowCard[] {
   const out: FreeWindowCard[] = [];
   if (args.region === 'global') {
     for (const spec of [FREE_WINDOW_AI_DEEPSEEK, FREE_WINDOW_AI_KIMI]) {
+      if (!aiWindowApplies(args.models, spec)) continue;
       const found = freeWindowOf(rows, args.accountKey, now, spec);
       if (found) out.push(found);
     }
