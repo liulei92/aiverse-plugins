@@ -1086,6 +1086,21 @@ await test('页面：签到按钮按账号独立忙碌态，批量含已停用�
   assert(main.slice(start, end).includes('enabled !== false') === false, '批量签到不应排除已停用账号');
 });
 
+await test('页面：单账号刷新按钮、开关位置与按钮顺序', () => {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const html = fs.readFileSync(path.join(root, 'pages/config.html'), 'utf8');
+  assert(html.includes(':disabled="isPointsBusy(a.uid)" @click="refreshPointsOne(a.uid)">刷新</button>'), '单账号刷新按钮文案固定「刷新」并按账号禁用');
+  assert(html.includes("invoke('ui.points', { uid })"), '单账号刷新应调用 ui.points(uid)');
+  assert(html.includes('isPointsBusy,') && html.includes('refreshPointsOne,'), '刷新忙碌态应暴露给模板');
+  assert(html.includes('pointsBusy || anyPointsBusy'), '刷新全部应避开正在单刷的账号');
+  assert(html.includes('class="t-row"'), '账号标题行应为可省略的 flex 行');
+  assert(/class="t-row"[\s\S]*?aicode-switch[\s\S]*?<\/div>/.test(html), '开关应放在用户名后');
+  const row = html.slice(html.indexOf('class="t-row"'));
+  const actionsStart = row.indexOf('class="actions"');
+  const actions = row.slice(actionsStart, row.indexOf('aria-label="更多操作"'));
+  assert(actionsStart > 0 && actions.includes('refreshPointsOne') && actions.indexOf('refreshPointsOne') < actions.indexOf('checkinOne'), '操作行按钮顺序应为 刷新 → 签到 → ⋯');
+});
+
 await test('积分记录：账单与消耗明细接口参数与字段映射', async () => {
   const calls = mockFetch({
     'dumate.baidu.com/api/dumate/points/records/charge': jsonResponse({

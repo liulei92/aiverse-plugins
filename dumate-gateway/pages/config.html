@@ -50,6 +50,9 @@
   .cooldown-row:last-of-type { border-bottom: 0; }
   .grow { flex: 1; min-width: 0; }
   .t { font-size: .95em; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .t-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .t-name { flex: 1; min-width: 0; font-size: .95em; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .t-row .pill, .t-row .aicode-switch { flex: none; }
   .s { margin-top: 2px; font-size: .76em; color: var(--aiverse-on-surface-variant, #7a7a84); line-height: 1.45; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .actions { display: flex; gap: 6px; flex: none; align-items: center; }
@@ -211,7 +214,7 @@
     </div>
 
     <div class="card points-card">
-      <div class="card-h"><span class="grow">积分</span><button class="btn sm" :disabled="pointsBusy" @click="refreshAllPoints()">{{ pointsBusy ? '刷新中…' : '刷新全部' }}</button></div>
+      <div class="card-h"><span class="grow">积分</span><button class="btn sm" :disabled="pointsBusy || anyPointsBusy" @click="refreshAllPoints()">{{ pointsBusy ? '刷新中…' : '刷新全部' }}</button></div>
       <div class="card-b">
         <div class="row tight">
           <div class="grow"><div class="t">{{ totalCredit }} 积分</div><div class="s">今日已签 {{ checkedInToday }} / {{ accounts.length }} 个账号</div></div>
@@ -226,10 +229,11 @@
         <template v-for="a in accounts" :key="a.uid">
         <div class="row">
           <div class="grow">
-            <div class="t">
-              {{ a.name || ('账号 ' + a.uidSuffix) }}
+            <div class="t-row">
+              <span class="t-name">{{ a.name || ('账号 ' + a.uidSuffix) }}</span>
               <span v-if="a.valid === 'invalid'" class="pill bad">登录失效</span>
               <span v-else-if="!a.enabled" class="pill">已停用</span>
+              <aicode-switch :model-value="a.enabled" @update:model-value="(v) => toggle(a, v)"></aicode-switch>
             </div>
             <div class="s">
               {{ a.credit === null || a.credit === undefined ? '积分未刷新' : (a.credit + ' 积分') }}
@@ -243,7 +247,7 @@
             <div v-if="poolNote(a)" class="s" style="opacity:.72">{{ poolNote(a) }}</div>
           </div>
           <div class="actions">
-            <aicode-switch :model-value="a.enabled" @update:model-value="(v) => toggle(a, v)"></aicode-switch>
+            <button class="btn" :disabled="isPointsBusy(a.uid)" @click="refreshPointsOne(a.uid)">刷新</button>
             <button class="btn" :disabled="isCheckinBusy(a.uid)" @click="checkinOne(a.uid)">{{ isCheckinBusy(a.uid) ? '签到中…' : '签到' }}</button>
             <button class="btn ghost" aria-label="更多操作" @click="openOrder(a)">⋯</button>
           </div>
@@ -539,6 +543,8 @@ createApp({
     const checkinUidBusy = ref({});
     const anyCheckinBusy = computed(() => Object.keys(checkinUidBusy.value).length > 0);
     const pointsBusy = ref(false);
+    const pointsUidBusy = ref({});
+    const anyPointsBusy = computed(() => Object.keys(pointsUidBusy.value).length > 0);
     let lastPointsRefreshAt = 0;
     const removeOpen = ref(false);
     const removeTarget = ref(null);
@@ -1024,8 +1030,29 @@ createApp({
       }
     }
 
+    function isPointsBusy(uid) {
+      return pointsBusy.value || pointsUidBusy.value[uid] === true;
+    }
+
+    async function refreshPointsOne(uid) {
+      if (isPointsBusy(uid)) return;
+      pointsUidBusy.value = { ...pointsUidBusy.value, [uid]: true };
+      try {
+        const r = await invoke('ui.points', { uid });
+        const first = (r.results || [])[0];
+        if (first) toast(first.ok ? `已刷新：${first.credit ?? 0} 积分` : (first.message || '刷新失败'));
+        await refreshAccounts();
+      } catch (e) {
+        toast(e.message || '刷新失败');
+      } finally {
+        const next = { ...pointsUidBusy.value };
+        delete next[uid];
+        pointsUidBusy.value = next;
+      }
+    }
+
     async function refreshAllPoints(silent) {
-      if (pointsBusy.value) return;
+      if (pointsBusy.value || anyPointsBusy.value) return;
       pointsBusy.value = true;
       lastPointsRefreshAt = Date.now();
       try {
@@ -1213,7 +1240,7 @@ createApp({
       loginBusy, loginHint, checkinBusy, checkinUidBusy, anyCheckinBusy, isCheckinBusy, removeOpen, orderSheetOpen, orderIndex, moving,
       strategyOptions, totalCredit, checkedInToday, removeName, baseUrlText, runningText,
       fmt, time, ago, sessionText, poolNote, callText, callClass, activeModelCooldowns, cooldownRemaining, cooldownOpenUid, toggleCooldowns, resetModelCooldown, start, stop, toggleKey, copyKey, copyUrl, webLogin, pasteLogin, toggle, checkinOne, checkinAll,
-      refreshAllPoints, pointsBusy, askRemove, removeConfirmed, saveConfig, loadModels, loadLogs, clearLogs,
+      refreshAllPoints, pointsBusy, pointsUidBusy, anyPointsBusy, isPointsBusy, refreshPointsOne, askRemove, removeConfirmed, saveConfig, loadModels, loadLogs, clearLogs,
       openOrder, moveAccount, removeFromSheet, copyCredentials, exportAll,
     };
   },
