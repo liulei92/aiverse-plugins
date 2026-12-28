@@ -1071,6 +1071,21 @@ await test('页面：账号页有导出按钮，粘贴区走批量导入', () =>
   assert(main.includes("args.scope === 'all'"), 'copy_credentials 应支持 scope=all');
 });
 
+await test('页面：签到按钮按账号独立忙碌态，批量含已停用账号', () => {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const html = fs.readFileSync(path.join(root, 'pages/config.html'), 'utf8');
+  const main = fs.readFileSync(path.join(root, 'dist/main.js'), 'utf8');
+  assert(html.includes(':disabled="isCheckinBusy(a.uid)"'), '单账号签到按钮应按账号忙碌态禁用');
+  assert(html.includes("{{ isCheckinBusy(a.uid) ? '签到中…' : '签到' }}"), '单账号签到按钮应有进行中文案');
+  assert(html.includes('anyCheckinBusy'), '批量按钮应避开正在单签的账号');
+  assert(html.includes('anyCheckinBusy,') && html.includes('isCheckinBusy,'), '忙碌态应暴露给模板');
+  assert(html.includes('checkinUidBusy.value = { ...checkinUidBusy.value, [uid]: true }'), '单账号签到应先置忙碌再发请求');
+  const start = main.indexOf("'tools.checkin'");
+  const end = main.indexOf("'tools.points'");
+  assert(start > 0 && end > start, '应能找到 tools.checkin 处理器');
+  assert(main.slice(start, end).includes('enabled !== false') === false, '批量签到不应排除已停用账号');
+});
+
 await test('积分记录：账单与消耗明细接口参数与字段映射', async () => {
   const calls = mockFetch({
     'dumate.baidu.com/api/dumate/points/records/charge': jsonResponse({

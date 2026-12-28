@@ -244,7 +244,7 @@
           </div>
           <div class="actions">
             <aicode-switch :model-value="a.enabled" @update:model-value="(v) => toggle(a, v)"></aicode-switch>
-            <button class="btn" @click="checkinOne(a.uid)">签到</button>
+            <button class="btn" :disabled="isCheckinBusy(a.uid)" @click="checkinOne(a.uid)">{{ isCheckinBusy(a.uid) ? '签到中…' : '签到' }}</button>
             <button class="btn ghost" aria-label="更多操作" @click="openOrder(a)">⋯</button>
           </div>
         </div>
@@ -259,7 +259,7 @@
         </div>
         </template>
         <div class="pad">
-          <button class="btn ghost wide" :disabled="checkinBusy || !accounts.length" @click="checkinAll">
+          <button class="btn ghost wide" :disabled="checkinBusy || anyCheckinBusy || !accounts.length" @click="checkinAll">
             {{ checkinBusy ? '签到中…' : '立即签到（全部）' }}
           </button>
         </div>
@@ -536,6 +536,8 @@ createApp({
     const loginBusy = ref(false);
     const loginHint = ref('');
     const checkinBusy = ref(false);
+    const checkinUidBusy = ref({});
+    const anyCheckinBusy = computed(() => Object.keys(checkinUidBusy.value).length > 0);
     const pointsBusy = ref(false);
     let lastPointsRefreshAt = 0;
     const removeOpen = ref(false);
@@ -983,7 +985,13 @@ createApp({
       }
     }
 
+    function isCheckinBusy(uid) {
+      return checkinBusy.value || checkinUidBusy.value[uid] === true;
+    }
+
     async function checkinOne(uid) {
+      if (isCheckinBusy(uid)) return;
+      checkinUidBusy.value = { ...checkinUidBusy.value, [uid]: true };
       try {
         const r = await invoke('ui.checkin', { uid });
         const first = (r.results || [])[0];
@@ -991,10 +999,15 @@ createApp({
         await refreshAccounts();
       } catch (e) {
         toast(e.message || '签到失败');
+      } finally {
+        const next = { ...checkinUidBusy.value };
+        delete next[uid];
+        checkinUidBusy.value = next;
       }
     }
 
     async function checkinAll() {
+      if (checkinBusy.value || anyCheckinBusy.value) return;
       checkinBusy.value = true;
       try {
         const r = await invoke('ui.checkin', {});
@@ -1197,7 +1210,7 @@ createApp({
       tab, state, accounts, models, logs, calls, logTab, logTabs, strategy, portText, rateLimitCooldownText, firstByteTimeoutText, lanAccess, autoCheckin, pasteOpen, cookieText, pasteFeedback, exportBusy,
       recordKind, recordKinds, recordUsageMode, usageModeOptions, recordUid, recordStart, recordEnd, recordPage, recordLimit, recordTotal, recordConsumed, recordsBusy, recordsError, recordViews, recordPages, formatPts,
       openRecords, loadRecords, changeRecordKind, changeUsageMode, changeRecordPage,
-      loginBusy, loginHint, checkinBusy, removeOpen, orderSheetOpen, orderIndex, moving,
+      loginBusy, loginHint, checkinBusy, checkinUidBusy, anyCheckinBusy, isCheckinBusy, removeOpen, orderSheetOpen, orderIndex, moving,
       strategyOptions, totalCredit, checkedInToday, removeName, baseUrlText, runningText,
       fmt, time, ago, sessionText, poolNote, callText, callClass, activeModelCooldowns, cooldownRemaining, cooldownOpenUid, toggleCooldowns, resetModelCooldown, start, stop, toggleKey, copyKey, copyUrl, webLogin, pasteLogin, toggle, checkinOne, checkinAll,
       refreshAllPoints, pointsBusy, askRemove, removeConfirmed, saveConfig, loadModels, loadLogs, clearLogs,

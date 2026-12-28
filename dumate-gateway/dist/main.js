@@ -310,7 +310,7 @@ const handlers = {
 
   'tools.checkin': async (args) => {
     const uid = String((args && args.uid) || '');
-    const list = accounts.listAll().filter((a) => (uid ? String(a.uid) === uid : a.enabled !== false));
+    const list = accounts.listAll().filter((a) => (uid ? String(a.uid) === uid : true));
     const results = await checkin.runWithBudget(list, async (account) => {
       try {
         const r = await checkin.checkinOne(account);
