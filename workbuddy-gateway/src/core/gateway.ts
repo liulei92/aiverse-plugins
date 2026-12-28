@@ -20,6 +20,7 @@ import {
 } from './catalog';
 import * as quota from './quota';
 import * as freeWindow from './free-window';
+import { keepAliveFetch } from './http';
 import { conversationHeaders, conversationIdFrom, isCustomModel, prepareChatRequest } from './chat';
 import { prepareMessagesBody, stripAllThinking } from './messages';
 import {
@@ -52,8 +53,20 @@ export interface GatewayOptions {
   now?: () => number;
 }
 
+type UpstreamFetch = (
+  url: string,
+  init: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+    idleTimeoutMs?: number;
+  }
+) => Promise<Response>;
+
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const FIRST_BYTE_TIMEOUT_MS = 300 * 1000;
+const BODY_IDLE_TIMEOUT_MS = 300 * 1000;
 const NON_STREAM_TOTAL_TIMEOUT_MS = 600 * 1000;
 const NETWORK_COOLDOWN_MS = 60 * 1000;
 const EXHAUSTED_COOLDOWN_MS = 5 * 60 * 1000;
@@ -603,13 +616,19 @@ async function postUpstream(
   clientSignal: AbortSignal
 ): Promise<{ response: Response; dispose: () => void }> {
   const controller = new AbortController();
-  const onAbort = () => controller.abort(new Error('客户端已断开'));
-  if (clientSignal.aborted) controller.abort(new Error('客户端已断开'));
+  const onAbort = () => controller.abort(clientSignal.reason ?? new Error('客户端已断开'));
+  if (clientSignal.aborted) controller.abort(clientSignal.reason ?? new Error('客户端已断开'));
   else clientSignal.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(new Error('上游首字节超时（300 秒）')), FIRST_BYTE_TIMEOUT_MS);
-  const fetchImpl = runtimeOptions.fetchImpl ?? fetch;
+  const fetchImpl: UpstreamFetch = runtimeOptions.fetchImpl ?? keepAliveFetch;
   try {
-    const response = await fetchImpl(url, { method: 'POST', headers, body, signal: controller.signal });
+    const response = await fetchImpl(url, {
+      method: 'POST',
+      headers,
+      body,
+      signal: controller.signal,
+      idleTimeoutMs: BODY_IDLE_TIMEOUT_MS
+    });
     clearTimeout(timer);
     return {
       response,

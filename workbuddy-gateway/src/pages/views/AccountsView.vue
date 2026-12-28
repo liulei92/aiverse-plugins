@@ -30,7 +30,7 @@
     <div class="group-actions split">
       <div class="action-group">
         <aicode-button compact variant="primary" @click="openAdd">添加账号</aicode-button>
-        <aicode-button compact :disabled="!exportableCount" @click="exportSheetOpen = true">导出</aicode-button>
+        <aicode-button compact :disabled="!exportableCount" @click="openExport">导出</aicode-button>
       </div>
       <div class="action-group">
         <aicode-button compact :disabled="checkinBatchRunning || !accounts.length" @click="startCheckin()">
@@ -159,19 +159,24 @@
     <div class="sheet-body">
       <div class="drawer-section">
         <div class="drawer-label">范围</div>
-        <div class="btn-row wrap">
-          <aicode-button compact variant="primary" :disabled="busy || !scopeCount('all')" @click="copyScopedCredentials('all')">
+        <div class="btn-row wrap start">
+          <aicode-button compact :variant="exportScope === 'all' ? 'primary' : undefined" :disabled="busy || !scopeCount('all')" @click="exportScope = 'all'">
             全部（{{ scopeCount('all') }}）
           </aicode-button>
-          <aicode-button compact :disabled="busy || !scopeCount('cn')" @click="copyScopedCredentials('cn')">
+          <aicode-button compact :variant="exportScope === 'cn' ? 'primary' : undefined" :disabled="busy || !scopeCount('cn')" @click="exportScope = 'cn'">
             国内（{{ scopeCount('cn') }}）
           </aicode-button>
-          <aicode-button compact :disabled="busy || !scopeCount('global')" @click="copyScopedCredentials('global')">
+          <aicode-button compact :variant="exportScope === 'global' ? 'primary' : undefined" :disabled="busy || !scopeCount('global')" @click="exportScope = 'global'">
             国外（{{ scopeCount('global') }}）
           </aicode-button>
         </div>
       </div>
-      <p class="hint-text">导出内容含登录令牌，点按后复制到剪贴板，可直接粘贴到另一版本的「添加账号 → 导入」。API Key 账号不包含在内。</p>
+      <div class="btn-row">
+        <aicode-button compact variant="primary" :disabled="busy || !scopeCount(exportScope)" @click="copyScopedCredentials(exportScope)">
+          {{ busy ? '导出中…' : '导出' }}
+        </aicode-button>
+      </div>
+      <p class="hint-text">先选范围，再点「导出」，内容会复制到剪贴板，可直接粘贴到另一版本的「添加账号 → 导入」。API Key 账号不包含在内。</p>
     </div>
   </aicode-bottom-sheet>
 
@@ -340,6 +345,12 @@ let loginTimer: number | null = null;
 const orderSheetOpen = ref(false);
 const orderTarget = ref<AccountItem | null>(null);
 const exportSheetOpen = ref(false);
+const exportScope = ref<'all' | 'cn' | 'global'>('all');
+
+function openExport(): void {
+  exportScope.value = 'all';
+  exportSheetOpen.value = true;
+}
 const removeOpen = ref(false);
 const removeTarget = ref<AccountItem | null>(null);
 const removing = ref(false);
@@ -423,46 +434,59 @@ async function loadAccounts(): Promise<void> {
   }
 }
 
+function markQuotaBusy(id: string, busy: boolean): void {
+  const next = { ...quotaRefreshingIds.value };
+  if (busy) next[id] = true;
+  else delete next[id];
+  quotaRefreshingIds.value = next;
+}
+
 function isQuotaBusy(id: string): boolean {
-  return quotaLoading.value || quotaRefreshingIds.value[id] === true;
+  return quotaRefreshingIds.value[id] === true;
+}
+
+async function fetchQuotaOne(account: AccountItem, refresh: boolean): Promise<void> {
+  const res = await invoke<{ results: Array<{ id: string; quota: QuotaResult }> }>(
+    'ui.quota',
+    refresh ? { id: account.id, refresh: true } : { id: account.id }
+  );
+  const item = (res.results || [])[0];
+  if (item) quotas.value = { ...quotas.value, [item.id]: item.quota };
 }
 
 async function refreshQuotaOne(account: AccountItem): Promise<void> {
   if (isQuotaBusy(account.id)) return;
-  quotaRefreshingIds.value = { ...quotaRefreshingIds.value, [account.id]: true };
+  markQuotaBusy(account.id, true);
   try {
-    const res = await invoke<{ results: Array<{ id: string; quota: QuotaResult }> }>('ui.quota', {
-      id: account.id,
-      refresh: true
-    });
-    const item = (res.results || [])[0];
-    if (item) quotas.value = { ...quotas.value, [item.id]: item.quota };
+    await fetchQuotaOne(account, true);
   } catch (e) {
     await toast(`刷新额度失败：${msg(e)}`);
   } finally {
-    const next = { ...quotaRefreshingIds.value };
-    delete next[account.id];
-    quotaRefreshingIds.value = next;
+    markQuotaBusy(account.id, false);
   }
 }
 
 async function loadQuota(refresh = false): Promise<void> {
   if (quotaLoading.value || anyQuotaRefreshing.value) return;
-  if (!accounts.value.length) {
+  const list = accounts.value;
+  if (!list.length) {
     quotas.value = {};
     return;
   }
   quotaLoading.value = true;
   try {
-    const res = await invoke<{ results: Array<{ id: string; quota: QuotaResult }> }>(
-      'ui.quota',
-      refresh ? { refresh: true } : {}
+    await Promise.all(
+      list.map(async (account) => {
+        markQuotaBusy(account.id, true);
+        try {
+          await fetchQuotaOne(account, refresh);
+        } catch {
+          // 单个账号失败不阻塞其他账号
+        } finally {
+          markQuotaBusy(account.id, false);
+        }
+      })
     );
-    const map: Record<string, QuotaResult> = {};
-    for (const item of res.results || []) map[item.id] = item.quota;
-    quotas.value = map;
-  } catch {
-    // 额度读取失败不阻塞账号列表
   } finally {
     quotaLoading.value = false;
   }
@@ -836,13 +860,20 @@ async function startCheckin(id?: string): Promise<void> {
     checkinPendingIds.value = { ...checkinPendingIds.value, [id]: true };
   } else {
     if (checkinBatchRunning.value) return;
+    if (accounts.value.length && accounts.value.every((account) => isCheckinBusy(account.id))) {
+      await toast('账号都在签到中');
+      return;
+    }
     checkinBatchPending.value = true;
   }
   try {
     const job = await invoke<CheckinJob>('ui.checkin', id ? { id } : {});
-    trackCheckinJob(job);
-    if (job.running) ensureCheckinTimer();
-    else await handleCheckinDone([job]);
+    if (job.running) {
+      trackCheckinJob(job);
+      ensureCheckinTimer();
+    } else if ((job.results || []).length) {
+      await handleCheckinDone([job]);
+    }
   } catch (e) {
     await toast(`签到失败：${msg(e)}`);
   } finally {
@@ -1126,6 +1157,11 @@ onUnmounted(() => {
   display: flex;
   gap: 5px;
   align-items: center;
+  justify-content: flex-end;
+}
+
+.btn-row.start {
+  justify-content: flex-start;
 }
 
 .btn-row.wrap {

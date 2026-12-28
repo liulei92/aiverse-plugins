@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { REGION_IDS, cliAgent, getRegion, type RegionId } from './regions';
 import { endpointOf, remoteConfigForKey, signedHeaders, type SignIn } from './workbuddy';
+import { keepAliveFetch } from './http';
 
 export interface CatalogModel {
   id: string;
@@ -262,11 +263,16 @@ function signInOf(account: CatalogAccount): SignIn {
   };
 }
 
+type CatalogFetch = (
+  url: string,
+  init: { method?: string; headers?: Record<string, string>; signal?: AbortSignal }
+) => Promise<Response>;
+
 async function getJson(
   url: string,
   headers: Record<string, string>,
   timeoutMs: number,
-  fetchImpl: typeof fetch
+  fetchImpl: CatalogFetch
 ): Promise<{ res: Response; env: Record<string, unknown> | null }> {
   const res = await fetchImpl(url, { method: 'GET', headers, signal: AbortSignal.timeout(timeoutMs) });
   const text = await res.text().catch(() => '');
@@ -380,7 +386,7 @@ export async function fetchLiveModels(
   options: CatalogLoadOptions = {}
 ): Promise<CatalogModel[]> {
   const regionCfg = getRegion(region);
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl: CatalogFetch = options.fetchImpl ?? keepAliveFetch;
   const now = options.now ?? Date.now();
   const headers = configHeaders(region, account);
   const endpoint = endpointOf(regionCfg, signInOf(account));

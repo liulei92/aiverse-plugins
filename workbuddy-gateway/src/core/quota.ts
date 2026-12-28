@@ -1,4 +1,4 @@
-import { keepAliveFetch, type SimpleResponse } from './http';
+import { keepAliveFetch } from './http';
 import * as tokens from './tokens';
 import { getRegion, type RegionId } from './regions';
 import { domainOf, endpointOf, enterpriseHeaders } from './workbuddy';
@@ -218,7 +218,7 @@ function meterEndpoint(region: RegionId, account: QuotaAccount): string {
 type MeterFetch = (
   url: string,
   init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }
-) => Promise<SimpleResponse>;
+) => Promise<Response>;
 
 export async function meterRequest(
   region: RegionId,

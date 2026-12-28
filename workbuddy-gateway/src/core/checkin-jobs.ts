@@ -58,11 +58,24 @@ export function startCheckinJob(
   options: CheckinOptions & { concurrency?: number; batch?: boolean } = {}
 ): CheckinJobSnapshot {
   const fresh = items.filter((item) => !runningIds.has(item.id));
-  if (fresh.length === 0 && items.length > 0) {
-    const running = [...jobs.values()]
-      .reverse()
-      .find((job) => job.running && items.some((item) => job.ids.includes(item.id)));
+  if (fresh.length === 0) {
+    const running = items.length
+      ? [...jobs.values()]
+          .reverse()
+          .find((job) => job.running && items.some((item) => job.ids.includes(item.id)))
+      : undefined;
     if (running) return snapshot(running);
+    return {
+      jobId: '',
+      batch: options.batch === true,
+      ids: [],
+      running: false,
+      startedAt: Date.now(),
+      finishedAt: Date.now(),
+      total: 0,
+      completed: 0,
+      results: []
+    };
   }
   const job: CheckinJob = {
     id: randomBytes(6).toString('hex'),

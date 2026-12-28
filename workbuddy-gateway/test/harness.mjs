@@ -2098,7 +2098,7 @@ test('quota：套餐列表 paid/free 并发拉取，分页按各自列表计数'
   assert.deepEqual(calls.filter((c) => !c.paid).map((c) => c.page), [1, 2]);
 });
 
-test('quotaFor：批量跳过停用账号、单账号超预算不拖整批', async () => {
+test('quotaFor：批量包含停用账号、单账号超预算不拖整批', async () => {
   resetTokenEnv('quota-for-budget');
   store.attachMemory();
   systemLog.reset();
@@ -2169,23 +2169,15 @@ test('quotaFor：批量跳过停用账号、单账号超预算不拖整批', asy
   assert.ok(elapsed < 1000, `慢账号不应拖住整批（${elapsed}ms）`);
   assert.deepEqual(
     results.map((item) => item.id).sort(),
-    [fast.credentialRef, slow.credentialRef].sort()
+    [fast.credentialRef, slow.credentialRef, off.credentialRef].sort()
   );
-  assert.equal(called.some((auth) => auth.includes('u-off-access')), false, '批量应跳过停用账号');
+  assert.equal(called.some((auth) => auth.includes('u-off-access')), true, '批量应包含停用账号');
+  const offRow = results.find((item) => item.id === off.credentialRef);
+  assert.ok(offRow.quota.windows.length > 0, '停用账号也应返回额度');
   const slowRow = results.find((item) => item.id === slow.credentialRef);
   assert.ok(slowRow.quota.error && slowRow.quota.error.includes('超时'), `慢账号应报超时：${slowRow.quota.error}`);
   const fastRow = results.find((item) => item.id === fast.credentialRef);
   assert.ok(fastRow.quota.windows.length > 0, '正常账号应返回额度');
-  const calledSingle = [];
-  const single = await common.quotaFor({
-    id: off.credentialRef,
-    fetchImpl: async (url, init) => {
-      calledSingle.push(new Headers(init?.headers).get('authorization') || '');
-      return fetchImpl(url, init);
-    }
-  });
-  assert.equal(single.length, 1);
-  assert.equal(calledSingle.some((auth) => auth.includes('u-off-access')), true, '按 id 刷新可包含停用账号');
 });
 
 test('quota：慢查询写耗时日志（含 token/summary/packages 分段）', async () => {
@@ -2222,6 +2214,17 @@ test('quota：慢查询写耗时日志（含 token/summary/packages 分段）', 
 test('http：keepAliveFetch 连接复用、响应形状与中止', async () => {
   let connections = 0;
   const server = http.createServer((req, res) => {
+    if (req.url === '/hang') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
+      res.write('a');
+      return;
+    }
+    if (req.url === '/stream') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
+      res.write('a');
+      setTimeout(() => res.end('b'), 20);
+      return;
+    }
     if (req.url === '/slow') {
       setTimeout(() => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -2247,13 +2250,34 @@ test('http：keepAliveFetch 连接复用、响应形状与中止', async () => {
     assert.equal(first.status, 200);
     assert.equal(first.headers.get('x-test'), 'yes');
     assert.equal(await first.text(), '{"ok":true}');
+    const streamed = await httpClient.keepAliveFetch(`${base}/stream`);
+    assert.equal(streamed.headers.get('content-type'), 'text/event-stream');
+    const reader = streamed.body.getReader();
+    const decoder = new TextDecoder();
+    let streamedText = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) streamedText += decoder.decode(value, { stream: true });
+    }
+    assert.equal(streamedText, 'ab');
     await httpClient.keepAliveFetch(`${base}/b`);
     await httpClient.keepAliveFetch(`${base}/c`);
     assert.equal(connections, 1, '连续请求应复用同一条连接');
     const controller = new AbortController();
     const pending = httpClient.keepAliveFetch(`${base}/slow`, { signal: controller.signal });
-    controller.abort();
-    await assert.rejects(pending, /abort/i);
+    controller.abort(new Error('上游首字节超时（300 秒）'));
+    await assert.rejects(pending, /上游首字节超时/);
+    const hangController = new AbortController();
+    const hanging = await httpClient.keepAliveFetch(`${base}/hang`, { signal: hangController.signal });
+    const hangReader = hanging.body.getReader();
+    await hangReader.read();
+    hangController.abort(new Error('非流式聚合超时'));
+    await assert.rejects(hangReader.read(), /非流式聚合超时/);
+    const idle = await httpClient.keepAliveFetch(`${base}/hang`, { idleTimeoutMs: 60 });
+    const idleReader = idle.body.getReader();
+    await idleReader.read();
+    await assert.rejects(idleReader.read(), /没有数据/);
   } finally {
     server.closeAllConnections?.();
     server.close();
@@ -3026,6 +3050,15 @@ test('checkinItemsFor：批量签到包含已停用账号', async () => {
   assert.deepEqual(batch.map((item) => item.id).sort(), [on.credentialRef, off.credentialRef].sort());
   const single = await common.checkinItemsFor({ id: off.credentialRef });
   assert.deepEqual(single.map((item) => item.id), [off.credentialRef]);
+});
+
+test('checkinJobs：没有可签到账号时不建空任务', () => {
+  checkinJobs.resetCheckinJobs();
+  const snapshot = checkinJobs.startCheckinJob([], { batch: true });
+  assert.equal(snapshot.running, false);
+  assert.equal(snapshot.jobId, '');
+  assert.equal(snapshot.total, 0);
+  assert.equal(checkinJobs.checkinJobSnapshots().length, 0);
 });
 
 test('checkinJobs：多账号任务并发独立、按账号去重与批量跳过运行中账号', async () => {

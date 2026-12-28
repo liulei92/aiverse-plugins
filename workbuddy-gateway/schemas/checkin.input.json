@@ -3,7 +3,7 @@
   "properties": {
     "id": {
       "type": "string",
-      "description": "账号 id；留空对全部启用账号签到"
+      "description": "账号 id；留空对全部账号签到（包含已停用账号）"
     },
     "force": {
       "type": "boolean",

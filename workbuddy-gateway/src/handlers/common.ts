@@ -193,9 +193,7 @@ export async function quotaFor(
 ): Promise<QuotaAccountResult[]> {
   const cfg = readConfig();
   const list = await listAccountsSafe();
-  const filtered = args.id
-    ? list.filter((account) => account.credentialRef === String(args.id))
-    : list.filter((account) => account.enabled !== false);
+  const filtered = args.id ? list.filter((account) => account.credentialRef === String(args.id)) : list;
   if (args.id && filtered.length === 0) throw new Error('账号不存在');
   const rows = freeWindow.readCallRowsSync();
   const deps = makeTokenDeps({

@@ -2402,6 +2402,103 @@ __export(catalog_exports, {
   snapshotModels: () => snapshotModels
 });
 import { createHash as createHash4 } from "node:crypto";
+
+// src/core/http.ts
+var http_exports = {};
+__export(http_exports, {
+  keepAliveFetch: () => keepAliveFetch
+});
+import http from "node:http";
+import https from "node:https";
+var httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 6e4, maxSockets: 64 });
+var httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 6e4, maxSockets: 64 });
+function send(target, options, onResponse) {
+  if (target.protocol === "http:") return http.request(target, { ...options, agent: httpAgent }, onResponse);
+  return https.request(target, { ...options, agent: httpsAgent }, onResponse);
+}
+function toHeaders(raw) {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === void 0) continue;
+    if (Array.isArray(value)) for (const item of value) headers.append(key, item);
+    else headers.set(key, String(value));
+  }
+  return headers;
+}
+function keepAliveFetch(url, init = {}) {
+  const target = new URL(url);
+  const method = (init.method ?? "GET").toUpperCase();
+  const headers = { ...init.headers ?? {} };
+  const body = init.body;
+  if (body !== void 0 && !Object.keys(headers).some((key) => key.toLowerCase() === "content-length")) {
+    headers["Content-Length"] = String(Buffer.byteLength(body));
+  }
+  const reasonOf = (fallback) => init.signal?.aborted && init.signal.reason !== void 0 ? init.signal.reason : fallback;
+  const idleMs = Number(init.idleTimeoutMs) > 0 ? Number(init.idleTimeoutMs) : 0;
+  return new Promise((resolve, reject) => {
+    const req = send(target, { method, headers, signal: init.signal }, (res) => {
+      const status = res.statusCode ?? 0;
+      if (status === 204 || status === 205 || status === 304) {
+        res.resume();
+        resolve(new Response(null, { status, headers: toHeaders(res.headers) }));
+        return;
+      }
+      let idleTimer = null;
+      let idleFail = null;
+      const stopIdle = () => {
+        if (idleTimer) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
+        }
+      };
+      const touchIdle = () => {
+        if (!idleMs) return;
+        stopIdle();
+        idleTimer = setTimeout(() => {
+          const error = new Error(`\u4E0A\u6E38\u8FDE\u7EED ${Math.round(idleMs / 1e3)} \u79D2\u6CA1\u6709\u6570\u636E`);
+          if (idleFail) idleFail(error);
+          res.destroy();
+        }, idleMs);
+      };
+      const stream = new ReadableStream({
+        start(controller) {
+          const fail = (error) => {
+            stopIdle();
+            try {
+              controller.error(reasonOf(error));
+            } catch {
+            }
+          };
+          idleFail = fail;
+          touchIdle();
+          res.on("data", (chunk) => {
+            touchIdle();
+            controller.enqueue(new Uint8Array(chunk));
+          });
+          res.on("end", () => {
+            stopIdle();
+            try {
+              controller.close();
+            } catch {
+            }
+          });
+          res.on("error", fail);
+          res.on("aborted", () => fail(new Error("\u4E0A\u6E38\u8FDE\u63A5\u5DF2\u65AD\u5F00")));
+        },
+        cancel() {
+          stopIdle();
+          res.destroy();
+        }
+      });
+      resolve(new Response(stream, { status, headers: toHeaders(res.headers) }));
+    });
+    req.on("error", (error) => reject(reasonOf(error)));
+    if (body !== void 0) req.write(body);
+    req.end();
+  });
+}
+
+// src/core/catalog.ts
 var CATALOG_AS_OF = "2026-12-26";
 var CATALOG_TTL_MS = 10 * 6e4;
 var CATALOG_FAILURE_TTL_MS = 6e4;
@@ -2662,7 +2759,7 @@ function parseLiveModels(region, cfg, now) {
 }
 async function fetchLiveModels(region, account, options = {}) {
   const regionCfg = getRegion(region);
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl = options.fetchImpl ?? keepAliveFetch;
   const now = options.now ?? Date.now();
   const headers = configHeaders(region, account);
   const endpoint = endpointOf(regionCfg, signInOf(account));
@@ -2916,53 +3013,6 @@ __export(quota_exports, {
   totalOf: () => totalOf,
   usageOf: () => usageOf
 });
-
-// src/core/http.ts
-var http_exports = {};
-__export(http_exports, {
-  keepAliveFetch: () => keepAliveFetch
-});
-import http from "node:http";
-import https from "node:https";
-var httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 6e4, maxSockets: 16 });
-var httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 6e4, maxSockets: 16 });
-function send(target, options, onResponse) {
-  if (target.protocol === "http:") return http.request(target, { ...options, agent: httpAgent }, onResponse);
-  return https.request(target, { ...options, agent: httpsAgent }, onResponse);
-}
-function keepAliveFetch(url, init = {}) {
-  const target = new URL(url);
-  const method = (init.method ?? "GET").toUpperCase();
-  const headers = { ...init.headers ?? {} };
-  const body = init.body;
-  if (body !== void 0 && !Object.keys(headers).some((key) => key.toLowerCase() === "content-length")) {
-    headers["Content-Length"] = String(Buffer.byteLength(body));
-  }
-  return new Promise((resolve, reject) => {
-    const req = send(target, { method, headers, signal: init.signal }, (res) => {
-      const chunks = [];
-      res.on("data", (chunk) => chunks.push(chunk));
-      res.on("error", reject);
-      res.on("end", () => {
-        const status = res.statusCode ?? 0;
-        const map = /* @__PURE__ */ new Map();
-        for (const [key, value] of Object.entries(res.headers)) {
-          map.set(key.toLowerCase(), Array.isArray(value) ? value.join(", ") : String(value ?? ""));
-        }
-        const text = Buffer.concat(chunks).toString("utf8");
-        resolve({
-          ok: status >= 200 && status < 300,
-          status,
-          headers: { get: (name) => map.get(name.toLowerCase()) ?? null },
-          text: async () => text
-        });
-      });
-    });
-    req.on("error", reject);
-    if (body !== void 0) req.write(body);
-    req.end();
-  });
-}
 
 // src/core/free-window.ts
 var free_window_exports = {};
@@ -4888,12 +4938,13 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.7";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.8";
 }
 
 // src/core/gateway.ts
 var MAX_BODY_BYTES = 8 * 1024 * 1024;
 var FIRST_BYTE_TIMEOUT_MS = 300 * 1e3;
+var BODY_IDLE_TIMEOUT_MS = 300 * 1e3;
 var NON_STREAM_TOTAL_TIMEOUT_MS = 600 * 1e3;
 var NETWORK_COOLDOWN_MS = 60 * 1e3;
 var EXHAUSTED_COOLDOWN_MS = 5 * 60 * 1e3;
@@ -5303,13 +5354,19 @@ function sendNoCandidates(res, path7, resolved, selection) {
 }
 async function postUpstream(url, headers, body, clientSignal) {
   const controller = new AbortController();
-  const onAbort = () => controller.abort(new Error("\u5BA2\u6237\u7AEF\u5DF2\u65AD\u5F00"));
-  if (clientSignal.aborted) controller.abort(new Error("\u5BA2\u6237\u7AEF\u5DF2\u65AD\u5F00"));
+  const onAbort = () => controller.abort(clientSignal.reason ?? new Error("\u5BA2\u6237\u7AEF\u5DF2\u65AD\u5F00"));
+  if (clientSignal.aborted) controller.abort(clientSignal.reason ?? new Error("\u5BA2\u6237\u7AEF\u5DF2\u65AD\u5F00"));
   else clientSignal.addEventListener("abort", onAbort, { once: true });
   const timer2 = setTimeout(() => controller.abort(new Error("\u4E0A\u6E38\u9996\u5B57\u8282\u8D85\u65F6\uFF08300 \u79D2\uFF09")), FIRST_BYTE_TIMEOUT_MS);
-  const fetchImpl = runtimeOptions.fetchImpl ?? fetch;
+  const fetchImpl = runtimeOptions.fetchImpl ?? keepAliveFetch;
   try {
-    const response = await fetchImpl(url, { method: "POST", headers, body, signal: controller.signal });
+    const response = await fetchImpl(url, {
+      method: "POST",
+      headers,
+      body,
+      signal: controller.signal,
+      idleTimeoutMs: BODY_IDLE_TIMEOUT_MS
+    });
     clearTimeout(timer2);
     return {
       response,
@@ -6924,9 +6981,20 @@ function pruneJobs() {
 }
 function startCheckinJob(items, options = {}) {
   const fresh = items.filter((item) => !runningIds.has(item.id));
-  if (fresh.length === 0 && items.length > 0) {
-    const running = [...jobs.values()].reverse().find((job2) => job2.running && items.some((item) => job2.ids.includes(item.id)));
+  if (fresh.length === 0) {
+    const running = items.length ? [...jobs.values()].reverse().find((job2) => job2.running && items.some((item) => job2.ids.includes(item.id))) : void 0;
     if (running) return snapshot2(running);
+    return {
+      jobId: "",
+      batch: options.batch === true,
+      ids: [],
+      running: false,
+      startedAt: Date.now(),
+      finishedAt: Date.now(),
+      total: 0,
+      completed: 0,
+      results: []
+    };
   }
   const job = {
     id: randomBytes4(6).toString("hex"),
@@ -7294,7 +7362,7 @@ var ACCOUNT_QUOTA_BUDGET_MS = 2e4;
 async function quotaFor(args = {}) {
   const cfg = readConfig();
   const list3 = await listAccountsSafe();
-  const filtered = args.id ? list3.filter((account) => account.credentialRef === String(args.id)) : list3.filter((account) => account.enabled !== false);
+  const filtered = args.id ? list3.filter((account) => account.credentialRef === String(args.id)) : list3;
   if (args.id && filtered.length === 0) throw new Error("\u8D26\u53F7\u4E0D\u5B58\u5728");
   const rows = readCallRowsSync();
   const deps = makeTokenDeps({

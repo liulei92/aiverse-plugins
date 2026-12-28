@@ -65,7 +65,6 @@
     <div class="group-actions">
       <aicode-button variant="primary" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存设置' }}</aicode-button>
     </div>
-    <p v-if="saveMessage" class="hint-text">{{ saveMessage }}</p>
   </aicode-group>
 </template>
 
@@ -101,7 +100,6 @@ const state = ref<StateSnapshot>({
 const loading = ref(false);
 const saving = ref(false);
 const error = ref('');
-const saveMessage = ref('');
 const portText = ref('8957');
 const lan = ref(false);
 const apiKeyText = ref('');
@@ -147,7 +145,6 @@ async function load(): Promise<void> {
 async function save(): Promise<void> {
   if (saving.value) return;
   saving.value = true;
-  saveMessage.value = '';
   try {
     const port = Number(portText.value);
     const maxAccounts = Number(maxAccountsText.value);
@@ -163,8 +160,7 @@ async function save(): Promise<void> {
       hideHarnessName: hideHarnessName.value,
       cnFlashEstimate: cnFlashEstimate.value
     });
-    saveMessage.value = res.restarted ? '已保存并重启网关' : '已保存';
-    await toast(saveMessage.value);
+    await toast(res.restarted ? '已保存并重启网关' : '已保存');
     await load();
   } catch (e) {
     await toast(`保存失败：${e instanceof Error ? e.message : String(e)}`);

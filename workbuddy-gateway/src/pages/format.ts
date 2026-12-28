@@ -72,7 +72,7 @@ export function kindLabel(kind?: string): string {
 
 export function outcomeLabel(outcome?: string): string {
   if (outcome === 'claimed') return '已领取';
-  if (outcome === 'done') return '今日已签';
+  if (outcome === 'done') return '已签';
   if (outcome === 'inactive') return '活动未开放';
   if (outcome === 'ineligible') return '不可签';
   if (outcome === 'failed') return '失败';
