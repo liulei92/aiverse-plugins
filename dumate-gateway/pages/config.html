@@ -50,9 +50,13 @@
   .cooldown-row:last-of-type { border-bottom: 0; }
   .grow { flex: 1; min-width: 0; }
   .t { font-size: .95em; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .t-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .acct-row { display: flex; flex-direction: column; gap: 2px; padding: 9px 13px; border-top: 1px solid var(--aiverse-subtle-border, #f4f4f8); }
+  .acct-row:first-child { border-top: none; }
+  .acct-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .t-name { flex: 1; min-width: 0; font-size: .95em; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .t-row .pill, .t-row .aicode-switch { flex: none; }
+  .acct-head .pill, .acct-head .aicode-switch { flex: none; }
+  .acct-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+  .acct-actions .more-btn { margin-left: auto; }
   .s { margin-top: 2px; font-size: .76em; color: var(--aiverse-on-surface-variant, #7a7a84); line-height: 1.45; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .actions { display: flex; gap: 6px; flex: none; align-items: center; }
@@ -227,29 +231,27 @@
       <div class="card-b">
         <div v-if="!accounts.length" class="empty">还没有账号，先在下面添加</div>
         <template v-for="a in accounts" :key="a.uid">
-        <div class="row">
-          <div class="grow">
-            <div class="t-row">
-              <span class="t-name">{{ a.name || ('账号 ' + a.uidSuffix) }}</span>
-              <span v-if="a.valid === 'invalid'" class="pill bad">登录失效</span>
-              <span v-else-if="!a.enabled" class="pill">已停用</span>
-              <aicode-switch :model-value="a.enabled" @update:model-value="(v) => toggle(a, v)"></aicode-switch>
-            </div>
-            <div class="s">
-              {{ a.credit === null || a.credit === undefined ? '积分未刷新' : (a.credit + ' 积分') }}
-              · {{ a.checkinToday ? '今日已签到' : '今日未签到' }}
-              · {{ a.uidSuffix }}<template v-if="sessionText(a)"> · {{ sessionText(a) }}</template>
-              <button v-if="activeModelCooldowns(a).length" class="pill warn" style="border:0;cursor:pointer" @click="toggleCooldowns(a.uid)">
-                {{ activeModelCooldowns(a).length }} 个模型冷却中
-              </button>
-            </div>
-            <div v-if="a.creditAt" class="s">积分刷新于 {{ time(a.creditAt) }}</div>
-            <div v-if="poolNote(a)" class="s" style="opacity:.72">{{ poolNote(a) }}</div>
+        <div class="acct-row">
+          <div class="acct-head">
+            <span class="t-name">{{ a.name || ('账号 ' + a.uidSuffix) }}</span>
+            <span v-if="a.valid === 'invalid'" class="pill bad">登录失效</span>
+            <span v-else-if="!a.enabled" class="pill">已停用</span>
+            <aicode-switch :model-value="a.enabled" @update:model-value="(v) => toggle(a, v)"></aicode-switch>
           </div>
-          <div class="actions">
+          <div class="s">
+            {{ a.credit === null || a.credit === undefined ? '积分未刷新' : (a.credit + ' 积分') }}
+            · {{ a.checkinToday ? '今日已签到' : '今日未签到' }}
+            · {{ a.uidSuffix }}<template v-if="sessionText(a)"> · {{ sessionText(a) }}</template>
+            <button v-if="activeModelCooldowns(a).length" class="pill warn" style="border:0;cursor:pointer" @click="toggleCooldowns(a.uid)">
+              {{ activeModelCooldowns(a).length }} 个模型冷却中
+            </button>
+          </div>
+          <div v-if="a.creditAt" class="s">积分刷新于 {{ time(a.creditAt) }}</div>
+          <div v-if="poolNote(a)" class="s" style="opacity:.72">{{ poolNote(a) }}</div>
+          <div class="acct-actions">
             <button class="btn" :disabled="isPointsBusy(a.uid)" @click="refreshPointsOne(a.uid)">刷新</button>
             <button class="btn" :disabled="isCheckinBusy(a.uid)" @click="checkinOne(a.uid)">{{ isCheckinBusy(a.uid) ? '签到中…' : '签到' }}</button>
-            <button class="btn ghost" aria-label="更多操作" @click="openOrder(a)">⋯</button>
+            <button class="btn ghost more-btn" aria-label="更多操作" @click="openOrder(a)">⋯</button>
           </div>
         </div>
         <div v-if="cooldownOpenUid === a.uid && activeModelCooldowns(a).length" class="cooldown-panel">

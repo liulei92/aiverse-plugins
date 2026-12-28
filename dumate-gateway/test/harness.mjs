@@ -1093,12 +1093,14 @@ await test('页面：单账号刷新按钮、开关位置与按钮顺序', () =>
   assert(html.includes("invoke('ui.points', { uid })"), '单账号刷新应调用 ui.points(uid)');
   assert(html.includes('isPointsBusy,') && html.includes('refreshPointsOne,'), '刷新忙碌态应暴露给模板');
   assert(html.includes('pointsBusy || anyPointsBusy'), '刷新全部应避开正在单刷的账号');
-  assert(html.includes('class="t-row"'), '账号标题行应为可省略的 flex 行');
-  assert(/class="t-row"[\s\S]*?aicode-switch[\s\S]*?<\/div>/.test(html), '开关应放在用户名后');
-  const row = html.slice(html.indexOf('class="t-row"'));
-  const actionsStart = row.indexOf('class="actions"');
+  assert(html.includes('class="acct-row"'), '账号行应为纵向卡片结构');
+  assert(/class="acct-head"[\s\S]*?aicode-switch[\s\S]*?<\/div>/.test(html), '开关应在标题行尾部');
+  const row = html.slice(html.indexOf('class="acct-row"'));
+  const actionsStart = row.indexOf('class="acct-actions"');
   const actions = row.slice(actionsStart, row.indexOf('aria-label="更多操作"'));
   assert(actionsStart > 0 && actions.includes('refreshPointsOne') && actions.indexOf('refreshPointsOne') < actions.indexOf('checkinOne'), '操作行按钮顺序应为 刷新 → 签到 → ⋯');
+  assert(html.includes('.acct-actions .more-btn { margin-left: auto; }'), '⋯ 应靠右');
+  assert(html.includes('class="btn ghost more-btn"'), '⋯ 按钮应带 more-btn');
 });
 
 await test('积分记录：账单与消耗明细接口参数与字段映射', async () => {
