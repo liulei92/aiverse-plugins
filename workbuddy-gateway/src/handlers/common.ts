@@ -186,25 +186,46 @@ export interface QuotaAccountResult {
   quota: quota.QuotaResult;
 }
 
-export async function quotaFor(args: { id?: string; refresh?: boolean } = {}): Promise<QuotaAccountResult[]> {
+const ACCOUNT_QUOTA_BUDGET_MS = 20_000;
+
+export async function quotaFor(
+  args: { id?: string; refresh?: boolean; fetchImpl?: typeof fetch; budgetMs?: number } = {}
+): Promise<QuotaAccountResult[]> {
   const cfg = readConfig();
   const list = await listAccountsSafe();
-  const filtered = args.id ? list.filter((account) => account.credentialRef === String(args.id)) : list;
+  const filtered = args.id
+    ? list.filter((account) => account.credentialRef === String(args.id))
+    : list.filter((account) => account.enabled !== false);
   if (args.id && filtered.length === 0) throw new Error('账号不存在');
   const rows = freeWindow.readCallRowsSync();
-  const deps = makeTokenDeps({ log: (level, message) => systemLog.push(level, message) });
+  const deps = makeTokenDeps({
+    ...(args.fetchImpl ? { fetchImpl: args.fetchImpl } : {}),
+    log: (level, message) => systemLog.push(level, message)
+  });
+  const budgetMs = Number(args.budgetMs) > 0 ? Number(args.budgetMs) : ACCOUNT_QUOTA_BUDGET_MS;
+  const budgetLabel = budgetMs >= 1000 ? `${Math.round(budgetMs / 1000)} 秒` : `${budgetMs} 毫秒`;
   return Promise.all(
     filtered.map(async (account) => {
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, budgetMs);
       try {
         const result = await quota.fetchQuota(account, {
+          ...(args.fetchImpl ? { fetchImpl: args.fetchImpl } : {}),
           now: Date.now(),
           refresh: args.refresh === true,
           cnFlashEstimate: cfg.cnFlashEstimate === true,
           rows,
           tokenDeps: deps,
+          signal: controller.signal,
           log: (level, message) => systemLog.push(level, message)
         });
-        return { id: account.credentialRef, name: account.name, region: account.region, quota: result };
+        const quotaResult =
+          timedOut && result.error === '已取消' ? { ...result, error: `额度查询超时（${budgetLabel}）` } : result;
+        return { id: account.credentialRef, name: account.name, region: account.region, quota: quotaResult };
       } catch (error) {
         return {
           id: account.credentialRef,
@@ -215,9 +236,15 @@ export async function quotaFor(args: { id?: string; refresh?: boolean } = {}): P
             windows: [],
             fetchedAt: Date.now(),
             signIn: 'kept' as const,
-            error: error instanceof Error ? error.message : String(error)
+            error: timedOut
+              ? `额度查询超时（${budgetLabel}）`
+              : error instanceof Error
+                ? error.message
+                : String(error)
           }
         };
+      } finally {
+        clearTimeout(timer);
       }
     })
   );

@@ -36,7 +36,7 @@
         <aicode-button compact :disabled="checkinBatchRunning || !accounts.length" @click="startCheckin()">
           {{ checkinBatchRunning ? '签到中…' : '全部签到' }}
         </aicode-button>
-        <aicode-button compact :disabled="quotaLoading || !accounts.length" @click="loadQuota(true)">
+        <aicode-button compact :disabled="quotaLoading || anyQuotaRefreshing || !accounts.length" @click="loadQuota(true)">
           {{ quotaLoading ? '额度中…' : '刷新额度' }}
         </aicode-button>
       </div>
@@ -82,8 +82,9 @@
             <span>最近登录 {{ fmtAgo(account.lastLoginAt) }}</span>
             <span v-if="quotaOf(account)?.plan" class="pill">{{ quotaOf(account)?.plan }}</span>
           </div>
-          <quota-windows :windows="quotaOf(account)?.windows || []" :error="quotaOf(account)?.error" :notice="quotaOf(account)?.notice" :loading="quotaLoading" />
+          <quota-windows :windows="quotaOf(account)?.windows || []" :error="quotaOf(account)?.error" :notice="quotaOf(account)?.notice" :loading="isQuotaBusy(account.id)" />
           <div class="account-actions">
+            <aicode-button compact :disabled="isQuotaBusy(account.id)" @click="refreshQuotaOne(account)">刷新</aicode-button>
             <aicode-button compact :disabled="isCheckinBusy(account.id)" @click="startCheckin(account.id)">
               {{ isCheckinBusy(account.id) ? '签到中…' : '签到' }}
             </aicode-button>
@@ -306,6 +307,8 @@ const collapsedIds = ref<Record<string, boolean>>({});
 const quotas = ref<Record<string, QuotaResult>>({});
 const loading = ref(false);
 const quotaLoading = ref(false);
+const quotaRefreshingIds = ref<Record<string, boolean>>({});
+const anyQuotaRefreshing = computed(() => Object.keys(quotaRefreshingIds.value).length > 0);
 const error = ref('');
 const exportPath = ref('');
 const exportTargetName = ref('');
@@ -420,7 +423,31 @@ async function loadAccounts(): Promise<void> {
   }
 }
 
+function isQuotaBusy(id: string): boolean {
+  return quotaLoading.value || quotaRefreshingIds.value[id] === true;
+}
+
+async function refreshQuotaOne(account: AccountItem): Promise<void> {
+  if (isQuotaBusy(account.id)) return;
+  quotaRefreshingIds.value = { ...quotaRefreshingIds.value, [account.id]: true };
+  try {
+    const res = await invoke<{ results: Array<{ id: string; quota: QuotaResult }> }>('ui.quota', {
+      id: account.id,
+      refresh: true
+    });
+    const item = (res.results || [])[0];
+    if (item) quotas.value = { ...quotas.value, [item.id]: item.quota };
+  } catch (e) {
+    await toast(`刷新额度失败：${msg(e)}`);
+  } finally {
+    const next = { ...quotaRefreshingIds.value };
+    delete next[account.id];
+    quotaRefreshingIds.value = next;
+  }
+}
+
 async function loadQuota(refresh = false): Promise<void> {
+  if (quotaLoading.value || anyQuotaRefreshing.value) return;
   if (!accounts.value.length) {
     quotas.value = {};
     return;

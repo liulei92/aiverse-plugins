@@ -24,3 +24,4 @@ export * as accountView from '../src/core/account-view';
 export * as tokenDeps from '../src/core/token-deps';
 export * as instance from '../src/core/instance';
 export * as common from '../src/handlers/common';
+export * as httpClient from '../src/core/http';

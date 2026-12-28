@@ -44,7 +44,7 @@ if (!existsSync(bundle) || newestSourceMtime() > statSync(bundle).mtimeMs) {
   }
 }
 
-const { regions, workbuddy: wb, accounts, store, tokens, lock, pool, state, gateway, logs, catalog, quota, freeWindow, checkin, login, checkinJobs, systemLog, accountView, chatMessages, instance, common } = await import(pathToFileURL(bundle).href);
+const { regions, workbuddy: wb, accounts, store, tokens, lock, pool, state, gateway, logs, catalog, quota, freeWindow, checkin, login, checkinJobs, systemLog, accountView, chatMessages, instance, common, httpClient } = await import(pathToFileURL(bundle).href);
 
 const tests = [];
 function test(name, fn) {
@@ -2063,6 +2063,201 @@ test('quota：企业额度、API Key 未知、401 续期重试与 listedExtra �
   assert.equal(extraWindow.runsOutAt, new Date(now + 3 * 86400_000).toISOString());
   const totalWindow = listed.windows.find((w) => w.name === 'Total credits');
   assert.equal(totalWindow.display, '125 / 540');
+});
+
+test('quota：套餐列表 paid/free 并发拉取，分页按各自列表计数', async () => {
+  const now = Date.parse('2026-12-26T04:00:00Z');
+  const account = { region: 'cn', uid: 'u-page', domain: '', kind: 'oauth', access: 'a', refresh: 'r', expiresAt: now + 3600_000 };
+  const paidAccounts = [{ PackageCode: 'PAID-1', Status: 0 }];
+  const freePage1 = Array.from({ length: 200 }, (_, i) => ({ PackageCode: `FREE-${i}`, Status: 0 }));
+  const freePage2 = [{ PackageCode: 'FREE-200', Status: 0 }];
+  let released = 0;
+  let barrierResolve;
+  const barrier = new Promise((resolve) => {
+    barrierResolve = resolve;
+  });
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const u = new URL(String(url));
+    const body = JSON.parse(String(init?.body || '{}'));
+    const isPaid = u.pathname.endsWith('paid-packages');
+    calls.push({ paid: isPaid, page: body.PageNumber });
+    released += 1;
+    if (released === 2) barrierResolve(true);
+    const together = await Promise.race([
+      barrier,
+      new Promise((resolve) => setTimeout(() => resolve(false), 300))
+    ]);
+    assert.equal(together, true, 'paid 与 free 应并发发出');
+    if (isPaid) return jsonResponse({ code: 0, data: { Accounts: paidAccounts, TotalCount: paidAccounts.length } });
+    if (body.PageNumber === 1) return jsonResponse({ code: 0, data: { Accounts: freePage1, TotalCount: 201 } });
+    return jsonResponse({ code: 0, data: { Accounts: freePage2, TotalCount: 201 } });
+  };
+  const list = await quota.packagesOf('cn', account, { fetchImpl, now });
+  assert.equal(list.length, 202, '免费列表应翻到第 2 页（不被付费列表条数提前截断）');
+  assert.deepEqual(calls.filter((c) => !c.paid).map((c) => c.page), [1, 2]);
+});
+
+test('quotaFor：批量跳过停用账号、单账号超预算不拖整批', async () => {
+  resetTokenEnv('quota-for-budget');
+  store.attachMemory();
+  systemLog.reset();
+  const now = Date.parse('2026-12-26T04:00:00Z');
+  const exp = Date.now() + 3600_000;
+  const save = (uid, name) =>
+    accounts.saveAccount(
+      {
+        name,
+        uid,
+        nickname: name,
+        region: 'cn',
+        domain: '',
+        enterpriseId: '',
+        enterpriseName: '',
+        kind: 'oauth',
+        access: `${uid}-access`,
+        refresh: `${uid}-refresh`,
+        expiresAt: exp,
+        refreshExpiresAt: 0,
+        tokenType: 'Bearer',
+        lastLoginAt: now
+      },
+      now
+    );
+  const fast = await save('u-fast', 'Fast');
+  const slow = await save('u-slow', 'Slow');
+  const off = await save('u-off', 'Off');
+  await accounts.setAccountEnabled({ region: 'cn', uid: 'u-off' }, false);
+  const called = [];
+  const fetchImpl = async (url, init) => {
+    const u = new URL(String(url));
+    const auth = new Headers(init?.headers).get('authorization') || '';
+    called.push(auth);
+    if (auth.includes('u-slow-access')) {
+      await new Promise((resolve, reject) => {
+        const signal = init?.signal;
+        const fail = () => reject(new DOMException('aborted', 'AbortError'));
+        if (signal?.aborted) return fail();
+        const timer = setTimeout(resolve, 5000);
+        signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            fail();
+          },
+          { once: true }
+        );
+      });
+      return jsonResponse({ code: 0, data: {} });
+    }
+    if (u.pathname.endsWith('summary')) {
+      return jsonResponse({
+        code: 0,
+        data: {
+          IsPaidUser: true,
+          SubscriptionPackageCode: 'TCACA_code_002_AkiJS3ZHF5',
+          CreditGroups: [{ Kind: 'plan_base', CycleTotalCapacity: '1000', CycleUsedCapacity: '100' }],
+          Packages: [{ PackageCode: 'TCACA_code_002_AkiJS3ZHF5', CycleTotalCapacity: '1000', CycleUsedCapacity: '100' }]
+        }
+      });
+    }
+    return jsonResponse({ code: 0, data: { Accounts: [], TotalCount: 0 } });
+  };
+  const startedAt = Date.now();
+  const results = await common.quotaFor({ refresh: true, fetchImpl, budgetMs: 100 });
+  const elapsed = Date.now() - startedAt;
+  assert.ok(elapsed < 1000, `慢账号不应拖住整批（${elapsed}ms）`);
+  assert.deepEqual(
+    results.map((item) => item.id).sort(),
+    [fast.credentialRef, slow.credentialRef].sort()
+  );
+  assert.equal(called.some((auth) => auth.includes('u-off-access')), false, '批量应跳过停用账号');
+  const slowRow = results.find((item) => item.id === slow.credentialRef);
+  assert.ok(slowRow.quota.error && slowRow.quota.error.includes('超时'), `慢账号应报超时：${slowRow.quota.error}`);
+  const fastRow = results.find((item) => item.id === fast.credentialRef);
+  assert.ok(fastRow.quota.windows.length > 0, '正常账号应返回额度');
+  const calledSingle = [];
+  const single = await common.quotaFor({
+    id: off.credentialRef,
+    fetchImpl: async (url, init) => {
+      calledSingle.push(new Headers(init?.headers).get('authorization') || '');
+      return fetchImpl(url, init);
+    }
+  });
+  assert.equal(single.length, 1);
+  assert.equal(calledSingle.some((auth) => auth.includes('u-off-access')), true, '按 id 刷新可包含停用账号');
+});
+
+test('quota：慢查询写耗时日志（含 token/summary/packages 分段）', async () => {
+  resetM5Env('quota-slow-log');
+  const now = Date.parse('2026-12-26T04:00:00Z');
+  const logs = [];
+  const fetchImpl = async (url) => {
+    const u = new URL(String(url));
+    if (u.pathname.endsWith('summary')) {
+      await new Promise((resolve) => setTimeout(resolve, 1600));
+      return jsonResponse({
+        code: 0,
+        data: {
+          IsPaidUser: true,
+          SubscriptionPackageCode: 'TCACA_code_002_AkiJS3ZHF5',
+          CreditGroups: [{ Kind: 'plan_base', CycleTotalCapacity: '1000', CycleUsedCapacity: '100' }],
+          Packages: [{ PackageCode: 'TCACA_code_002_AkiJS3ZHF5', CycleTotalCapacity: '1000', CycleUsedCapacity: '100' }]
+        }
+      });
+    }
+    return jsonResponse({ code: 0, data: { Accounts: [], TotalCount: 0 } });
+  };
+  const account = { region: 'cn', uid: 'u-slow-log', domain: '', kind: 'oauth', access: 'a', refresh: 'r', expiresAt: now + 3600_000 };
+  const result = await quota.fetchQuota(account, { fetchImpl, now, log: (level, message) => logs.push({ level, message }) });
+  assert.ok(result.windows.length > 0);
+  const line = logs.find((item) => item.message.includes('额度查询'));
+  assert.ok(line, '超过 1.5s 应写耗时日志');
+  assert.ok(
+    line.message.includes('token') && line.message.includes('summary') && line.message.includes('packages'),
+    `耗时日志应含分段：${line.message}`
+  );
+});
+
+test('http：keepAliveFetch 连接复用、响应形状与中止', async () => {
+  let connections = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === '/slow') {
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"ok":1}');
+      }, 300);
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json', 'X-Test': 'yes' });
+    res.end('{"ok":true}');
+  });
+  server.on('connection', () => {
+    connections += 1;
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const first = await httpClient.keepAliveFetch(`${base}/a`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    assert.equal(first.ok, true);
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get('x-test'), 'yes');
+    assert.equal(await first.text(), '{"ok":true}');
+    await httpClient.keepAliveFetch(`${base}/b`);
+    await httpClient.keepAliveFetch(`${base}/c`);
+    assert.equal(connections, 1, '连续请求应复用同一条连接');
+    const controller = new AbortController();
+    const pending = httpClient.keepAliveFetch(`${base}/slow`, { signal: controller.signal });
+    controller.abort();
+    await assert.rejects(pending, /abort/i);
+  } finally {
+    server.closeAllConnections?.();
+    server.close();
+  }
 });
 
 test('free-window：固定窗口/cache_read/-sg/429 reset/aside/refused 与国内估算开关', () => {

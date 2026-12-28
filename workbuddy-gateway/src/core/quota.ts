@@ -1,3 +1,4 @@
+import { keepAliveFetch, type SimpleResponse } from './http';
 import * as tokens from './tokens';
 import { getRegion, type RegionId } from './regions';
 import { domainOf, endpointOf, enterpriseHeaders } from './workbuddy';
@@ -117,6 +118,7 @@ const RESOURCE_PATHS = new Set([
 ]);
 
 export const LISTS_KEPT = 30 * 60_000;
+const SLOW_QUOTA_LOG_MS = 1500;
 const SLICE = '4';
 const CODE = (n: string, s: string): string => `TCACA_code_${n}_${s}`;
 
@@ -213,6 +215,11 @@ function meterEndpoint(region: RegionId, account: QuotaAccount): string {
   });
 }
 
+type MeterFetch = (
+  url: string,
+  init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }
+) => Promise<SimpleResponse>;
+
 export async function meterRequest(
   region: RegionId,
   account: QuotaAccount,
@@ -222,7 +229,7 @@ export async function meterRequest(
   headerOverrides: { userAgent?: string; includeLanguage?: boolean } = {}
 ): Promise<unknown> {
   const regionCfg = getRegion(region);
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl: MeterFetch = options.fetchImpl ?? keepAliveFetch;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json',
@@ -664,22 +671,25 @@ export async function packagesOf(
       }
     ]
   ];
-  const out: Record<string, unknown>[] = [];
-  for (const [path, extra] of lists) {
-    for (let page = 1; page <= 10; page += 1) {
-      const data = await meterRequest(
-        region,
-        account,
-        path,
-        { PageNumber: page, PageSize: 200, Status: [0, 3], ...extra },
-        options
-      );
-      const accountsList = isRecord(data) && Array.isArray(data.Accounts) ? data.Accounts.filter(isRecord) : [];
-      out.push(...accountsList);
-      if (accountsList.length < 200 || out.length >= (isRecord(data) ? Number(data.TotalCount ?? 0) : 0)) break;
-    }
-  }
-  return out;
+  const pageItems = await Promise.all(
+    lists.map(async ([path, extra]) => {
+      const items: Record<string, unknown>[] = [];
+      for (let page = 1; page <= 10; page += 1) {
+        const data = await meterRequest(
+          region,
+          account,
+          path,
+          { PageNumber: page, PageSize: 200, Status: [0, 3], ...extra },
+          options
+        );
+        const accountsList = isRecord(data) && Array.isArray(data.Accounts) ? data.Accounts.filter(isRecord) : [];
+        items.push(...accountsList);
+        if (accountsList.length < 200 || items.length >= (isRecord(data) ? Number(data.TotalCount ?? 0) : 0)) break;
+      }
+      return items;
+    })
+  );
+  return pageItems.flat();
 }
 
 interface PackagesCacheEntry {
@@ -839,7 +849,19 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
   };
   let current = tokenAccountOf(account);
   let active = account;
+  const startedAt = Date.now();
+  const timings = { tokenMs: 0, summaryMs: 0, packagesMs: 0 };
+  const logTimings = (ok: boolean): void => {
+    const totalMs = Date.now() - startedAt;
+    if (totalMs < SLOW_QUOTA_LOG_MS) return;
+    const tag = `${account.region} 尾号 ${String(account.uid).slice(-4)}`;
+    options.log?.(
+      'info',
+      `额度查询${ok ? '' : '失败'}（${tag}）${totalMs}ms：token ${timings.tokenMs}ms / summary ${timings.summaryMs}ms / packages ${timings.packagesMs}ms`
+    );
+  };
   const fail = (error: unknown): QuotaResult => {
+    logTimings(false);
     if (options.signal?.aborted) {
       return { plan: '', windows: [], fetchedAt: now, signIn: 'kept', error: '已取消' };
     }
@@ -862,20 +884,27 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
       error: error instanceof Error ? error.message : String(error)
     };
   };
+  const tokenStart = Date.now();
   try {
     const fresh = await tokens.ensureFreshToken(current, deps);
+    timings.tokenMs = Date.now() - tokenStart;
     if (fresh.refreshed) {
       current = fresh.account;
       active = applyAccountTokens(active, current);
     }
   } catch (error) {
+    timings.tokenMs = Date.now() - tokenStart;
     return fail(error);
   }
 
   let sum: unknown;
+  const summaryStart = Date.now();
   try {
     sum = await meterRequest(account.region, active, '/billing/meter/get-user-resource-summary', {}, options);
-    if (options.signal?.aborted) return fail(new Error('已取消'));
+    if (options.signal?.aborted) {
+      timings.summaryMs = Date.now() - summaryStart;
+      return fail(new Error('已取消'));
+    }
   } catch (error) {
     if (error instanceof MeterError && error.status === 401) {
       try {
@@ -883,17 +912,21 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
         current = renewed;
         active = applyAccountTokens(active, current);
       } catch (refreshError) {
+        timings.summaryMs = Date.now() - summaryStart;
         return fail(refreshError);
       }
       try {
         sum = await meterRequest(account.region, active, '/billing/meter/get-user-resource-summary', {}, options);
       } catch (retryError) {
+        timings.summaryMs = Date.now() - summaryStart;
         return fail(retryError);
       }
     } else {
+      timings.summaryMs = Date.now() - summaryStart;
       return fail(error);
     }
   }
+  timings.summaryMs = Date.now() - summaryStart;
 
   const sumRecord = isRecord(sum) ? sum : {};
   let out: { plan: string; windows: QuotaWindow[] };
@@ -948,8 +981,10 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
         packages = cached.packages;
         packagesKept = true;
       } else {
+        const packagesStart = Date.now();
         try {
           packages = await packagesOf(account.region, active, options, now);
+          timings.packagesMs = Date.now() - packagesStart;
           if (options.signal?.aborted) return fail(new Error('已取消'));
           packageCache.set(key, {
             at: now,
@@ -960,6 +995,7 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
             ...stateNow
           });
         } catch (error) {
+          timings.packagesMs = Date.now() - packagesStart;
           if (cached && cached.day === day) {
             packages = cached.packages;
             packagesKept = true;
@@ -1027,6 +1063,7 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
   });
   for (const card of freeCards) windows.push(card as QuotaWindow);
 
+  logTimings(true);
   return {
     plan: out.plan,
     windows,

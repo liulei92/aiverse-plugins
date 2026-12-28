@@ -2188,7 +2188,7 @@ __export(gateway_exports, {
   start: () => start,
   stop: () => stop
 });
-import http from "node:http";
+import http2 from "node:http";
 import os2 from "node:os";
 
 // src/core/logs.ts
@@ -2917,6 +2917,53 @@ __export(quota_exports, {
   usageOf: () => usageOf
 });
 
+// src/core/http.ts
+var http_exports = {};
+__export(http_exports, {
+  keepAliveFetch: () => keepAliveFetch
+});
+import http from "node:http";
+import https from "node:https";
+var httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 6e4, maxSockets: 16 });
+var httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 6e4, maxSockets: 16 });
+function send(target, options, onResponse) {
+  if (target.protocol === "http:") return http.request(target, { ...options, agent: httpAgent }, onResponse);
+  return https.request(target, { ...options, agent: httpsAgent }, onResponse);
+}
+function keepAliveFetch(url, init = {}) {
+  const target = new URL(url);
+  const method = (init.method ?? "GET").toUpperCase();
+  const headers = { ...init.headers ?? {} };
+  const body = init.body;
+  if (body !== void 0 && !Object.keys(headers).some((key) => key.toLowerCase() === "content-length")) {
+    headers["Content-Length"] = String(Buffer.byteLength(body));
+  }
+  return new Promise((resolve, reject) => {
+    const req = send(target, { method, headers, signal: init.signal }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("error", reject);
+      res.on("end", () => {
+        const status = res.statusCode ?? 0;
+        const map = /* @__PURE__ */ new Map();
+        for (const [key, value] of Object.entries(res.headers)) {
+          map.set(key.toLowerCase(), Array.isArray(value) ? value.join(", ") : String(value ?? ""));
+        }
+        const text = Buffer.concat(chunks).toString("utf8");
+        resolve({
+          ok: status >= 200 && status < 300,
+          status,
+          headers: { get: (name) => map.get(name.toLowerCase()) ?? null },
+          text: async () => text
+        });
+      });
+    });
+    req.on("error", reject);
+    if (body !== void 0) req.write(body);
+    req.end();
+  });
+}
+
 // src/core/free-window.ts
 var free_window_exports = {};
 __export(free_window_exports, {
@@ -3234,6 +3281,7 @@ var RESOURCE_PATHS = /* @__PURE__ */ new Set([
   "/billing/meter/get-user-resource-free-packages"
 ]);
 var LISTS_KEPT = 30 * 6e4;
+var SLOW_QUOTA_LOG_MS = 1500;
 var SLICE = "4";
 var CODE = (n, s) => `TCACA_code_${n}_${s}`;
 var PAID_CODES = [
@@ -3316,7 +3364,7 @@ function meterEndpoint(region, account) {
 }
 async function meterRequest(region, account, path7, body = {}, options = {}, headerOverrides = {}) {
   const regionCfg = getRegion(region);
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl = options.fetchImpl ?? keepAliveFetch;
   const headers = {
     "Content-Type": "application/json",
     Accept: "application/json",
@@ -3665,22 +3713,25 @@ async function packagesOf(region, account, options = {}, now = options.now ?? Da
       }
     ]
   ];
-  const out = [];
-  for (const [path7, extra] of lists) {
-    for (let page = 1; page <= 10; page += 1) {
-      const data = await meterRequest(
-        region,
-        account,
-        path7,
-        { PageNumber: page, PageSize: 200, Status: [0, 3], ...extra },
-        options
-      );
-      const accountsList = isRecord3(data) && Array.isArray(data.Accounts) ? data.Accounts.filter(isRecord3) : [];
-      out.push(...accountsList);
-      if (accountsList.length < 200 || out.length >= (isRecord3(data) ? Number(data.TotalCount ?? 0) : 0)) break;
-    }
-  }
-  return out;
+  const pageItems = await Promise.all(
+    lists.map(async ([path7, extra]) => {
+      const items = [];
+      for (let page = 1; page <= 10; page += 1) {
+        const data = await meterRequest(
+          region,
+          account,
+          path7,
+          { PageNumber: page, PageSize: 200, Status: [0, 3], ...extra },
+          options
+        );
+        const accountsList = isRecord3(data) && Array.isArray(data.Accounts) ? data.Accounts.filter(isRecord3) : [];
+        items.push(...accountsList);
+        if (accountsList.length < 200 || items.length >= (isRecord3(data) ? Number(data.TotalCount ?? 0) : 0)) break;
+      }
+      return items;
+    })
+  );
+  return pageItems.flat();
 }
 var packageCache = /* @__PURE__ */ new Map();
 var lastBackgroundAttempt = /* @__PURE__ */ new Map();
@@ -3807,7 +3858,19 @@ async function fetchQuota(account, options = {}) {
   };
   let current = tokenAccountOf(account);
   let active = account;
+  const startedAt = Date.now();
+  const timings = { tokenMs: 0, summaryMs: 0, packagesMs: 0 };
+  const logTimings = (ok) => {
+    const totalMs = Date.now() - startedAt;
+    if (totalMs < SLOW_QUOTA_LOG_MS) return;
+    const tag = `${account.region} \u5C3E\u53F7 ${String(account.uid).slice(-4)}`;
+    options.log?.(
+      "info",
+      `\u989D\u5EA6\u67E5\u8BE2${ok ? "" : "\u5931\u8D25"}\uFF08${tag}\uFF09${totalMs}ms\uFF1Atoken ${timings.tokenMs}ms / summary ${timings.summaryMs}ms / packages ${timings.packagesMs}ms`
+    );
+  };
   const fail = (error) => {
+    logTimings(false);
     if (options.signal?.aborted) {
       return { plan: "", windows: [], fetchedAt: now, signIn: "kept", error: "\u5DF2\u53D6\u6D88" };
     }
@@ -3830,19 +3893,26 @@ async function fetchQuota(account, options = {}) {
       error: error instanceof Error ? error.message : String(error)
     };
   };
+  const tokenStart = Date.now();
   try {
     const fresh = await ensureFreshToken(current, deps);
+    timings.tokenMs = Date.now() - tokenStart;
     if (fresh.refreshed) {
       current = fresh.account;
       active = applyAccountTokens(active, current);
     }
   } catch (error) {
+    timings.tokenMs = Date.now() - tokenStart;
     return fail(error);
   }
   let sum;
+  const summaryStart = Date.now();
   try {
     sum = await meterRequest(account.region, active, "/billing/meter/get-user-resource-summary", {}, options);
-    if (options.signal?.aborted) return fail(new Error("\u5DF2\u53D6\u6D88"));
+    if (options.signal?.aborted) {
+      timings.summaryMs = Date.now() - summaryStart;
+      return fail(new Error("\u5DF2\u53D6\u6D88"));
+    }
   } catch (error) {
     if (error instanceof MeterError && error.status === 401) {
       try {
@@ -3850,17 +3920,21 @@ async function fetchQuota(account, options = {}) {
         current = renewed;
         active = applyAccountTokens(active, current);
       } catch (refreshError) {
+        timings.summaryMs = Date.now() - summaryStart;
         return fail(refreshError);
       }
       try {
         sum = await meterRequest(account.region, active, "/billing/meter/get-user-resource-summary", {}, options);
       } catch (retryError) {
+        timings.summaryMs = Date.now() - summaryStart;
         return fail(retryError);
       }
     } else {
+      timings.summaryMs = Date.now() - summaryStart;
       return fail(error);
     }
   }
+  timings.summaryMs = Date.now() - summaryStart;
   const sumRecord = isRecord3(sum) ? sum : {};
   let out;
   try {
@@ -3910,8 +3984,10 @@ async function fetchQuota(account, options = {}) {
         packages = cached.packages;
         packagesKept = true;
       } else {
+        const packagesStart = Date.now();
         try {
           packages = await packagesOf(account.region, active, options, now);
+          timings.packagesMs = Date.now() - packagesStart;
           if (options.signal?.aborted) return fail(new Error("\u5DF2\u53D6\u6D88"));
           packageCache.set(key, {
             at: now,
@@ -3922,6 +3998,7 @@ async function fetchQuota(account, options = {}) {
             ...stateNow
           });
         } catch (error) {
+          timings.packagesMs = Date.now() - packagesStart;
           if (cached && cached.day === day) {
             packages = cached.packages;
             packagesKept = true;
@@ -3987,6 +4064,7 @@ async function fetchQuota(account, options = {}) {
     models: cachedLiveModels(account.region, account, now)
   });
   for (const card of freeCards) windows.push(card);
+  logTimings(true);
   return {
     plan: out.plan,
     windows,
@@ -4810,7 +4888,7 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.6";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.7";
 }
 
 // src/core/gateway.ts
@@ -4867,7 +4945,7 @@ async function start(requestedPort = 8957, host = "127.0.0.1", options = {}) {
   runtimeOptions = options;
   poolInstance = null;
   poolSignature = "";
-  const created = http.createServer((req, res) => {
+  const created = http2.createServer((req, res) => {
     void handleRequest(req, res).catch((error) => {
       const message = error instanceof Error ? error.message : String(error);
       runtimeOptions.log?.("error", `\u7F51\u5173\u5904\u7406 ${req.method ?? ""} ${req.url ?? ""} \u5931\u8D25\uFF1A${message}`);
@@ -6909,7 +6987,7 @@ __export(instance_exports, {
   terminateProcess: () => terminateProcess
 });
 import fs4 from "node:fs";
-import http2 from "node:http";
+import http3 from "node:http";
 import path5 from "node:path";
 function probeGatewayHealth(port2, timeoutMs = 800) {
   return new Promise((resolve) => {
@@ -6919,7 +6997,7 @@ function probeGatewayHealth(port2, timeoutMs = 800) {
       settled = true;
       resolve(value);
     };
-    const req = http2.get({ host: "127.0.0.1", port: port2, path: "/health", timeout: timeoutMs }, (res) => {
+    const req = http3.get({ host: "127.0.0.1", port: port2, path: "/health", timeout: timeoutMs }, (res) => {
       if (res.statusCode !== 200) {
         res.resume();
         finish(null);
@@ -7212,25 +7290,40 @@ function writeCredentialFile(account, now = Date.now()) {
   }
   return file2;
 }
+var ACCOUNT_QUOTA_BUDGET_MS = 2e4;
 async function quotaFor(args = {}) {
   const cfg = readConfig();
   const list3 = await listAccountsSafe();
-  const filtered = args.id ? list3.filter((account) => account.credentialRef === String(args.id)) : list3;
+  const filtered = args.id ? list3.filter((account) => account.credentialRef === String(args.id)) : list3.filter((account) => account.enabled !== false);
   if (args.id && filtered.length === 0) throw new Error("\u8D26\u53F7\u4E0D\u5B58\u5728");
   const rows = readCallRowsSync();
-  const deps = makeTokenDeps({ log: (level, message) => push2(level, message) });
+  const deps = makeTokenDeps({
+    ...args.fetchImpl ? { fetchImpl: args.fetchImpl } : {},
+    log: (level, message) => push2(level, message)
+  });
+  const budgetMs = Number(args.budgetMs) > 0 ? Number(args.budgetMs) : ACCOUNT_QUOTA_BUDGET_MS;
+  const budgetLabel = budgetMs >= 1e3 ? `${Math.round(budgetMs / 1e3)} \u79D2` : `${budgetMs} \u6BEB\u79D2`;
   return Promise.all(
     filtered.map(async (account) => {
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer2 = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, budgetMs);
       try {
         const result = await fetchQuota(account, {
+          ...args.fetchImpl ? { fetchImpl: args.fetchImpl } : {},
           now: Date.now(),
           refresh: args.refresh === true,
           cnFlashEstimate: cfg.cnFlashEstimate === true,
           rows,
           tokenDeps: deps,
+          signal: controller.signal,
           log: (level, message) => push2(level, message)
         });
-        return { id: account.credentialRef, name: account.name, region: account.region, quota: result };
+        const quotaResult = timedOut && result.error === "\u5DF2\u53D6\u6D88" ? { ...result, error: `\u989D\u5EA6\u67E5\u8BE2\u8D85\u65F6\uFF08${budgetLabel}\uFF09` } : result;
+        return { id: account.credentialRef, name: account.name, region: account.region, quota: quotaResult };
       } catch (error) {
         return {
           id: account.credentialRef,
@@ -7241,9 +7334,11 @@ async function quotaFor(args = {}) {
             windows: [],
             fetchedAt: Date.now(),
             signIn: "kept",
-            error: error instanceof Error ? error.message : String(error)
+            error: timedOut ? `\u989D\u5EA6\u67E5\u8BE2\u8D85\u65F6\uFF08${budgetLabel}\uFF09` : error instanceof Error ? error.message : String(error)
           }
         };
+      } finally {
+        clearTimeout(timer2);
       }
     })
   );
@@ -7282,6 +7377,7 @@ export {
   config_exports as config,
   free_window_exports as freeWindow,
   gateway_exports as gateway,
+  http_exports as httpClient,
   instance_exports as instance,
   account_lock_exports as lock,
   login_exports as login,
