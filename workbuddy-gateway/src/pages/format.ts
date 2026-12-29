@@ -95,3 +95,31 @@ export function statusClass(status?: number): string {
   if (code === 499) return 'warn';
   return 'ok';
 }
+
+/**
+ * 页面重新可见时触发回调：宿主 ui.lifecycle 事件 + visibilitychange 兜底。
+ * 两个来源可能同时到达，按 500ms 去重；返回清理函数，在 onUnmounted 中调用。
+ */
+export function onPageVisible(callback: () => void): () => void {
+  let lastAt = 0;
+  const trigger = () => {
+    if (document.visibilityState !== 'visible') return;
+    const now = Date.now();
+    if (now - lastAt < 500) return;
+    lastAt = now;
+    callback();
+  };
+  document.addEventListener('visibilitychange', trigger);
+  let offLifecycle: (() => void) | null = null;
+  if (typeof aicode !== 'undefined' && aicode.events && typeof aicode.events.on === 'function') {
+    offLifecycle = aicode.events.on((event) => {
+      if (!event || event.name !== 'ui.lifecycle') return;
+      const payload = event.payload as { visible?: boolean } | null | undefined;
+      if (payload && payload.visible === true) trigger();
+    });
+  }
+  return () => {
+    document.removeEventListener('visibilitychange', trigger);
+    if (offLifecycle) offLifecycle();
+  };
+}

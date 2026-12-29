@@ -22,6 +22,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { invoke } from '../format';
 import { refreshGateway } from '../store';
 
 const TABS = [
@@ -42,6 +43,7 @@ function go(name: string) {
 
 onMounted(() => {
   void refreshGateway();
+  void invoke('ui.state').catch(() => {});
 });
 </script>
 

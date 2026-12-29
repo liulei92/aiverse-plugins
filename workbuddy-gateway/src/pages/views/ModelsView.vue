@@ -48,8 +48,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { fmtTokens, invoke, regionLabel, toast } from '../format';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { fmtTokens, invoke, onPageVisible, regionLabel, toast } from '../format';
 
 interface ModelItem {
   id: string;
@@ -142,8 +142,17 @@ async function load(refresh = false): Promise<void> {
   }
 }
 
+let stopVisible: (() => void) | null = null;
+
 onMounted(() => {
   void load(false);
+  stopVisible = onPageVisible(() => {
+    void load(false);
+  });
+});
+
+onUnmounted(() => {
+  stopVisible?.();
 });
 </script>
 

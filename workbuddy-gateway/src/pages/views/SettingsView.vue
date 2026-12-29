@@ -69,8 +69,8 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
-import { invoke, toast } from '../format';
+import { onMounted, onUnmounted, ref } from 'vue';
+import { invoke, onPageVisible, toast } from '../format';
 
 interface StateSnapshot {
   port: number;
@@ -129,17 +129,34 @@ function applyState(next: StateSnapshot): void {
   cnFlashEstimate.value = next.cnFlashEstimate === true;
 }
 
-async function load(): Promise<void> {
+async function load(force = false): Promise<void> {
   if (loading.value) return;
   loading.value = true;
   error.value = '';
   try {
-    applyState(await invoke<StateSnapshot>('ui.state'));
+    const next = await invoke<StateSnapshot>('ui.state');
+    // 有未保存改动时不覆盖用户草稿；保存成功后用 force 重新读入口径
+    if (!force && isDirty()) return;
+    applyState(next);
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
   } finally {
     loading.value = false;
   }
+}
+
+function isDirty(): boolean {
+  return (
+    portText.value !== String(state.value.port || 8957) ||
+    lan.value !== (state.value.lan === true) ||
+    apiKeyText.value !== (state.value.apiKey || '') ||
+    strategy.value !== (state.value.strategy || 'order') ||
+    sessionSticky.value !== (state.value.sessionSticky !== false) ||
+    maxAccountsText.value !== String(state.value.maxAccountsPerRequest || 3) ||
+    freeOnly.value !== (state.value.freeOnly === true) ||
+    hideHarnessName.value !== (state.value.hideHarnessName === true) ||
+    cnFlashEstimate.value !== (state.value.cnFlashEstimate === true)
+  );
 }
 
 async function save(): Promise<void> {
@@ -161,7 +178,7 @@ async function save(): Promise<void> {
       cnFlashEstimate: cnFlashEstimate.value
     });
     await toast(res.restarted ? '已保存并重启网关' : '已保存');
-    await load();
+    await load(true);
   } catch (e) {
     await toast(`保存失败：${e instanceof Error ? e.message : String(e)}`);
   } finally {
@@ -204,8 +221,17 @@ async function copyText(text: string, label: string): Promise<void> {
   }
 }
 
+let stopVisible: (() => void) | null = null;
+
 onMounted(() => {
   void load();
+  stopVisible = onPageVisible(() => {
+    void load();
+  });
+});
+
+onUnmounted(() => {
+  stopVisible?.();
 });
 </script>
 

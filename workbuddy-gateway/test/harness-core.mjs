@@ -4938,7 +4938,7 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.9";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.10";
 }
 
 // src/core/gateway.ts

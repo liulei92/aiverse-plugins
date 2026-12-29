@@ -46,8 +46,8 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
-import { fmtClock, fmtDuration, fmtTokens, invoke, statusClass, toast } from '../format';
+import { onMounted, onUnmounted, ref } from 'vue';
+import { fmtClock, fmtDuration, fmtTokens, invoke, onPageVisible, statusClass, toast } from '../format';
 
 interface SystemEntry {
   t: number;
@@ -116,8 +116,17 @@ async function clearLogs(): Promise<void> {
   }
 }
 
+let stopVisible: (() => void) | null = null;
+
 onMounted(() => {
   void load(false);
+  stopVisible = onPageVisible(() => {
+    void load(false);
+  });
+});
+
+onUnmounted(() => {
+  stopVisible?.();
 });
 </script>
 

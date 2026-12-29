@@ -223,6 +223,7 @@ import {
   fmtTime,
   invoke,
   kindLabel,
+  onPageVisible,
   outcomeClass,
   outcomeLabel,
   regionLabel,
@@ -921,11 +922,21 @@ async function handleCheckinDone(jobs: CheckinJob[]): Promise<void> {
   await refreshAll();
 }
 
+const VISIBLE_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+let lastVisibleRefreshAt = Date.now();
+let stopVisible: (() => void) | null = null;
+
 onMounted(() => {
   void refreshAll().then(() => resumeLogin());
+  stopVisible = onPageVisible(() => {
+    if (Date.now() - lastVisibleRefreshAt < VISIBLE_REFRESH_INTERVAL_MS) return;
+    lastVisibleRefreshAt = Date.now();
+    void refreshAll();
+  });
 });
 
 onUnmounted(() => {
+  stopVisible?.();
   stopLoginTimer();
   stopCheckinTimer();
 });

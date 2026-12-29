@@ -49,8 +49,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { fmtTime, invoke, outcomeClass, outcomeLabel, regionLabel, toast } from '../format';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { fmtTime, invoke, onPageVisible, outcomeClass, outcomeLabel, regionLabel, toast } from '../format';
 
 interface CheckinEntry {
   day?: string;
@@ -148,8 +148,21 @@ async function load(refresh = false): Promise<void> {
   }
 }
 
+const VISIBLE_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+let lastVisibleRefreshAt = Date.now();
+let stopVisible: (() => void) | null = null;
+
 onMounted(() => {
   void load(false);
+  stopVisible = onPageVisible(() => {
+    if (Date.now() - lastVisibleRefreshAt < VISIBLE_REFRESH_INTERVAL_MS) return;
+    lastVisibleRefreshAt = Date.now();
+    void load(false);
+  });
+});
+
+onUnmounted(() => {
+  stopVisible?.();
 });
 </script>
 
