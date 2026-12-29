@@ -38,8 +38,8 @@ var REGIONS = {
     authId: "workbuddy-desktop-ai",
     platform: "workbuddy-ai",
     appName: "workbuddy-ai",
-    appVersion: "5.12.5",
-    cliVersion: "2.181.0",
+    appVersion: "5.13.4",
+    cliVersion: "2.185.0",
     keysUrl: "https://www.workbuddy.ai/profile/keys",
     billingLanguage: "en",
     supportsMessages: false,
@@ -3175,6 +3175,15 @@ function freeWindowOf(rows, accountKey, now, spec, options = {}) {
   const routed = spec.refusedOnly ? options.estimate === true : false;
   return windowCard(spec, current.used, end, false, routed);
 }
+function idleWindowOf(rows, accountKey, now, spec) {
+  const asked = (Array.isArray(rows) ? rows : []).some(
+    (row) => row && rowRegion(row) === spec.region && row.accountKey === accountKey && typeof row.model === "string" && windowModel(row.model, spec) && now - rowTime(row) < FREE_WINDOW_SPAN
+  );
+  if (!asked) return null;
+  const card = windowCard(spec, 0, now, false, false);
+  delete card.resetsAt;
+  return card;
+}
 function routedWindowOf(rows, accountKey, now, spec) {
   const open = freeWindowOf(rows, accountKey, now, spec, { estimate: true });
   if (open) return open;
@@ -3205,7 +3214,7 @@ function freeWindowsFor(args) {
   if (args.region === "global") {
     for (const spec of [FREE_WINDOW_AI_DEEPSEEK, FREE_WINDOW_AI_KIMI]) {
       if (!aiWindowApplies(args.models, spec)) continue;
-      const found = freeWindowOf(rows, args.accountKey, now, spec);
+      const found = freeWindowOf(rows, args.accountKey, now, spec) ?? idleWindowOf(rows, args.accountKey, now, spec);
       if (found) out.push(found);
     }
     return out;
@@ -4938,11 +4947,11 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.10";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.11";
 }
 
 // src/core/gateway.ts
-var MAX_BODY_BYTES = 16 * 1024 * 1024;
+var MAX_BODY_BYTES = 32 * 1024 * 1024;
 var FIRST_BYTE_TIMEOUT_MS = 300 * 1e3;
 var BODY_IDLE_TIMEOUT_MS = 300 * 1e3;
 var NON_STREAM_TOTAL_TIMEOUT_MS = 600 * 1e3;

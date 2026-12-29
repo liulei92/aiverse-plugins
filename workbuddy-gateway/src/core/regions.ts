@@ -21,7 +21,7 @@ export interface RegionConfig {
   electron: ElectronProfile;
 }
 
-// 协议事实源：magpie-community/plugins packages/workbuddy 0.2.91。
+// 协议事实源：magpie-community/plugins packages/workbuddy 0.2.94。
 // 两个区域的域名、版本头与客户端 UA 都集中在这里，真机核实后改这一处。
 export const REGIONS: Record<RegionId, RegionConfig> = {
   cn: {
@@ -45,8 +45,8 @@ export const REGIONS: Record<RegionId, RegionConfig> = {
     authId: 'workbuddy-desktop-ai',
     platform: 'workbuddy-ai',
     appName: 'workbuddy-ai',
-    appVersion: '5.12.5',
-    cliVersion: '2.181.0',
+    appVersion: '5.13.4',
+    cliVersion: '2.185.0',
     keysUrl: 'https://www.workbuddy.ai/profile/keys',
     billingLanguage: 'en',
     supportsMessages: false,

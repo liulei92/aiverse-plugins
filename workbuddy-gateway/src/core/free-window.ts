@@ -241,6 +241,29 @@ export function freeWindowOf(
   return windowCard(spec, current.used, end, false, routed);
 }
 
+// 窗口结束后到下次请求打开前，最近一天问过该模型的账号仍显示一张 0 卡（不带重置时间），
+// 与上游 idleWindowOf 一致：不给不存在的结束时间编造值。
+function idleWindowOf(
+  rows: FreeWindowRow[],
+  accountKey: string,
+  now: number,
+  spec: FreeWindowSpec
+): FreeWindowCard | null {
+  const asked = (Array.isArray(rows) ? rows : []).some(
+    (row) =>
+      row &&
+      rowRegion(row) === spec.region &&
+      row.accountKey === accountKey &&
+      typeof row.model === 'string' &&
+      windowModel(row.model, spec) &&
+      now - rowTime(row) < FREE_WINDOW_SPAN
+  );
+  if (!asked) return null;
+  const card = windowCard(spec, 0, now, false, false);
+  delete card.resetsAt;
+  return card;
+}
+
 export function routedWindowOf(
   rows: FreeWindowRow[],
   accountKey: string,
@@ -277,7 +300,8 @@ export function freeWindowsFor(args: FreeWindowArgs): FreeWindowCard[] {
   if (args.region === 'global') {
     for (const spec of [FREE_WINDOW_AI_DEEPSEEK, FREE_WINDOW_AI_KIMI]) {
       if (!aiWindowApplies(args.models, spec)) continue;
-      const found = freeWindowOf(rows, args.accountKey, now, spec);
+      const found =
+        freeWindowOf(rows, args.accountKey, now, spec) ?? idleWindowOf(rows, args.accountKey, now, spec);
       if (found) out.push(found);
     }
     return out;

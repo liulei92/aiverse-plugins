@@ -64,7 +64,7 @@ type UpstreamFetch = (
   }
 ) => Promise<Response>;
 
-const MAX_BODY_BYTES = 16 * 1024 * 1024;
+const MAX_BODY_BYTES = 32 * 1024 * 1024;
 const FIRST_BYTE_TIMEOUT_MS = 300 * 1000;
 const BODY_IDLE_TIMEOUT_MS = 300 * 1000;
 const NON_STREAM_TOTAL_TIMEOUT_MS = 600 * 1000;

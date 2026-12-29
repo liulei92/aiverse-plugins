@@ -156,7 +156,7 @@ test('regions：区域常量、UA 与版本头', () => {
   assert.equal(cn.endpoint, 'https://copilot.tencent.com');
   assert.equal(global.endpoint, 'https://www.workbuddy.ai');
   assert.equal(regions.cliAgent(cn), 'WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0');
-  assert.equal(regions.cliAgent(global), 'WorkBuddy/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0');
+  assert.equal(regions.cliAgent(global), 'WorkBuddy/5.13.4 workbuddy-ai/5.13.4 CLI/2.185.0');
   assert.equal(cn.platform, 'workbuddy');
   assert.equal(global.platform, 'workbuddy-ai');
   assert.equal(cn.authId, 'workbuddy-desktop');
@@ -168,7 +168,7 @@ test('regions：区域常量、UA 与版本头', () => {
   assert.deepEqual(regions.regionOfModel('deepseek-v4.1-flash'), { region: 'cn', model: 'deepseek-v4.1-flash' });
   assert.deepEqual(regions.regionOfModel('global:claude-opus-5.5'), { region: 'global', model: 'claude-opus-5.5' });
   assert.match(regions.checkinUserAgent(cn), /WorkBuddy\/5\.13\.2 Chrome\/138\.0\.7204\.251 Electron\/37\.10\.3/);
-  assert.match(regions.checkinUserAgent(global), /WorkBuddyAI\/5\.12\.5 workbuddy-ai\/5\.12\.5/);
+  assert.match(regions.checkinUserAgent(global), /WorkBuddyAI\/5\.13\.4 workbuddy-ai\/5\.13\.4/);
 });
 
 test('区域头：OAuth / API Key / 企业头与云托管端点', () => {
@@ -192,7 +192,7 @@ test('区域头：OAuth / API Key / 企业头与云托管端点', () => {
 
   const globalHeaders = wb.signedHeaders(global, { ...cnSignIn, domain: 'www.workbuddy.ai' });
   assert.equal(globalHeaders['X-Domain'], 'www.workbuddy.ai');
-  assert.equal(globalHeaders['X-IDE-Version'], '5.12.5');
+  assert.equal(globalHeaders['X-IDE-Version'], '5.13.4');
   assert.equal(globalHeaders['User-Agent'], regions.cliAgent(global));
 
   const key = 'ck_test0000000000abcdefgh';
@@ -1174,12 +1174,12 @@ test('gateway：/v1/chat/completions 流式透传、非流式聚合、强制 str
   }
 });
 
-test('gateway：请求体超过 16MB 返回 413、客户端收到错误正文、日志记录原因', async () => {
+test('gateway：请求体超过 32MB 返回 413、客户端收到错误正文、日志记录原因', async () => {
   await resetGatewayEnv('gateway-body-limit');
   const started = await gateway.start(0, '127.0.0.1', { fetchImpl: async () => new Response('{}'), log: () => {} });
   try {
     const base = `http://127.0.0.1:${started.port}`;
-    const big = 'x'.repeat(16 * 1024 * 1024 + 1024);
+    const big = 'x'.repeat(32 * 1024 * 1024 + 1024);
 
     const chatRes = await httpJson(`${base}/v1/chat/completions`, {
       method: 'POST',
@@ -1187,7 +1187,7 @@ test('gateway：请求体超过 16MB 返回 413、客户端收到错误正文、
       body: big
     });
     assert.equal(chatRes.status, 413);
-    assert.ok(chatRes.json.error.message.includes('16MB'), chatRes.text);
+    assert.ok(chatRes.json.error.message.includes('32MB'), chatRes.text);
 
     const msgRes = await httpJson(`${base}/v1/messages`, {
       method: 'POST',
@@ -1195,13 +1195,13 @@ test('gateway：请求体超过 16MB 返回 413、客户端收到错误正文、
       body: big
     });
     assert.equal(msgRes.status, 413);
-    assert.ok(msgRes.json.error.message.includes('16MB'), msgRes.text);
+    assert.ok(msgRes.json.error.message.includes('32MB'), msgRes.text);
 
     await logs.flush();
     const entries = logs.list();
     const last = entries[entries.length - 1];
     assert.equal(last.status, 413);
-    assert.ok(last.error.includes('16MB'), JSON.stringify(last));
+    assert.ok(last.error.includes('32MB'), JSON.stringify(last));
   } finally {
     await gateway.stop();
   }
@@ -1490,7 +1490,7 @@ test('gateway：区域路由 region_unavailable 与 global 端点', async () => 
     assert.equal(calls[0].url, 'https://www.workbuddy.ai/v2/chat/completions');
     assert.equal(calls[0].body.model, 'gpt-5.5');
     assert.equal(calls[0].headers.get('x-domain'), 'www.workbuddy.ai');
-    assert.equal(calls[0].headers.get('x-ide-version'), '5.12.5');
+    assert.equal(calls[0].headers.get('x-ide-version'), '5.13.4');
     assert.equal(calls[0].headers.get('user-agent'), regions.cliAgent(regions.getRegion('global')));
   } finally {
     await gateway.stop();
@@ -2036,7 +2036,7 @@ test('quota：企业额度、API Key 未知、401 续期重试与 listedExtra �
   assert.equal(refreshCall.headers.get('x-refresh-token'), 'old-refresh');
   assert.equal(renewCalls[2].headers.get('authorization'), 'Bearer new-access');
   assert.equal(renewCalls[0].headers.get('accept-language'), 'en');
-  assert.equal(renewCalls[0].headers.get('user-agent'), 'WorkBuddy/5.12.5');
+  assert.equal(renewCalls[0].headers.get('user-agent'), 'WorkBuddy/5.13.4');
 
   resetM5Env('quota-listed-extra');
   const listedFetch = async (url) => {
@@ -4677,6 +4677,43 @@ test('free-window：国际版窗口按实时目录是否仍免费显示', () => 
 
   const emptyList = freeWindow.freeWindowsFor({ region: 'global', accountKey, now, rows, models: [] });
   assert.deepEqual(emptyList.map((card) => card.models[0]).sort(), ['deepseek-v4.1-flash', 'kimi-k3.2-flash']);
+});
+
+test('free-window：国际版窗口结束后最近一天内仍显示 0 卡（无重置时间）', () => {
+  const now = Date.parse('2026-12-30T04:00:00Z');
+  const key = 'global:me:';
+  const row = (hours, accountKey, model, region = 'global') => ({
+    t: now - hours * 3600_000,
+    kind: 'chat',
+    model,
+    region,
+    accountKey,
+    status: 200,
+    inputTokens: 9000
+  });
+  const rows = [
+    row(25, key, 'global:deepseek-v4.1-flash'),
+    row(20, key, 'global:deepseek-v4.1-flash-sg'),
+    row(6, key, 'global:kimi-k3.2-flash'),
+    row(6, 'global:kimi-only:', 'global:kimi-k3.2-flash'),
+    row(30, 'global:gone:', 'global:deepseek-v4.1-flash'),
+    row(6, 'cn:cn-user:', 'deepseek-v4.1-flash', 'cn')
+  ];
+  const cards = freeWindow.freeWindowsFor({ region: 'global', accountKey: key, now, rows });
+  assert.deepEqual(cards.map((card) => card.models[0]), ['deepseek-v4.1-flash', 'kimi-k3.2-flash']);
+  for (const card of cards) {
+    assert.equal(card.used, 0);
+    assert.equal(card.amount, 0);
+    assert.equal(card.aside, true);
+    assert.equal(card.resetsAt, undefined);
+    assert.ok(card.display.startsWith('0 / '), card.display);
+  }
+  assert.deepEqual(cards.map((card) => card.span), [86400, 18000]);
+  const kimiOnly = freeWindow.freeWindowsFor({ region: 'global', accountKey: 'global:kimi-only:', now, rows });
+  assert.deepEqual(kimiOnly.map((card) => card.models[0]), ['kimi-k3.2-flash']);
+  assert.equal(freeWindow.freeWindowsFor({ region: 'global', accountKey: 'global:gone:', now, rows }).length, 0);
+  assert.equal(freeWindow.freeWindowsFor({ region: 'global', accountKey: 'global:never:', now, rows }).length, 0);
+  assert.equal(freeWindow.freeWindowsFor({ region: 'cn', accountKey: 'cn:cn-user:', now, rows, cnFlashEstimate: false }).length, 0);
 });
 
 test('gateway：11166 返回下线提示并从 /v1/models 隐藏，成功后恢复', async () => {
