@@ -1174,6 +1174,39 @@ test('gateway：/v1/chat/completions 流式透传、非流式聚合、强制 str
   }
 });
 
+test('gateway：请求体超过 16MB 返回 413、客户端收到错误正文、日志记录原因', async () => {
+  await resetGatewayEnv('gateway-body-limit');
+  const started = await gateway.start(0, '127.0.0.1', { fetchImpl: async () => new Response('{}'), log: () => {} });
+  try {
+    const base = `http://127.0.0.1:${started.port}`;
+    const big = 'x'.repeat(16 * 1024 * 1024 + 1024);
+
+    const chatRes = await httpJson(`${base}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: big
+    });
+    assert.equal(chatRes.status, 413);
+    assert.ok(chatRes.json.error.message.includes('16MB'), chatRes.text);
+
+    const msgRes = await httpJson(`${base}/v1/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: big
+    });
+    assert.equal(msgRes.status, 413);
+    assert.ok(msgRes.json.error.message.includes('16MB'), msgRes.text);
+
+    await logs.flush();
+    const entries = logs.list();
+    const last = entries[entries.length - 1];
+    assert.equal(last.status, 413);
+    assert.ok(last.error.includes('16MB'), JSON.stringify(last));
+  } finally {
+    await gateway.stop();
+  }
+});
+
 test('gateway：Claude 走 /v1/messages，清无签名 thinking、透传 anthropic-beta、11159 重试', async () => {
   await resetGatewayEnv('gateway-messages');
   await saveGatewayAccount({ uid: 'u-1', access: 'access-1', refresh: 'refresh-1' });

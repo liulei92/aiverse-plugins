@@ -4938,11 +4938,11 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.8";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.9";
 }
 
 // src/core/gateway.ts
-var MAX_BODY_BYTES = 8 * 1024 * 1024;
+var MAX_BODY_BYTES = 16 * 1024 * 1024;
 var FIRST_BYTE_TIMEOUT_MS = 300 * 1e3;
 var BODY_IDLE_TIMEOUT_MS = 300 * 1e3;
 var NON_STREAM_TOTAL_TIMEOUT_MS = 600 * 1e3;
@@ -5118,10 +5118,10 @@ function readBody(req) {
     req.on("data", (chunk) => {
       size2 += chunk.length;
       if (size2 > MAX_BODY_BYTES) {
-        const error = new Error("\u8BF7\u6C42\u4F53\u8FC7\u5927");
+        const error = new Error(`\u8BF7\u6C42\u4F53\u8FC7\u5927\uFF08\u8D85\u8FC7 ${MAX_BODY_BYTES / 1024 / 1024}MB \u4E0A\u9650\uFF09`);
         error.code = "BODY_TOO_LARGE";
         reject(error);
-        req.destroy();
+        req.pause();
         return;
       }
       chunks.push(chunk);
@@ -5832,7 +5832,13 @@ async function handleChat(req, res) {
   } catch (error) {
     const code = error.code;
     const status = code === "BODY_TOO_LARGE" ? 413 : code === "REQUEST_ABORTED" ? 499 : 400;
-    return sendOpenAiError(res, status, error.message || "\u8BF7\u6C42\u8BFB\u53D6\u5931\u8D25", "invalid_request_error");
+    callInfo.error = error.message || "\u8BF7\u6C42\u8BFB\u53D6\u5931\u8D25";
+    if (status === 413) {
+      res.on("finish", () => req.destroy());
+      sendOpenAiError(res, status, callInfo.error, "invalid_request_error", null, { Connection: "close" });
+      return;
+    }
+    return sendOpenAiError(res, status, callInfo.error, "invalid_request_error");
   }
   let payload;
   try {
@@ -6058,7 +6064,13 @@ async function handleMessages(req, res) {
   } catch (error) {
     const code = error.code;
     const status = code === "BODY_TOO_LARGE" ? 413 : code === "REQUEST_ABORTED" ? 499 : 400;
-    return sendAnthropicError(res, status, error.message || "\u8BF7\u6C42\u8BFB\u53D6\u5931\u8D25", "invalid_request_error");
+    callInfo.error = error.message || "\u8BF7\u6C42\u8BFB\u53D6\u5931\u8D25";
+    if (status === 413) {
+      res.on("finish", () => req.destroy());
+      sendAnthropicError(res, status, callInfo.error, "invalid_request_error", { Connection: "close" });
+      return;
+    }
+    return sendAnthropicError(res, status, callInfo.error, "invalid_request_error");
   }
   const prepared = prepareMessagesBody(rawBody);
   if (!prepared.parsed) {

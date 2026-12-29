@@ -64,7 +64,7 @@ type UpstreamFetch = (
   }
 ) => Promise<Response>;
 
-const MAX_BODY_BYTES = 8 * 1024 * 1024;
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const FIRST_BYTE_TIMEOUT_MS = 300 * 1000;
 const BODY_IDLE_TIMEOUT_MS = 300 * 1000;
 const NON_STREAM_TOTAL_TIMEOUT_MS = 600 * 1000;
@@ -328,10 +328,14 @@ function readBody(req: http.IncomingMessage): Promise<string> {
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        const error = new Error('请求体过大') as Error & { code?: string };
+        const error = new Error(`请求体过大（超过 ${MAX_BODY_BYTES / 1024 / 1024}MB 上限）`) as Error & {
+          code?: string
+        };
         error.code = 'BODY_TOO_LARGE';
+        // 暂停读取即可：先让上层把 413 写回并 flush，再在 res finish 时断连，
+        // 若这里直接 req.destroy() 会先毁 socket，导致客户端收不到 413 正文。
         reject(error);
-        req.destroy();
+        req.pause();
         return;
       }
       chunks.push(chunk);
@@ -1114,7 +1118,13 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
   } catch (error) {
     const code = (error as Error & { code?: string }).code;
     const status = code === 'BODY_TOO_LARGE' ? 413 : code === 'REQUEST_ABORTED' ? 499 : 400;
-    return sendOpenAiError(res, status, (error as Error).message || '请求读取失败', 'invalid_request_error');
+    callInfo.error = (error as Error).message || '请求读取失败';
+    if (status === 413) {
+      res.on('finish', () => req.destroy());
+      sendOpenAiError(res, status, callInfo.error, 'invalid_request_error', null, { Connection: 'close' });
+      return;
+    }
+    return sendOpenAiError(res, status, callInfo.error, 'invalid_request_error');
   }
   let payload: Record<string, unknown>;
   try {
@@ -1352,7 +1362,13 @@ async function handleMessages(req: http.IncomingMessage, res: http.ServerRespons
   } catch (error) {
     const code = (error as Error & { code?: string }).code;
     const status = code === 'BODY_TOO_LARGE' ? 413 : code === 'REQUEST_ABORTED' ? 499 : 400;
-    return sendAnthropicError(res, status, (error as Error).message || '请求读取失败', 'invalid_request_error');
+    callInfo.error = (error as Error).message || '请求读取失败';
+    if (status === 413) {
+      res.on('finish', () => req.destroy());
+      sendAnthropicError(res, status, callInfo.error, 'invalid_request_error', { Connection: 'close' });
+      return;
+    }
+    return sendAnthropicError(res, status, callInfo.error, 'invalid_request_error');
   }
   const prepared = prepareMessagesBody(rawBody);
   if (!prepared.parsed) {
