@@ -35,12 +35,14 @@ TOP_LEVEL_KEYS = {
 CONTRIBUTES_KEYS = {
     "skills", "agents", "workspaceTools", "uiEntries", "tools", "hooks", "mcp", "providers",
     "sessionSources", "shizuku", "ssh", "overlay", "backup", "modelAccess", "configPage", "styleTokens",
+    "themes",
 }
 TOOL_KEYS = {"id", "title", "description", "inputSchema", "handler"}
 HOOK_KEYS = {"id", "event", "handler", "mode"}
 PROVIDER_KEYS = {"id", "name", "description", "format", "baseUrl"}
 UI_ENTRY_KEYS = {"id", "slot", "title", "page", "handler", "confirm", "icon", "picker", "presentation", "sheet"}
 RUNTIME_KEYS = {"type", "entry", "command", "dependencies", "resident"}
+THEME_REF_KEYS = {"id", "file"}
 
 PLUGIN_ID = re.compile(r"^[^\W\d_][\w-]{0,31}\.[^\W\d_][\w-]{0,31}$")
 PUBLISHER = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
@@ -204,7 +206,7 @@ def validate_manifest(manifest, manifest_path):
                 for key in ("skills", "agents", "workspaceTools", "uiEntries", "tools", "hooks", "mcp", "providers", "sessionSources")
             ) or any(
                 contributes.get(key) is not None
-                for key in ("shizuku", "ssh", "overlay", "backup", "modelAccess", "configPage", "styleTokens")
+                for key in ("shizuku", "ssh", "overlay", "backup", "modelAccess", "configPage", "styleTokens", "themes")
             )
             if not has_contribution:
                 bad("contributes", "至少要声明一项贡献")
@@ -299,10 +301,16 @@ def validate_manifest(manifest, manifest_path):
                 if icon is not None and (not isinstance(icon, str) or not BUILTIN_ICON.match(icon.strip())):
                     bad(f"{path}.icon", "只支持内置图标名")
 
+            def check_theme_ref(item, path):
+                file = item.get("file")
+                if not isinstance(file, str) or not is_safe_path(file) or not file.lower().endswith(".json"):
+                    bad(f"{path}.file", "必须是包内 .json 相对路径")
+
             check_list("tools", TOOL_KEYS, check_tool)
             check_list("hooks", HOOK_KEYS, check_hook)
             check_list("providers", PROVIDER_KEYS, check_provider)
             check_list("uiEntries", UI_ENTRY_KEYS, check_ui_entry)
+            check_list("themes", THEME_REF_KEYS, check_theme_ref)
 
             config_page = contributes.get("configPage")
             if config_page is not None and (not is_safe_path(config_page) or not config_page.lower().endswith((".html", ".htm"))):
@@ -382,6 +390,21 @@ def collect(node, out):
 
 files = {manifest_path}
 collect(manifest, files)
+# 主题包 JSON 里引用的图标/背景等资源不在清单里，需要再递归收集一层。
+for theme_ref in (manifest.get("contributes") or {}).get("themes") or []:
+    if not isinstance(theme_ref, dict):
+        continue
+    theme_file = theme_ref.get("file")
+    if not isinstance(theme_file, str) or not is_safe_path(theme_file):
+        continue
+    theme_path = PLUGIN_DIR / theme_file
+    if not theme_path.is_file():
+        continue
+    try:
+        theme_spec = json.loads(theme_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        continue
+    collect(theme_spec, files)
 for extra in ("LICENSE", "README.md", "NOTICE"):
     path = PLUGIN_DIR / extra
     if path.is_file():

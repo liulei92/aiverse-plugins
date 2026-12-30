@@ -16,6 +16,7 @@
 | 预设提示词 | [`prompt-presets/`](prompt-presets/) | `liulei92.prompt-presets` | 把常用提示词一键插入输入框光标处，支持开关、排序与增删改 |
 | Loomy 网关 | [`loomy-gateway/`](loomy-gateway/) | `liulei92.loomy-gateway` | 把 Loomy 账号接成本地 OpenAI 兼容网关：短信/session 登录、账号池、对话、生图、积分与签到 |
 | WorkBuddy 网关 | [`workbuddy-gateway/`](workbuddy-gateway/) | `liulei92.workbuddy-gateway` | 把 WorkBuddy（腾讯 CodeBuddy / workbuddy.ai）订阅账号接成本地 OpenAI 兼容网关 |
+| 雪岭主题包 | [`snow-ridge-themes/`](snow-ridge-themes/) | `liulei92.snow-ridge-themes` | 雪岭三套主题合包（手绘线条 / 手绘实心 / 矢量线性）：雾蓝雪岭配色、背景与 187 枚手绘/矢量图标 |
 
 ## 安装
 
@@ -359,6 +360,24 @@ python3 scripts/validate_index.py
 - 同账号多端同时用会互相顶掉登录态；11140 为账号被风控限制，需官方申诉。
 
 协议核心移植自 [magpie-community/plugins](https://github.com/magpie-community/plugins) 的 `packages/workbuddy` **0.2.91**（MIT），许可与来源声明见 [`workbuddy-gateway/LICENSE`](workbuddy-gateway/LICENSE)。
+
+## snow-ridge-themes（雪岭主题包）
+
+一个主题包内含三套同源主题，安装一次即可在「设置 → 外观 → 主题包」下拉里切换。
+
+| 主题 | 名称 | 风格 | 图标 |
+|---|---|---|---|
+| `snow-ridge` | 雪岭·手绘线条 | 细钢笔单线 + 少量斜排线 | 187 枚 glyph + 3 枚位置键（发送纸飞机、停止方框、代理链环） |
+| `snow-ridge-solid` | 雪岭·手绘实心 | 手绘线条版统一加粗 1.25px | 同上，线宽更重 |
+| `snow-ridge-line` | 雪岭·矢量线性 | Feather/Lucide 路径原生渲染细线，无排线 | 同上，规整矢量线 |
+
+- 配色：浅色 primary `#3D5A80` / tertiary `#4E7A5B`，深色 primary `#9DC0E8` / tertiary `#82B390`
+- 背景：`images/bg.jpg`，opacity 0.12
+- `play-circle` glyph 覆盖为喇叭图标（语音播报专用）；`video` 仍为摄像机
+- 三套共享 `app` / `terminal` / `editor` / `background` 与 187 个 glyph 键，仅图标线宽质感不同
+
+依赖宿主插件 API `^1.1.0`（主题 glyphs 支持自 1.9.x 起）。
+
 
 ## 开发
 

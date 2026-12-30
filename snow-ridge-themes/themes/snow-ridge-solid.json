@@ -1,0 +1,1041 @@
+{
+  "schemaVersion": 1,
+  "name": "雪岭·手绘实心",
+  "app": {
+    "light": {
+      "primary": "#3D5A80",
+      "secondary": "#6E839C",
+      "tertiary": "#4E7A5B",
+      "background": "#EDF1F7",
+      "surface": "#F8FAFD",
+      "surfaceVariant": "#DCE5F0",
+      "onSurface": "#242B36",
+      "onSurfaceVariant": "#55637A",
+      "outline": "#9AA8BC",
+      "outlineVariant": "#C7D3E3"
+    },
+    "dark": {
+      "primary": "#9DC0E8",
+      "secondary": "#8FA6C2",
+      "tertiary": "#82B390",
+      "background": "#121822",
+      "surface": "#1B2330",
+      "surfaceVariant": "#273345",
+      "onSurface": "#E8EDF5",
+      "onSurfaceVariant": "#B4C2D6",
+      "outline": "#6F829B",
+      "outlineVariant": "#344257"
+    }
+  },
+  "terminal": {
+    "background": "#10161F",
+    "foreground": "#DCE6F4",
+    "cursor": "#9DC0E8",
+    "ansi": [
+      "#1C2635",
+      "#E08A82",
+      "#7FB89A",
+      "#D8BE82",
+      "#8AB4E8",
+      "#B89FD6",
+      "#7CC4C8",
+      "#C8D6E8",
+      "#4A5C75",
+      "#F0A79E",
+      "#A2D6B8",
+      "#F0D69E",
+      "#B4D2F4",
+      "#D8C2EC",
+      "#A6E0E4",
+      "#F2F6FB"
+    ]
+  },
+  "editor": {
+    "light": {
+      "background": "#F7F9FC",
+      "foreground": "#242B36",
+      "comment": "#8A9AB0",
+      "string": "#2F7A5E",
+      "keyword": "#3D5A80",
+      "number": "#8A6320",
+      "function": "#5A6FB0",
+      "type": "#4E7A5B",
+      "variable": "#242B36",
+      "constant": "#8A6320",
+      "operator": "#55637A",
+      "selection": "#D3E2F5"
+    },
+    "dark": {
+      "background": "#151C27",
+      "foreground": "#E8EDF5",
+      "comment": "#8496AE",
+      "string": "#82C4A6",
+      "keyword": "#9DC0E8",
+      "number": "#E0C080",
+      "function": "#B4C6F0",
+      "type": "#82B390",
+      "variable": "#E8EDF5",
+      "constant": "#E0C080",
+      "operator": "#B4C2D6",
+      "selection": "#2A3B52"
+    }
+  },
+  "background": {
+    "file": "images/bg.jpg",
+    "opacity": 0.12
+  },
+  "glyphs": {
+    "activity": {
+      "file": "solid/icons/activity.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "alert-circle": {
+      "file": "solid/icons/alert-circle.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "alert-triangle": {
+      "file": "solid/icons/alert-triangle.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "archive": {
+      "file": "solid/icons/archive.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "arrow-down": {
+      "file": "solid/icons/arrow-down.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "arrow-left": {
+      "file": "solid/icons/arrow-left.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "arrow-right": {
+      "file": "solid/icons/arrow-right.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "atom": {
+      "file": "solid/icons/atom.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "badge-check": {
+      "file": "solid/icons/badge-check.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "bar-chart": {
+      "file": "solid/icons/bar-chart.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "bar-chart-2": {
+      "file": "solid/icons/bar-chart-2.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "battery": {
+      "file": "solid/icons/battery.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "bell": {
+      "file": "solid/icons/bell.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "bell-off": {
+      "file": "solid/icons/bell-off.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "bluetooth": {
+      "file": "solid/icons/bluetooth.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "book": {
+      "file": "solid/icons/book.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "book-open": {
+      "file": "solid/icons/book-open.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "bookmark": {
+      "file": "solid/icons/bookmark.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "box": {
+      "file": "solid/icons/box.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "briefcase": {
+      "file": "solid/icons/briefcase.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "calendar": {
+      "file": "solid/icons/calendar.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "camera": {
+      "file": "solid/icons/camera.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "check": {
+      "file": "solid/icons/check.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "check-circle": {
+      "file": "solid/icons/check-circle.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "check-square": {
+      "file": "solid/icons/check-square.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "chevron-down": {
+      "file": "solid/icons/chevron-down.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "chevron-left": {
+      "file": "solid/icons/chevron-left.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "chevron-right": {
+      "file": "solid/icons/chevron-right.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "chevron-up": {
+      "file": "solid/icons/chevron-up.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "chevrons-down": {
+      "file": "solid/icons/chevrons-down.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "chevrons-up": {
+      "file": "solid/icons/chevrons-up.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "circle": {
+      "file": "solid/icons/circle.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "clipboard": {
+      "file": "solid/icons/clipboard.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "clipboard-paste": {
+      "file": "solid/icons/clipboard-paste.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "clock": {
+      "file": "solid/icons/clock.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "cloud": {
+      "file": "solid/icons/cloud.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "cloud-off": {
+      "file": "solid/icons/cloud-off.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "code": {
+      "file": "solid/icons/code.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "command": {
+      "file": "solid/icons/command.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "compass": {
+      "file": "solid/icons/compass.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "construction": {
+      "file": "solid/icons/construction.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "copy": {
+      "file": "solid/icons/copy.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "corner-down-right": {
+      "file": "solid/icons/corner-down-right.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "corner-up-left": {
+      "file": "solid/icons/corner-up-left.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "corner-up-right": {
+      "file": "solid/icons/corner-up-right.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "cpu": {
+      "file": "solid/icons/cpu.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "database": {
+      "file": "solid/icons/database.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "download": {
+      "file": "solid/icons/download.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "download-cloud": {
+      "file": "solid/icons/download-cloud.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "edit": {
+      "file": "solid/icons/edit.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "edit-2": {
+      "file": "solid/icons/edit-2.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "edit-3": {
+      "file": "solid/icons/edit-3.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "external-link": {
+      "file": "solid/icons/external-link.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "eye": {
+      "file": "solid/icons/eye.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "eye-off": {
+      "file": "solid/icons/eye-off.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "file": {
+      "file": "solid/icons/file.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "file-minus": {
+      "file": "solid/icons/file-minus.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "file-plus": {
+      "file": "solid/icons/file-plus.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "file-text": {
+      "file": "solid/icons/file-text.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "filter": {
+      "file": "solid/icons/filter.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "flag": {
+      "file": "solid/icons/flag.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "folder": {
+      "file": "solid/icons/folder.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "folder-minus": {
+      "file": "solid/icons/folder-minus.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "folder-plus": {
+      "file": "solid/icons/folder-plus.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "git-branch": {
+      "file": "solid/icons/git-branch.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "git-commit": {
+      "file": "solid/icons/git-commit.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "git-merge": {
+      "file": "solid/icons/git-merge.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "github": {
+      "file": "solid/icons/github.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "globe": {
+      "file": "solid/icons/globe.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "grid": {
+      "file": "solid/icons/grid.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "hard-drive": {
+      "file": "solid/icons/hard-drive.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "heart": {
+      "file": "solid/icons/heart.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "help-circle": {
+      "file": "solid/icons/help-circle.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "home": {
+      "file": "solid/icons/home.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "image": {
+      "file": "solid/icons/image.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "info": {
+      "file": "solid/icons/info.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "key": {
+      "file": "solid/icons/key.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "layers": {
+      "file": "solid/icons/layers.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "layout": {
+      "file": "solid/icons/layout.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "lightbulb": {
+      "file": "solid/icons/lightbulb.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "link": {
+      "file": "solid/icons/link.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "link-2": {
+      "file": "solid/icons/link-2.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "list": {
+      "file": "solid/icons/list.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "loader": {
+      "file": "solid/icons/loader.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "lock": {
+      "file": "solid/icons/lock.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "log-in": {
+      "file": "solid/icons/log-in.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "log-out": {
+      "file": "solid/icons/log-out.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "mail": {
+      "file": "solid/icons/mail.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "map": {
+      "file": "solid/icons/map.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "map-pin": {
+      "file": "solid/icons/map-pin.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "maximize": {
+      "file": "solid/icons/maximize.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "megaphone": {
+      "file": "solid/icons/megaphone.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "menu": {
+      "file": "solid/icons/menu.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "message-circle": {
+      "file": "solid/icons/message-circle.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "message-square": {
+      "file": "solid/icons/message-square.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "mic": {
+      "file": "solid/icons/mic.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "mic-off": {
+      "file": "solid/icons/mic-off.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "minimize": {
+      "file": "solid/icons/minimize.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "minimize-2": {
+      "file": "solid/icons/minimize-2.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "minus": {
+      "file": "solid/icons/minus.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "minus-circle": {
+      "file": "solid/icons/minus-circle.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "minus-square": {
+      "file": "solid/icons/minus-square.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "monitor": {
+      "file": "solid/icons/monitor.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "moon": {
+      "file": "solid/icons/moon.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "more-horizontal": {
+      "file": "solid/icons/more-horizontal.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "more-vertical": {
+      "file": "solid/icons/more-vertical.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "mouse-pointer": {
+      "file": "solid/icons/mouse-pointer.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "music": {
+      "file": "solid/icons/music.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "octagon-alert": {
+      "file": "solid/icons/octagon-alert.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "package": {
+      "file": "solid/icons/package.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "paperclip": {
+      "file": "solid/icons/paperclip.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "pause": {
+      "file": "solid/icons/pause.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "pause-circle": {
+      "file": "solid/icons/pause-circle.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "phone": {
+      "file": "solid/icons/phone.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "phone-call": {
+      "file": "solid/icons/phone-call.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "pie-chart": {
+      "file": "solid/icons/pie-chart.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "pin": {
+      "file": "solid/icons/pin.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "pin-off": {
+      "file": "solid/icons/pin-off.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "play": {
+      "file": "solid/icons/play.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "play-circle": {
+      "file": "solid/icons/play-circle.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "plus": {
+      "file": "solid/icons/plus.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "plus-circle": {
+      "file": "solid/icons/plus-circle.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "plus-square": {
+      "file": "solid/icons/plus-square.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "power": {
+      "file": "solid/icons/power.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "printer": {
+      "file": "solid/icons/printer.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "refresh-cw": {
+      "file": "solid/icons/refresh-cw.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "repeat": {
+      "file": "solid/icons/repeat.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "rotate-ccw": {
+      "file": "solid/icons/rotate-ccw.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "rotate-cw": {
+      "file": "solid/icons/rotate-cw.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "save": {
+      "file": "solid/icons/save.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "scissors": {
+      "file": "solid/icons/scissors.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "search": {
+      "file": "solid/icons/search.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "send": {
+      "file": "solid/icons/send.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "server": {
+      "file": "solid/icons/server.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "settings": {
+      "file": "solid/icons/settings.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "share": {
+      "file": "solid/icons/share.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "share-2": {
+      "file": "solid/icons/share-2.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "shield": {
+      "file": "solid/icons/shield.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "shield-off": {
+      "file": "solid/icons/shield-off.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "shopping-bag": {
+      "file": "solid/icons/shopping-bag.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "shopping-cart": {
+      "file": "solid/icons/shopping-cart.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "shuffle": {
+      "file": "solid/icons/shuffle.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "sidebar": {
+      "file": "solid/icons/sidebar.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "skip-back": {
+      "file": "solid/icons/skip-back.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "skip-forward": {
+      "file": "solid/icons/skip-forward.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "sliders": {
+      "file": "solid/icons/sliders.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "smartphone": {
+      "file": "solid/icons/smartphone.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "smile": {
+      "file": "solid/icons/smile.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "sparkles": {
+      "file": "solid/icons/sparkles.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "star": {
+      "file": "solid/icons/star.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "stop-circle": {
+      "file": "solid/icons/stop-circle.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "sun": {
+      "file": "solid/icons/sun.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "tablet": {
+      "file": "solid/icons/tablet.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "tag": {
+      "file": "solid/icons/tag.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "target": {
+      "file": "solid/icons/target.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "terminal": {
+      "file": "solid/icons/terminal.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "thumbs-down": {
+      "file": "solid/icons/thumbs-down.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "thumbs-up": {
+      "file": "solid/icons/thumbs-up.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "toggle-right": {
+      "file": "solid/icons/toggle-right.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "tool": {
+      "file": "solid/icons/tool.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "trash": {
+      "file": "solid/icons/trash.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "trash-2": {
+      "file": "solid/icons/trash-2.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "trending-down": {
+      "file": "solid/icons/trending-down.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "trending-up": {
+      "file": "solid/icons/trending-up.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "type": {
+      "file": "solid/icons/type.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "unlock": {
+      "file": "solid/icons/unlock.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "upload": {
+      "file": "solid/icons/upload.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "upload-cloud": {
+      "file": "solid/icons/upload-cloud.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "user": {
+      "file": "solid/icons/user.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "user-check": {
+      "file": "solid/icons/user-check.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "user-plus": {
+      "file": "solid/icons/user-plus.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "user-x": {
+      "file": "solid/icons/user-x.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "users": {
+      "file": "solid/icons/users.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "video": {
+      "file": "solid/icons/video.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "video-off": {
+      "file": "solid/icons/video-off.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "volume": {
+      "file": "solid/icons/volume.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "volume-1": {
+      "file": "solid/icons/volume-1.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "volume-2": {
+      "file": "solid/icons/volume-2.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "volume-x": {
+      "file": "solid/icons/volume-x.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "wifi": {
+      "file": "solid/icons/wifi.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "wifi-off": {
+      "file": "solid/icons/wifi-off.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "x": {
+      "file": "solid/icons/x.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "x-circle": {
+      "file": "solid/icons/x-circle.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "x-square": {
+      "file": "solid/icons/x-square.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "zap": {
+      "file": "solid/icons/zap.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "zoom-in": {
+      "file": "solid/icons/zoom-in.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    },
+    "zoom-out": {
+      "file": "solid/icons/zoom-out.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    }
+  },
+  "icons": {
+    "chat.idleSend": {
+      "file": "solid/icons/idle-send.png",
+      "lightColor": "#FFFFFF",
+      "darkColor": "#FFFFFF"
+    },
+    "chat.stop": {
+      "file": "solid/icons/chat.stop.png",
+      "lightColor": "#FFFFFF",
+      "darkColor": "#FFFFFF"
+    },
+    "settings.proxy": {
+      "file": "solid/icons/settings.proxy.png",
+      "lightColor": "#3D5A80",
+      "darkColor": "#9DC0E8"
+    }
+  }
+}

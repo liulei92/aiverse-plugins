@@ -199,6 +199,25 @@
         "tool"
       ],
       "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/workbuddy-gateway/icons/icon.png"
+    },
+    {
+      "id": "liulei92.snow-ridge-themes",
+      "name": {
+        "default": "Snow Ridge Themes",
+        "zh-CN": "雪岭主题包"
+      },
+      "description": {
+        "default": "Three Snow Ridge themes in one pack: Sketch Line, Sketch Solid and Vector Line. Misty blue, pale snow and pine green palette with a quiet alpine background.",
+        "zh-CN": "一个主题包内含雪岭三套主题：手绘线条、手绘实心、矢量线性。雾蓝、雪白与松绿配色，配安静的雪岭背景。"
+      },
+      "author": "liulei92",
+      "repository": "https://github.com/liulei92/aiverse-plugins",
+      "version": "1.0.1",
+      "license": "MIT",
+      "tags": [
+        "ui"
+      ],
+      "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/snow-ridge-themes/icon.png"
     }
   ]
 }
