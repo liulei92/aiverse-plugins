@@ -531,6 +531,75 @@ test('导入流程：先刷新、轮转 refresh token、补 uid、云托管端�
   assert.ok(crossResult[0].error.includes('WorkBuddy AI'));
 });
 
+test('导入：混合 provider map 按构建分开、domain 优先、错配不刷新', async () => {
+  const cn = regions.getRegion('cn');
+  const now = 1700000000000;
+  const refreshes = [];
+  const hosts = [];
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(String(url));
+    hosts.push(parsed.hostname);
+    if (parsed.pathname.endsWith('/v2/plugin/auth/token/refresh')) {
+      refreshes.push(new Headers(init?.headers).get('x-refresh-token') ?? '');
+      return jsonResponse({ code: 0, data: { accessToken: 'a2', refreshToken: 'r2', expiresIn: 3600 } });
+    }
+    if (parsed.pathname.endsWith('/v2/plugin/accounts')) {
+      return jsonResponse({ code: 0, data: { accounts: [{ uid: 'u-9', nickname: 'Bob', type: 'personal', lastLogin: true }] } });
+    }
+    return jsonResponse({ code: 0, data: {} });
+  };
+
+  const mixed = JSON.stringify({
+    workbuddy: { type: 'oauth', access: 'a-cn', refresh: 'r-cn', uid: 'u-cn', expiresIn: 3600 },
+    'workbuddy-1': { type: 'oauth', access: 'a-cn-1', refresh: 'r-cn-1', uid: 'u-cn-1', expiresIn: 3600 },
+    'workbuddy-ai': { type: 'oauth', access: 'a-ai', refresh: 'r-ai', uid: 'u-ai', expiresIn: 3600 },
+    'workbuddy-ai-2': { type: 'oauth', access: 'a-ai-2', refresh: 'r-ai-2', uid: 'u-ai-2', expiresIn: 3600 }
+  });
+  const candidates = wb.parseImportText(mixed, now);
+  assert.deepEqual(
+    candidates.map((item) => [item.kind === 'signin' ? item.build : '', item.kind === 'signin' ? item.signIn.access : '']),
+    [['cn', 'a-cn'], ['cn', 'a-cn-1'], ['global', 'a-ai'], ['global', 'a-ai-2']]
+  );
+
+  // 固定区域导入：另一个构建的条目在 refresh 之前就被拒绝
+  refreshes.length = 0;
+  const asGlobal = await wb.importSignIns(regions.getRegion('global'), [mixed], { fetchImpl, now });
+  assert.equal(asGlobal.length, 4);
+  const failed = asGlobal.filter((item) => item.type === 'failed');
+  assert.equal(failed.length, 2);
+  for (const item of failed) assert.ok(item.error.includes('WorkBuddy'));
+  assert.deepEqual(refreshes.sort(), ['r-ai', 'r-ai-2']);
+
+  // 全部导入：每个构建的条目各归其位
+  refreshes.length = 0;
+  hosts.length = 0;
+  const all = await wb.importSignIns('all', [mixed], { fetchImpl, now });
+  assert.equal(all.length, 4);
+  assert.equal(all.filter((item) => item.type === 'success').length, 4);
+  assert.deepEqual(all.map((item) => item.type === 'success' ? item.account.region : '').sort(), ['cn', 'cn', 'global', 'global']);
+  assert.deepEqual(refreshes.sort(), ['r-ai', 'r-ai-2', 'r-cn', 'r-cn-1']);
+  assert.ok(hosts.includes('copilot.tencent.com'));
+  assert.ok(hosts.includes('www.workbuddy.ai'));
+
+  // 条目自带 domain 时以 domain 为准（键名只是容器）
+  const domainWins = JSON.stringify({
+    'workbuddy-ai': { type: 'oauth', access: 'a-x', refresh: 'r-x', uid: 'u-x', domain: 'www.codebuddy.cn', expiresIn: 3600 }
+  });
+  refreshes.length = 0;
+  hosts.length = 0;
+  const [domainResult] = await wb.importSignIns('all', [domainWins], { fetchImpl, now });
+  assert.equal(domainResult.type, 'success');
+  assert.equal(domainResult.account.region, 'cn');
+  assert.ok(hosts.includes('copilot.tencent.com'));
+  assert.equal(hosts.includes('www.workbuddy.ai'), false);
+
+  // workbuddy.cn 归国内
+  const cnDomain = JSON.stringify({ access: 'a-w', refresh: 'r-w', uid: 'u-w', domain: 'www.workbuddy.cn' });
+  const [wbcnResult] = await wb.importSignIns('all', [cnDomain], { fetchImpl, now });
+  assert.equal(wbcnResult.type, 'success');
+  assert.equal(wbcnResult.account.region, 'cn');
+});
+
 test('登录流程：auth/state、11217 轮询、login/account 企业名', async () => {
   const cn = regions.getRegion('cn');
   const now = 1700000000000;

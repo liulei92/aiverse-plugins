@@ -80,8 +80,8 @@ export interface ImportSignIn {
 }
 
 export type ImportCandidate =
-  | { kind: 'signin'; signIn: ImportSignIn; who: ImportWho | null; region?: RegionId }
-  | { kind: 'sealed' }
+  | { kind: 'signin'; signIn: ImportSignIn; who: ImportWho | null; region?: RegionId; build?: RegionId }
+  | { kind: 'sealed'; build?: RegionId }
   | { kind: 'error'; error: string };
 
 export type ImportResult =
@@ -626,7 +626,7 @@ export function accountName(
 export function regionOfDomain(domain: string): RegionId | '' {
   const value = str(domain).toLowerCase();
   if (!value) return '';
-  if (/(^|\.)(codebuddy\.cn|tencent\.com|qq\.com)$/.test(value)) return 'cn';
+  if (/(^|\.)(workbuddy\.cn|codebuddy\.cn|tencent\.com|qq\.com)$/.test(value)) return 'cn';
   if (/(^|\.)workbuddy\.ai$/.test(value)) return 'global';
   return '';
 }
@@ -684,31 +684,47 @@ function signInFromFields(source: Record<string, unknown>, fallbackEnterpriseId:
   };
 }
 
-function walkJson(value: unknown, depth: number, seen: Set<unknown>, out: ImportCandidate[], now: number): void {
+// 混合备份的 provider map 用 workbuddy / workbuddy-ai（含 workbuddy-1 这类编号副本）作键，
+// 键名标出这条凭证属于哪个构建；条目自带 domain 时以 domain 为准（regionOfDomain）。
+function buildKeyOf(key: string): RegionId | '' {
+  const match = /^(workbuddy(?:-ai)?)(?:-\d+)?$/i.exec(key);
+  if (!match) return '';
+  return match[1].toLowerCase() === 'workbuddy' ? 'cn' : 'global';
+}
+
+function walkJson(
+  value: unknown,
+  depth: number,
+  seen: Set<unknown>,
+  out: ImportCandidate[],
+  now: number,
+  build: RegionId | '' = ''
+): void {
   if (!value || typeof value !== 'object' || depth > 4 || seen.has(value)) return;
   seen.add(value);
   if (Array.isArray(value)) {
-    for (const item of value) walkJson(item, depth + 1, seen, out, now);
+    for (const item of value) walkJson(item, depth + 1, seen, out, now, build);
     return;
   }
   const obj = value as Record<string, unknown>;
   const auth = obj.auth;
   if (isRecord(auth) && ('accessToken' in auth || 'refreshToken' in auth)) {
     if (sealed(auth.accessToken) || sealed(auth.refreshToken)) {
-      out.push({ kind: 'sealed' });
+      out.push({ kind: 'sealed', ...(build ? { build } : {}) });
       return;
     }
     const account = isRecord(obj.account) ? obj.account : null;
     const signIn = signInFromFields(auth, str(account?.enterpriseId), now);
     const who = account && str(account.uid) ? plainWho(account) : null;
     const hint = regionHintOf(obj.region);
-    if (signIn.access || signIn.refresh) out.push({ kind: 'signin', signIn, who, ...(hint ? { region: hint } : {}) });
+    if (signIn.access || signIn.refresh)
+      out.push({ kind: 'signin', signIn, who, ...(hint ? { region: hint } : {}), ...(build ? { build } : {}) });
     return;
   }
   const accessRaw = obj.access ?? obj.accessToken ?? obj.access_token;
   const refreshRaw = obj.refresh ?? obj.refreshToken ?? obj.refresh_token;
   if (sealed(accessRaw) || sealed(refreshRaw)) {
-    out.push({ kind: 'sealed' });
+    out.push({ kind: 'sealed', ...(build ? { build } : {}) });
     return;
   }
   if (str(accessRaw) || str(refreshRaw)) {
@@ -725,10 +741,12 @@ function walkJson(value: unknown, depth: number, seen: Set<unknown>, out: Import
       };
     }
     const hint = regionHintOf(obj.region);
-    out.push({ kind: 'signin', signIn, who, ...(hint ? { region: hint } : {}) });
+    out.push({ kind: 'signin', signIn, who, ...(hint ? { region: hint } : {}), ...(build ? { build } : {}) });
     return;
   }
-  for (const child of Object.values(obj)) walkJson(child, depth + 1, seen, out, now);
+  for (const [key, child] of Object.entries(obj)) {
+    walkJson(child, depth + 1, seen, out, now, buildKeyOf(key) || build);
+  }
 }
 
 function parseKeyValueText(raw: string, now: number): ImportCandidate[] {
@@ -1039,8 +1057,9 @@ function candidateDedupeKey(candidate: {
   signIn: ImportSignIn;
   who: ImportWho | null;
   region?: RegionId;
+  build?: RegionId;
 }): string {
-  const region = regionOfDomain(candidate.signIn.domain) || candidate.region || '';
+  const region = regionOfDomain(candidate.signIn.domain) || candidate.build || candidate.region || '';
   const uid = str(candidate.who?.uid);
   if (uid) return `id:${region}|${uid}|${candidate.signIn.enterpriseId ?? ''}`;
   return `fp:${candidate.signIn.domain}|${candidate.signIn.access}|${candidate.signIn.refresh}`;
@@ -1062,6 +1081,7 @@ export async function importSignIns(
         continue;
       }
       if (candidate.kind === 'sealed') {
+        if (regionOrAll !== 'all' && candidate.build && candidate.build !== regionOrAll.id) continue;
         results.push({
           type: 'failed',
           error:
@@ -1074,9 +1094,11 @@ export async function importSignIns(
       const preKey = candidateDedupeKey(candidate);
       if (seenCandidates.has(preKey)) continue;
       seenCandidates.add(preKey);
+      // 凭证所属构建：domain 优先于 provider map 的键名
+      const build = regionOfDomain(candidate.signIn.domain) || candidate.build || '';
       let region: RegionConfig;
       if (regionOrAll === 'all') {
-        const detected = regionOfDomain(candidate.signIn.domain) || candidate.region || '';
+        const detected = build || candidate.region || '';
         if (!detected) {
           results.push({ type: 'failed', error: '无法判断区域，请选择国内或国外后重试' });
           continue;
@@ -1088,9 +1110,8 @@ export async function importSignIns(
       const who = candidate.who;
       const accountId = who ? accountName(who, null) : '';
       try {
-        const other = otherRegionOf(region, candidate.signIn.domain);
-        if (other) {
-          throw new Error(`这是 ${getRegion(other).name} 的登录凭证，请在对应区域导入`);
+        if (build && build !== region.id) {
+          throw new Error(`这是 ${getRegion(build).name} 的登录凭证，请在对应区域导入`);
         }
         let account: SignIn = { ...candidate.signIn, source: 'imported' };
         if (refreshable(account, now)) {

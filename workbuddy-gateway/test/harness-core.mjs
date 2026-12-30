@@ -532,7 +532,7 @@ function accountName(who, enterprise) {
 function regionOfDomain(domain) {
   const value = str(domain).toLowerCase();
   if (!value) return "";
-  if (/(^|\.)(codebuddy\.cn|tencent\.com|qq\.com)$/.test(value)) return "cn";
+  if (/(^|\.)(workbuddy\.cn|codebuddy\.cn|tencent\.com|qq\.com)$/.test(value)) return "cn";
   if (/(^|\.)workbuddy\.ai$/.test(value)) return "global";
   return "";
 }
@@ -585,31 +585,37 @@ function signInFromFields(source, fallbackEnterpriseId, now) {
     ...enterpriseId ? { enterpriseId } : {}
   };
 }
-function walkJson(value, depth, seen, out, now) {
+function buildKeyOf(key) {
+  const match = /^(workbuddy(?:-ai)?)(?:-\d+)?$/i.exec(key);
+  if (!match) return "";
+  return match[1].toLowerCase() === "workbuddy" ? "cn" : "global";
+}
+function walkJson(value, depth, seen, out, now, build = "") {
   if (!value || typeof value !== "object" || depth > 4 || seen.has(value)) return;
   seen.add(value);
   if (Array.isArray(value)) {
-    for (const item of value) walkJson(item, depth + 1, seen, out, now);
+    for (const item of value) walkJson(item, depth + 1, seen, out, now, build);
     return;
   }
   const obj = value;
   const auth = obj.auth;
   if (isRecord(auth) && ("accessToken" in auth || "refreshToken" in auth)) {
     if (sealed(auth.accessToken) || sealed(auth.refreshToken)) {
-      out.push({ kind: "sealed" });
+      out.push({ kind: "sealed", ...build ? { build } : {} });
       return;
     }
     const account = isRecord(obj.account) ? obj.account : null;
     const signIn = signInFromFields(auth, str(account?.enterpriseId), now);
     const who = account && str(account.uid) ? plainWho(account) : null;
     const hint = regionHintOf(obj.region);
-    if (signIn.access || signIn.refresh) out.push({ kind: "signin", signIn, who, ...hint ? { region: hint } : {} });
+    if (signIn.access || signIn.refresh)
+      out.push({ kind: "signin", signIn, who, ...hint ? { region: hint } : {}, ...build ? { build } : {} });
     return;
   }
   const accessRaw = obj.access ?? obj.accessToken ?? obj.access_token;
   const refreshRaw = obj.refresh ?? obj.refreshToken ?? obj.refresh_token;
   if (sealed(accessRaw) || sealed(refreshRaw)) {
-    out.push({ kind: "sealed" });
+    out.push({ kind: "sealed", ...build ? { build } : {} });
     return;
   }
   if (str(accessRaw) || str(refreshRaw)) {
@@ -626,10 +632,12 @@ function walkJson(value, depth, seen, out, now) {
       };
     }
     const hint = regionHintOf(obj.region);
-    out.push({ kind: "signin", signIn, who, ...hint ? { region: hint } : {} });
+    out.push({ kind: "signin", signIn, who, ...hint ? { region: hint } : {}, ...build ? { build } : {} });
     return;
   }
-  for (const child of Object.values(obj)) walkJson(child, depth + 1, seen, out, now);
+  for (const [key, child] of Object.entries(obj)) {
+    walkJson(child, depth + 1, seen, out, now, buildKeyOf(key) || build);
+  }
 }
 function parseKeyValueText(raw, now) {
   const blocks = raw.split(/\r?\n\s*\r?\n|\r?\n\s*---+\s*\r?\n/);
@@ -882,7 +890,7 @@ async function pollLogin(region, state, options = {}) {
   return account ? { status: "done", account } : { status: "pending" };
 }
 function candidateDedupeKey(candidate) {
-  const region = regionOfDomain(candidate.signIn.domain) || candidate.region || "";
+  const region = regionOfDomain(candidate.signIn.domain) || candidate.build || candidate.region || "";
   const uid = str(candidate.who?.uid);
   if (uid) return `id:${region}|${uid}|${candidate.signIn.enterpriseId ?? ""}`;
   return `fp:${candidate.signIn.domain}|${candidate.signIn.access}|${candidate.signIn.refresh}`;
@@ -899,6 +907,7 @@ async function importSignIns(regionOrAll, texts, options = {}) {
         continue;
       }
       if (candidate.kind === "sealed") {
+        if (regionOrAll !== "all" && candidate.build && candidate.build !== regionOrAll.id) continue;
         results.push({
           type: "failed",
           error: regionOrAll === "all" ? "\u684C\u9762\u7248 5.6+ \u7684\u767B\u5F55\u51ED\u8BC1\u5DF2\u52A0\u5BC6\uFF0C\u65E0\u6CD5\u8BFB\u53D6\uFF1B\u8BF7\u6539\u7528\u8BBE\u5907\u7801\u767B\u5F55" : sealedImportMessage(regionOrAll)
@@ -908,9 +917,10 @@ async function importSignIns(regionOrAll, texts, options = {}) {
       const preKey = candidateDedupeKey(candidate);
       if (seenCandidates.has(preKey)) continue;
       seenCandidates.add(preKey);
+      const build = regionOfDomain(candidate.signIn.domain) || candidate.build || "";
       let region;
       if (regionOrAll === "all") {
-        const detected = regionOfDomain(candidate.signIn.domain) || candidate.region || "";
+        const detected = build || candidate.region || "";
         if (!detected) {
           results.push({ type: "failed", error: "\u65E0\u6CD5\u5224\u65AD\u533A\u57DF\uFF0C\u8BF7\u9009\u62E9\u56FD\u5185\u6216\u56FD\u5916\u540E\u91CD\u8BD5" });
           continue;
@@ -922,9 +932,8 @@ async function importSignIns(regionOrAll, texts, options = {}) {
       const who = candidate.who;
       const accountId = who ? accountName(who, null) : "";
       try {
-        const other = otherRegionOf(region, candidate.signIn.domain);
-        if (other) {
-          throw new Error(`\u8FD9\u662F ${getRegion(other).name} \u7684\u767B\u5F55\u51ED\u8BC1\uFF0C\u8BF7\u5728\u5BF9\u5E94\u533A\u57DF\u5BFC\u5165`);
+        if (build && build !== region.id) {
+          throw new Error(`\u8FD9\u662F ${getRegion(build).name} \u7684\u767B\u5F55\u51ED\u8BC1\uFF0C\u8BF7\u5728\u5BF9\u5E94\u533A\u57DF\u5BFC\u5165`);
         }
         let account = { ...candidate.signIn, source: "imported" };
         if (refreshable(account, now)) {
@@ -4963,7 +4972,7 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.12";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.13";
 }
 
 // src/core/gateway.ts
