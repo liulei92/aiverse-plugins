@@ -80,6 +80,7 @@ __export(workbuddy_exports, {
   EXHAUSTED_HINT: () => EXHAUSTED_HINT,
   REFUSED_HINT: () => REFUSED_HINT,
   RESTRICTED_HINT: () => RESTRICTED_HINT,
+  SYSTEM_FIRST_HINT: () => SYSTEM_FIRST_HINT,
   WBError: () => WBError,
   accountName: () => accountName,
   apiHeaders: () => apiHeaders,
@@ -287,6 +288,7 @@ function windowReset(text) {
   ) - offset * 6e4;
 }
 var REFUSED_HINT = "WorkBuddy \u5224\u5B9A\u8BE5\u8BF7\u6C42\u6765\u81EA\u672A\u6388\u6743\u6E20\u9053\uFF0811128\uFF09\uFF1A\u8BF7\u6C42\u7684\u7CFB\u7EDF\u6216\u52A9\u624B\u6D88\u606F\u91CC\u53EF\u80FD\u542B\u5176\u4ED6 agent \u7684\u8EAB\u4EFD\u884C\uFF0C\u8BF7\u68C0\u67E5\u5BA2\u6237\u7AEF\u63D0\u793A\u8BCD\u540E\u91CD\u8BD5";
+var SYSTEM_FIRST_HINT = "WorkBuddy \u8981\u6C42\u5BF9\u8BDD\u9996\u6761\u6D88\u606F\u662F system\uFF0811128\uFF09\uFF1B\u7F51\u5173\u4F1A\u81EA\u52A8\u8865\u4E00\u6761\u9ED8\u8BA4 system \u63D0\u793A\u8BCD\uFF0C\u82E5\u4ECD\u5931\u8D25\u8BF7\u53CD\u9988";
 var RESTRICTED_HINT = "WorkBuddy \u4EE5\u8D26\u53F7\u5F02\u5E38\u884C\u4E3A\u9650\u5236\u4E86\u8BE5\u8D26\u53F7\uFF0811140\uFF09\uFF0C\u9700\u5728 WorkBuddy \u7533\u8BC9\u89E3\u9664\u540E\u624D\u80FD\u6062\u590D\u4F7F\u7528";
 var EXHAUSTED_HINT = "WorkBuddy \u8981\u6C42\u8D26\u53F7\u6709\u6709\u6548\u5957\u9910/\u989D\u5EA6\uFF0C\u5373\u4F7F\u514D\u8D39\u6A21\u578B\u4E5F\u4E00\u6837\uFF0814018\uFF09\uFF1B\u8BF7\u68C0\u67E5\u8D26\u53F7\u989D\u5EA6\u6216\u66F4\u6362\u8D26\u53F7";
 var BAD_SIGNATURE_HINT = "thinking \u5757\u7B7E\u540D\u4E0E\u5F53\u524D\u5BF9\u8BDD\u4E0D\u5339\u914D\uFF0811159\uFF09\uFF1B\u8BF7\u4E22\u5F03\u65E0\u7B7E\u540D thinking \u5757\u6216\u65B0\u5F00\u4F1A\u8BDD\u540E\u91CD\u8BD5";
@@ -354,7 +356,8 @@ function classifyWorkbuddyError(status, bodyText, headers, model = "") {
   } else if (REFUSED_TEXT.test(text) || codes.includes(11128)) {
     kind = "refused";
     type = "permission_error";
-    message = `${parsed.message} \u2014 ${REFUSED_HINT}`;
+    const hint = /first message is not system prompt/i.test(text) ? SYSTEM_FIRST_HINT : REFUSED_HINT;
+    message = `${parsed.message} \u2014 ${hint}`;
   } else if (RESTRICTED_TEXT.test(text) || codes.includes(11140)) {
     kind = "restricted";
     type = "permission_error";
@@ -4144,6 +4147,7 @@ __export(chat_exports, {
 });
 import { createHash as createHash5, randomBytes as randomBytes2 } from "node:crypto";
 var SMALL_BUDGET = 1024;
+var DEFAULT_SYSTEM = "You are a helpful assistant.";
 function namesEffort(body) {
   if (body.reasoning_effort !== void 0) return true;
   const reasoning = body.reasoning;
@@ -4151,6 +4155,18 @@ function namesEffort(body) {
 }
 function prepareChatRequest(payload, upstreamModel, defaultEffort) {
   const body = { ...payload, model: upstreamModel, stream: true };
+  if (Array.isArray(body.messages) && body.messages.length) {
+    const messages = body.messages.map((message) => {
+      if (message && typeof message === "object" && message.role === "developer") {
+        return { ...message, role: "system" };
+      }
+      return message;
+    });
+    if (messages[0]?.role !== "system") {
+      messages.unshift({ role: "system", content: DEFAULT_SYSTEM });
+    }
+    body.messages = messages;
+  }
   if (body.max_completion_tokens !== void 0 && body.max_tokens === void 0) {
     body.max_tokens = body.max_completion_tokens;
   }
@@ -4947,7 +4963,7 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.11";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.12";
 }
 
 // src/core/gateway.ts

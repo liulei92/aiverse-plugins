@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { SignIn } from './workbuddy';
 
 const SMALL_BUDGET = 1024;
+const DEFAULT_SYSTEM = 'You are a helpful assistant.';
 
 function namesEffort(body: Record<string, unknown>): boolean {
   if (body.reasoning_effort !== undefined) return true;
@@ -15,6 +16,21 @@ export function prepareChatRequest(
   defaultEffort?: string
 ): string {
   const body: Record<string, unknown> = { ...payload, model: upstreamModel, stream: true };
+  // WorkBuddy 要求 chat 首条消息是 system（11128 "first message is not system prompt"，
+  // 两个区域都一样）：developer 当作 system，缺 system 首条时补默认 system，与上游 magpie
+  // 的 systemOn 一致。不动 payload 原件（会话 ID 等依赖它），/v1/messages 直透不补。
+  if (Array.isArray(body.messages) && body.messages.length) {
+    const messages = body.messages.map((message) => {
+      if (message && typeof message === 'object' && (message as Record<string, unknown>).role === 'developer') {
+        return { ...(message as Record<string, unknown>), role: 'system' };
+      }
+      return message;
+    });
+    if ((messages[0] as Record<string, unknown> | undefined)?.role !== 'system') {
+      messages.unshift({ role: 'system', content: DEFAULT_SYSTEM });
+    }
+    body.messages = messages;
+  }
   if (body.max_completion_tokens !== undefined && body.max_tokens === undefined) {
     body.max_tokens = body.max_completion_tokens;
   }

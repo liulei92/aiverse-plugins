@@ -44,7 +44,7 @@ if (!existsSync(bundle) || newestSourceMtime() > statSync(bundle).mtimeMs) {
   }
 }
 
-const { regions, workbuddy: wb, accounts, store, tokens, lock, pool, state, gateway, logs, catalog, quota, freeWindow, checkin, login, checkinJobs, systemLog, accountView, chatMessages, instance, common, httpClient } = await import(pathToFileURL(bundle).href);
+const { regions, workbuddy: wb, accounts, store, tokens, lock, pool, state, gateway, logs, catalog, quota, freeWindow, checkin, login, checkinJobs, systemLog, accountView, chatMessages, chat, instance, common, httpClient } = await import(pathToFileURL(bundle).href);
 
 const tests = [];
 function test(name, fn) {
@@ -171,6 +171,34 @@ test('regions：区域常量、UA 与版本头', () => {
   assert.match(regions.checkinUserAgent(global), /WorkBuddyAI\/5\.13\.4 workbuddy-ai\/5\.13\.4/);
 });
 
+test('chat：首条不是 system 时补默认 system、developer 当 system（chat 路径）', () => {
+  const parse = (payload) => JSON.parse(chat.prepareChatRequest(payload, 'up-model'));
+  const bare = parse({ model: 'x', max_completion_tokens: 1, messages: [{ role: 'user', content: 'hi' }] });
+  assert.deepEqual(bare.messages, [
+    { role: 'system', content: 'You are a helpful assistant.' },
+    { role: 'user', content: 'hi' }
+  ]);
+  assert.equal(bare.max_completion_tokens, undefined);
+  assert.equal(bare.max_tokens, 1);
+
+  const kept = parse({ model: 'x', messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'hi' }] });
+  assert.deepEqual(kept.messages.map((m) => m.role), ['system', 'user']);
+  assert.equal(kept.messages[0].content, 'sys');
+
+  const dev = parse({ model: 'x', messages: [{ role: 'developer', content: 'dev' }, { role: 'user', content: 'hi' }] });
+  assert.deepEqual(dev.messages.map((m) => m.role), ['system', 'user']);
+  assert.equal(dev.messages[0].content, 'dev');
+
+  const late = parse({ model: 'x', messages: [{ role: 'user', content: 'hi' }, { role: 'system', content: 'late' }] });
+  assert.equal(late.messages[0].role, 'system');
+  assert.equal(late.messages[0].content, 'You are a helpful assistant.');
+  assert.equal(late.messages.length, 3);
+  assert.equal(late.messages[2].content, 'late');
+
+  const empty = parse({ model: 'x', messages: [] });
+  assert.deepEqual(empty.messages, []);
+});
+
 test('区域头：OAuth / API Key / 企业头与云托管端点', () => {
   const cn = regions.getRegion('cn');
   const global = regions.getRegion('global');
@@ -258,6 +286,14 @@ test('错误码归一：11217 / 12153 / 11128 / 11140 / 11159 / 14018', () => {
   assert.equal(refused.type, 'permission_error');
   assert.ok(refused.message.includes('11128'));
   assert.ok(refused.message.includes('身份行'));
+
+  const systemFirst = wb.classifyWorkbuddyError(
+    400,
+    JSON.stringify({ error: { message: 'first message is not system prompt', code: 11128 } })
+  );
+  assert.equal(systemFirst.kind, 'refused');
+  assert.ok(systemFirst.message.includes('system'));
+  assert.equal(systemFirst.message.includes('身份行'), false);
 
   const restricted = wb.classifyWorkbuddyError(
     403,

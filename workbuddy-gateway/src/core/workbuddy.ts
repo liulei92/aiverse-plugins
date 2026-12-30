@@ -336,6 +336,8 @@ export interface NormalizedWorkbuddyError {
 
 export const REFUSED_HINT =
   'WorkBuddy 判定该请求来自未授权渠道（11128）：请求的系统或助手消息里可能含其他 agent 的身份行，请检查客户端提示词后重试';
+export const SYSTEM_FIRST_HINT =
+  'WorkBuddy 要求对话首条消息是 system（11128）；网关会自动补一条默认 system 提示词，若仍失败请反馈';
 export const RESTRICTED_HINT = 'WorkBuddy 以账号异常行为限制了该账号（11140），需在 WorkBuddy 申诉解除后才能恢复使用';
 export const EXHAUSTED_HINT =
   'WorkBuddy 要求账号有有效套餐/额度，即使免费模型也一样（14018）；请检查账号额度或更换账号';
@@ -427,7 +429,8 @@ export function classifyWorkbuddyError(
   } else if (REFUSED_TEXT.test(text) || codes.includes(11128)) {
     kind = 'refused';
     type = 'permission_error';
-    message = `${parsed.message} — ${REFUSED_HINT}`;
+    const hint = /first message is not system prompt/i.test(text) ? SYSTEM_FIRST_HINT : REFUSED_HINT;
+    message = `${parsed.message} — ${hint}`;
   } else if (RESTRICTED_TEXT.test(text) || codes.includes(11140)) {
     kind = 'restricted';
     type = 'permission_error';
