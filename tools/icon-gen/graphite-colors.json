@@ -1,0 +1,750 @@
+{
+ "activity": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "alert-circle": [
+  "#C06654",
+  "#D79F94"
+ ],
+ "alert-triangle": [
+  "#C06654",
+  "#D79F94"
+ ],
+ "archive": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "arrow-down": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "arrow-left": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "arrow-right": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "atom": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "badge-check": [
+  "#618991",
+  "#96B3B9"
+ ],
+ "bar-chart": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "bar-chart-2": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "battery": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "bell": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "bell-off": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "bluetooth": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "book": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "book-open": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "bookmark": [
+  "#B18E79",
+  "#CEB8AB"
+ ],
+ "box": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "briefcase": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "calendar": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "camera": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "check": [
+  "#618991",
+  "#96B3B9"
+ ],
+ "check-circle": [
+  "#618991",
+  "#96B3B9"
+ ],
+ "check-square": [
+  "#618991",
+  "#96B3B9"
+ ],
+ "chevron-down": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "chevron-left": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "chevron-right": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "chevron-up": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "chevrons-down": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "chevrons-up": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "circle": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "clipboard": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "clipboard-paste": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "clock": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "cloud": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "cloud-off": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "code": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "command": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "compass": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "construction": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "copy": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "corner-down-right": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "corner-up-left": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "corner-up-right": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "cpu": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "database": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "download": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "download-cloud": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "edit": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "edit-2": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "edit-3": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "external-link": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "eye": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "eye-off": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "file": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "file-minus": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "file-plus": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "file-text": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "filter": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "flag": [
+  "#B18E79",
+  "#CEB8AB"
+ ],
+ "folder": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "folder-minus": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "folder-plus": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "git-branch": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "git-commit": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "git-merge": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "github": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "globe": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "grid": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "hard-drive": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "heart": [
+  "#B18E79",
+  "#CEB8AB"
+ ],
+ "help-circle": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "home": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "image": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "info": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "key": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "layers": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "layout": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "lightbulb": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "link": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "link-2": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "list": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "loader": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "lock": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "log-in": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "log-out": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "mail": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "map": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "map-pin": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "maximize": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "megaphone": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "menu": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "message-circle": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "message-square": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "mic": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "mic-off": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "minimize": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "minimize-2": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "minus": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "minus-circle": [
+  "#C06654",
+  "#D79F94"
+ ],
+ "minus-square": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "monitor": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "moon": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "more-horizontal": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "more-vertical": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "mouse-pointer": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "music": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "octagon-alert": [
+  "#C06654",
+  "#D79F94"
+ ],
+ "package": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "paperclip": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "pause": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "pause-circle": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "phone": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "phone-call": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "pie-chart": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "pin": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "pin-off": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "play": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "play-circle": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "plus": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "plus-circle": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "plus-square": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "power": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "printer": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "refresh-cw": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "repeat": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "rotate-ccw": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "rotate-cw": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "save": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "scissors": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "search": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "send": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "server": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "settings": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "share": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "share-2": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "shield": [
+  "#618991",
+  "#96B3B9"
+ ],
+ "shield-off": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "shopping-bag": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "shopping-cart": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "shuffle": [
+  "#A98228",
+  "#D5AD4D"
+ ],
+ "sidebar": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "skip-back": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "skip-forward": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "sliders": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "smartphone": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "smile": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "sparkles": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "star": [
+  "#B18E79",
+  "#CEB8AB"
+ ],
+ "stop-circle": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "sun": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "tablet": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "tag": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "target": [
+  "#618991",
+  "#96B3B9"
+ ],
+ "terminal": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "thumbs-down": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "thumbs-up": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "toggle-right": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "tool": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "trash": [
+  "#C06654",
+  "#D79F94"
+ ],
+ "trash-2": [
+  "#C06654",
+  "#D79F94"
+ ],
+ "trending-down": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "trending-up": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "type": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "unlock": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "upload": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "upload-cloud": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "user": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "user-check": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "user-plus": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "user-x": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "users": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "video": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "video-off": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "volume": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "volume-1": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "volume-2": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "volume-x": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "wifi": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "wifi-off": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "x": [
+  "#C06654",
+  "#D79F94"
+ ],
+ "x-circle": [
+  "#C06654",
+  "#D79F94"
+ ],
+ "x-square": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "zap": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "zoom-in": [
+  "#8997A6",
+  "#B4BDC6"
+ ],
+ "zoom-out": [
+  "#8997A6",
+  "#B4BDC6"
+ ]
+}

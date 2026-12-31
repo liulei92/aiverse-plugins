@@ -1,0 +1,1037 @@
+{
+  "schemaVersion": 1,
+  "name": "石墨 · 线条",
+  "app": {
+    "light": {
+      "primary": "#6B7280",
+      "secondary": "#A98228",
+      "tertiary": "#618991",
+      "background": "#F7F7F8",
+      "surface": "#FFFFFF",
+      "surfaceVariant": "#ECEDEF",
+      "onSurface": "#1C1E21",
+      "onSurfaceVariant": "#5C626B",
+      "outline": "#9AA0A8",
+      "outlineVariant": "#D2D5D9"
+    },
+    "dark": {
+      "primary": "#B4BDC6",
+      "secondary": "#D5AD4D",
+      "tertiary": "#96B3B9",
+      "background": "#101215",
+      "surface": "#181B1F",
+      "surfaceVariant": "#23272C",
+      "onSurface": "#E7E9EC",
+      "onSurfaceVariant": "#A6ACB4",
+      "outline": "#6C737B",
+      "outlineVariant": "#31363C"
+    }
+  },
+  "terminal": {
+    "background": "#121417",
+    "foreground": "#DDE0E4",
+    "cursor": "#D5AD4D",
+    "ansi": [
+      "#24282D",
+      "#C06654",
+      "#7E9C6A",
+      "#A98228",
+      "#7E8FA6",
+      "#9B8AA6",
+      "#618991",
+      "#D6D9DD",
+      "#4E555C",
+      "#D79F94",
+      "#A3BE90",
+      "#D5AD4D",
+      "#A5B4C8",
+      "#C1B2CA",
+      "#96B3B9",
+      "#F2F4F6"
+    ]
+  },
+  "editor": {
+    "light": {
+      "background": "#FFFFFF",
+      "foreground": "#1C1E21",
+      "comment": "#8B9199",
+      "string": "#5A7A50",
+      "keyword": "#5C6470",
+      "number": "#A98228",
+      "function": "#618991",
+      "type": "#7E6A55",
+      "variable": "#1C1E21",
+      "constant": "#A98228",
+      "operator": "#5C626B",
+      "selection": "#E4E7EA"
+    },
+    "dark": {
+      "background": "#15181C",
+      "foreground": "#E7E9EC",
+      "comment": "#868D95",
+      "string": "#9DBE8C",
+      "keyword": "#B4BDC6",
+      "number": "#D5AD4D",
+      "function": "#96B3B9",
+      "type": "#C2B09A",
+      "variable": "#E7E9EC",
+      "constant": "#D5AD4D",
+      "operator": "#A6ACB4",
+      "selection": "#272C33"
+    }
+  },
+  "glyphs": {
+    "activity": {
+      "file": "icons/graphite-line/activity.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "alert-circle": {
+      "file": "icons/graphite-line/alert-circle.webp",
+      "lightColor": "#C06654",
+      "darkColor": "#D79F94"
+    },
+    "alert-triangle": {
+      "file": "icons/graphite-line/alert-triangle.webp",
+      "lightColor": "#C06654",
+      "darkColor": "#D79F94"
+    },
+    "archive": {
+      "file": "icons/graphite-line/archive.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "arrow-down": {
+      "file": "icons/graphite-line/arrow-down.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "arrow-left": {
+      "file": "icons/graphite-line/arrow-left.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "arrow-right": {
+      "file": "icons/graphite-line/arrow-right.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "atom": {
+      "file": "icons/graphite-line/atom.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "badge-check": {
+      "file": "icons/graphite-line/badge-check.webp",
+      "lightColor": "#618991",
+      "darkColor": "#96B3B9"
+    },
+    "bar-chart": {
+      "file": "icons/graphite-line/bar-chart.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "bar-chart-2": {
+      "file": "icons/graphite-line/bar-chart-2.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "battery": {
+      "file": "icons/graphite-line/battery.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "bell": {
+      "file": "icons/graphite-line/bell.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "bell-off": {
+      "file": "icons/graphite-line/bell-off.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "bluetooth": {
+      "file": "icons/graphite-line/bluetooth.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "book": {
+      "file": "icons/graphite-line/book.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "book-open": {
+      "file": "icons/graphite-line/book-open.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "bookmark": {
+      "file": "icons/graphite-line/bookmark.webp",
+      "lightColor": "#B18E79",
+      "darkColor": "#CEB8AB"
+    },
+    "box": {
+      "file": "icons/graphite-line/box.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "briefcase": {
+      "file": "icons/graphite-line/briefcase.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "calendar": {
+      "file": "icons/graphite-line/calendar.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "camera": {
+      "file": "icons/graphite-line/camera.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "check": {
+      "file": "icons/graphite-line/check.webp",
+      "lightColor": "#618991",
+      "darkColor": "#96B3B9"
+    },
+    "check-circle": {
+      "file": "icons/graphite-line/check-circle.webp",
+      "lightColor": "#618991",
+      "darkColor": "#96B3B9"
+    },
+    "check-square": {
+      "file": "icons/graphite-line/check-square.webp",
+      "lightColor": "#618991",
+      "darkColor": "#96B3B9"
+    },
+    "chevron-down": {
+      "file": "icons/graphite-line/chevron-down.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "chevron-left": {
+      "file": "icons/graphite-line/chevron-left.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "chevron-right": {
+      "file": "icons/graphite-line/chevron-right.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "chevron-up": {
+      "file": "icons/graphite-line/chevron-up.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "chevrons-down": {
+      "file": "icons/graphite-line/chevrons-down.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "chevrons-up": {
+      "file": "icons/graphite-line/chevrons-up.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "circle": {
+      "file": "icons/graphite-line/circle.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "clipboard": {
+      "file": "icons/graphite-line/clipboard.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "clipboard-paste": {
+      "file": "icons/graphite-line/clipboard-paste.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "clock": {
+      "file": "icons/graphite-line/clock.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "cloud": {
+      "file": "icons/graphite-line/cloud.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "cloud-off": {
+      "file": "icons/graphite-line/cloud-off.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "code": {
+      "file": "icons/graphite-line/code.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "command": {
+      "file": "icons/graphite-line/command.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "compass": {
+      "file": "icons/graphite-line/compass.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "construction": {
+      "file": "icons/graphite-line/construction.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "copy": {
+      "file": "icons/graphite-line/copy.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "corner-down-right": {
+      "file": "icons/graphite-line/corner-down-right.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "corner-up-left": {
+      "file": "icons/graphite-line/corner-up-left.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "corner-up-right": {
+      "file": "icons/graphite-line/corner-up-right.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "cpu": {
+      "file": "icons/graphite-line/cpu.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "database": {
+      "file": "icons/graphite-line/database.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "download": {
+      "file": "icons/graphite-line/download.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "download-cloud": {
+      "file": "icons/graphite-line/download-cloud.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "edit": {
+      "file": "icons/graphite-line/edit.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "edit-2": {
+      "file": "icons/graphite-line/edit-2.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "edit-3": {
+      "file": "icons/graphite-line/edit-3.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "external-link": {
+      "file": "icons/graphite-line/external-link.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "eye": {
+      "file": "icons/graphite-line/eye.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "eye-off": {
+      "file": "icons/graphite-line/eye-off.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "file": {
+      "file": "icons/graphite-line/file.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "file-minus": {
+      "file": "icons/graphite-line/file-minus.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "file-plus": {
+      "file": "icons/graphite-line/file-plus.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "file-text": {
+      "file": "icons/graphite-line/file-text.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "filter": {
+      "file": "icons/graphite-line/filter.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "flag": {
+      "file": "icons/graphite-line/flag.webp",
+      "lightColor": "#B18E79",
+      "darkColor": "#CEB8AB"
+    },
+    "folder": {
+      "file": "icons/graphite-line/folder.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "folder-minus": {
+      "file": "icons/graphite-line/folder-minus.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "folder-plus": {
+      "file": "icons/graphite-line/folder-plus.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "git-branch": {
+      "file": "icons/graphite-line/git-branch.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "git-commit": {
+      "file": "icons/graphite-line/git-commit.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "git-merge": {
+      "file": "icons/graphite-line/git-merge.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "github": {
+      "file": "icons/graphite-line/github.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "globe": {
+      "file": "icons/graphite-line/globe.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "grid": {
+      "file": "icons/graphite-line/grid.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "hard-drive": {
+      "file": "icons/graphite-line/hard-drive.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "heart": {
+      "file": "icons/graphite-line/heart.webp",
+      "lightColor": "#B18E79",
+      "darkColor": "#CEB8AB"
+    },
+    "help-circle": {
+      "file": "icons/graphite-line/help-circle.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "home": {
+      "file": "icons/graphite-line/home.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "image": {
+      "file": "icons/graphite-line/image.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "info": {
+      "file": "icons/graphite-line/info.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "key": {
+      "file": "icons/graphite-line/key.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "layers": {
+      "file": "icons/graphite-line/layers.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "layout": {
+      "file": "icons/graphite-line/layout.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "lightbulb": {
+      "file": "icons/graphite-line/lightbulb.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "link": {
+      "file": "icons/graphite-line/link.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "link-2": {
+      "file": "icons/graphite-line/link-2.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "list": {
+      "file": "icons/graphite-line/list.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "loader": {
+      "file": "icons/graphite-line/loader.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "lock": {
+      "file": "icons/graphite-line/lock.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "log-in": {
+      "file": "icons/graphite-line/log-in.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "log-out": {
+      "file": "icons/graphite-line/log-out.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "mail": {
+      "file": "icons/graphite-line/mail.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "map": {
+      "file": "icons/graphite-line/map.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "map-pin": {
+      "file": "icons/graphite-line/map-pin.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "maximize": {
+      "file": "icons/graphite-line/maximize.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "megaphone": {
+      "file": "icons/graphite-line/megaphone.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "menu": {
+      "file": "icons/graphite-line/menu.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "message-circle": {
+      "file": "icons/graphite-line/message-circle.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "message-square": {
+      "file": "icons/graphite-line/message-square.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "mic": {
+      "file": "icons/graphite-line/mic.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "mic-off": {
+      "file": "icons/graphite-line/mic-off.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "minimize": {
+      "file": "icons/graphite-line/minimize.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "minimize-2": {
+      "file": "icons/graphite-line/minimize-2.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "minus": {
+      "file": "icons/graphite-line/minus.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "minus-circle": {
+      "file": "icons/graphite-line/minus-circle.webp",
+      "lightColor": "#C06654",
+      "darkColor": "#D79F94"
+    },
+    "minus-square": {
+      "file": "icons/graphite-line/minus-square.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "monitor": {
+      "file": "icons/graphite-line/monitor.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "moon": {
+      "file": "icons/graphite-line/moon.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "more-horizontal": {
+      "file": "icons/graphite-line/more-horizontal.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "more-vertical": {
+      "file": "icons/graphite-line/more-vertical.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "mouse-pointer": {
+      "file": "icons/graphite-line/mouse-pointer.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "music": {
+      "file": "icons/graphite-line/music.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "octagon-alert": {
+      "file": "icons/graphite-line/octagon-alert.webp",
+      "lightColor": "#C06654",
+      "darkColor": "#D79F94"
+    },
+    "package": {
+      "file": "icons/graphite-line/package.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "paperclip": {
+      "file": "icons/graphite-line/paperclip.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "pause": {
+      "file": "icons/graphite-line/pause.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "pause-circle": {
+      "file": "icons/graphite-line/pause-circle.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "phone": {
+      "file": "icons/graphite-line/phone.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "phone-call": {
+      "file": "icons/graphite-line/phone-call.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "pie-chart": {
+      "file": "icons/graphite-line/pie-chart.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "pin": {
+      "file": "icons/graphite-line/pin.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "pin-off": {
+      "file": "icons/graphite-line/pin-off.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "play": {
+      "file": "icons/graphite-line/play.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "play-circle": {
+      "file": "icons/graphite-line/play-circle.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "plus": {
+      "file": "icons/graphite-line/plus.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "plus-circle": {
+      "file": "icons/graphite-line/plus-circle.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "plus-square": {
+      "file": "icons/graphite-line/plus-square.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "power": {
+      "file": "icons/graphite-line/power.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "printer": {
+      "file": "icons/graphite-line/printer.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "refresh-cw": {
+      "file": "icons/graphite-line/refresh-cw.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "repeat": {
+      "file": "icons/graphite-line/repeat.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "rotate-ccw": {
+      "file": "icons/graphite-line/rotate-ccw.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "rotate-cw": {
+      "file": "icons/graphite-line/rotate-cw.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "save": {
+      "file": "icons/graphite-line/save.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "scissors": {
+      "file": "icons/graphite-line/scissors.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "search": {
+      "file": "icons/graphite-line/search.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "send": {
+      "file": "icons/graphite-line/send.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "server": {
+      "file": "icons/graphite-line/server.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "settings": {
+      "file": "icons/graphite-line/settings.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "share": {
+      "file": "icons/graphite-line/share.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "share-2": {
+      "file": "icons/graphite-line/share-2.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "shield": {
+      "file": "icons/graphite-line/shield.webp",
+      "lightColor": "#618991",
+      "darkColor": "#96B3B9"
+    },
+    "shield-off": {
+      "file": "icons/graphite-line/shield-off.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "shopping-bag": {
+      "file": "icons/graphite-line/shopping-bag.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "shopping-cart": {
+      "file": "icons/graphite-line/shopping-cart.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "shuffle": {
+      "file": "icons/graphite-line/shuffle.webp",
+      "lightColor": "#A98228",
+      "darkColor": "#D5AD4D"
+    },
+    "sidebar": {
+      "file": "icons/graphite-line/sidebar.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "skip-back": {
+      "file": "icons/graphite-line/skip-back.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "skip-forward": {
+      "file": "icons/graphite-line/skip-forward.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "sliders": {
+      "file": "icons/graphite-line/sliders.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "smartphone": {
+      "file": "icons/graphite-line/smartphone.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "smile": {
+      "file": "icons/graphite-line/smile.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "sparkles": {
+      "file": "icons/graphite-line/sparkles.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "star": {
+      "file": "icons/graphite-line/star.webp",
+      "lightColor": "#B18E79",
+      "darkColor": "#CEB8AB"
+    },
+    "stop-circle": {
+      "file": "icons/graphite-line/stop-circle.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "sun": {
+      "file": "icons/graphite-line/sun.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "tablet": {
+      "file": "icons/graphite-line/tablet.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "tag": {
+      "file": "icons/graphite-line/tag.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "target": {
+      "file": "icons/graphite-line/target.webp",
+      "lightColor": "#618991",
+      "darkColor": "#96B3B9"
+    },
+    "terminal": {
+      "file": "icons/graphite-line/terminal.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "thumbs-down": {
+      "file": "icons/graphite-line/thumbs-down.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "thumbs-up": {
+      "file": "icons/graphite-line/thumbs-up.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "toggle-right": {
+      "file": "icons/graphite-line/toggle-right.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "tool": {
+      "file": "icons/graphite-line/tool.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "trash": {
+      "file": "icons/graphite-line/trash.webp",
+      "lightColor": "#C06654",
+      "darkColor": "#D79F94"
+    },
+    "trash-2": {
+      "file": "icons/graphite-line/trash-2.webp",
+      "lightColor": "#C06654",
+      "darkColor": "#D79F94"
+    },
+    "trending-down": {
+      "file": "icons/graphite-line/trending-down.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "trending-up": {
+      "file": "icons/graphite-line/trending-up.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "type": {
+      "file": "icons/graphite-line/type.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "unlock": {
+      "file": "icons/graphite-line/unlock.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "upload": {
+      "file": "icons/graphite-line/upload.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "upload-cloud": {
+      "file": "icons/graphite-line/upload-cloud.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "user": {
+      "file": "icons/graphite-line/user.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "user-check": {
+      "file": "icons/graphite-line/user-check.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "user-plus": {
+      "file": "icons/graphite-line/user-plus.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "user-x": {
+      "file": "icons/graphite-line/user-x.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "users": {
+      "file": "icons/graphite-line/users.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "video": {
+      "file": "icons/graphite-line/video.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "video-off": {
+      "file": "icons/graphite-line/video-off.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "volume": {
+      "file": "icons/graphite-line/volume.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "volume-1": {
+      "file": "icons/graphite-line/volume-1.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "volume-2": {
+      "file": "icons/graphite-line/volume-2.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "volume-x": {
+      "file": "icons/graphite-line/volume-x.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "wifi": {
+      "file": "icons/graphite-line/wifi.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "wifi-off": {
+      "file": "icons/graphite-line/wifi-off.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "x": {
+      "file": "icons/graphite-line/x.webp",
+      "lightColor": "#C06654",
+      "darkColor": "#D79F94"
+    },
+    "x-circle": {
+      "file": "icons/graphite-line/x-circle.webp",
+      "lightColor": "#C06654",
+      "darkColor": "#D79F94"
+    },
+    "x-square": {
+      "file": "icons/graphite-line/x-square.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "zap": {
+      "file": "icons/graphite-line/zap.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "zoom-in": {
+      "file": "icons/graphite-line/zoom-in.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    },
+    "zoom-out": {
+      "file": "icons/graphite-line/zoom-out.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    }
+  },
+  "icons": {
+    "chat.idleSend": {
+      "file": "icons/graphite-line/idle-send.webp",
+      "lightColor": "#FFFFFF",
+      "darkColor": "#FFFFFF"
+    },
+    "chat.stop": {
+      "file": "icons/graphite-line/chat.stop.webp",
+      "lightColor": "#FFFFFF",
+      "darkColor": "#FFFFFF"
+    },
+    "settings.proxy": {
+      "file": "icons/graphite-line/link.webp",
+      "lightColor": "#8997A6",
+      "darkColor": "#B4BDC6"
+    }
+  }
+}

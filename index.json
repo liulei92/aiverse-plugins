@@ -218,6 +218,25 @@
         "ui"
       ],
       "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/snow-ridge-themes/icon.png"
+    },
+    {
+      "id": "liulei92.hyper-color-themes",
+      "name": {
+        "default": "Colorful Icon Themes",
+        "zh-CN": "彩色图标主题包"
+      },
+      "description": {
+        "default": "Six icon themes in one pack: Earth (muted), Graphite (near-monochrome with gold accents) and Vivid (electric blue and magenta), each in line and solid.",
+        "zh-CN": "一个主题包内含六套图标主题：大地（低饱和）、石墨金（近无彩加金点睛）、电光（蓝品红高饱和），各含线条与实心两版。"
+      },
+      "author": "liulei92",
+      "repository": "https://github.com/liulei92/aiverse-plugins",
+      "version": "1.0.0",
+      "license": "MIT",
+      "tags": [
+        "ui"
+      ],
+      "logo": "https://raw.githubusercontent.com/liulei92/aiverse-plugins/main/hyper-color-themes/icon.png"
     }
   ]
 }

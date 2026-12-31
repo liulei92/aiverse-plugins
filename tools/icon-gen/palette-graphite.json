@@ -1,0 +1,20 @@
+{
+ "light": {
+  "mist": "#8997A6",
+  "olive": "#9F9388",
+  "wgray": "#91969C",
+  "clay": "#B18E79",
+  "ochre": "#A98228",
+  "red": "#C06654",
+  "teal": "#618991"
+ },
+ "dark": {
+  "mist": "#B4BDC6",
+  "olive": "#C2BAB3",
+  "wgray": "#B9BBBF",
+  "clay": "#CEB8AB",
+  "ochre": "#D5AD4D",
+  "red": "#D79F94",
+  "teal": "#96B3B9"
+ }
+}

@@ -17,6 +17,7 @@
 | Loomy 网关 | [`loomy-gateway/`](loomy-gateway/) | `liulei92.loomy-gateway` | 把 Loomy 账号接成本地 OpenAI 兼容网关：短信/session 登录、账号池、对话、生图、积分与签到 |
 | WorkBuddy 网关 | [`workbuddy-gateway/`](workbuddy-gateway/) | `liulei92.workbuddy-gateway` | 把 WorkBuddy（腾讯 CodeBuddy / workbuddy.ai）订阅账号接成本地 OpenAI 兼容网关 |
 | 雪岭主题包 | [`snow-ridge-themes/`](snow-ridge-themes/) | `liulei92.snow-ridge-themes` | 雪岭三套主题合包（手绘线条 / 手绘实心 / 矢量线性）：雾蓝雪岭配色、背景与 187 枚手绘/矢量图标 |
+| 彩色图标主题包 | [`hyper-color-themes/`](hyper-color-themes/) | `liulei92.hyper-color-themes` | 两套彩色图标主题（彩色线条 / 彩色实心）：图标带颜色、无背景块，按语义分组配色 |
 
 ## 安装
 
@@ -378,6 +379,29 @@ python3 scripts/validate_index.py
 
 依赖宿主插件 API `^1.1.0`（主题 glyphs 支持自 1.9.x 起）。
 
+## hyper-color-themes（彩色图标主题包）
+
+六套同源图标主题：三套配色（大地、石墨金、电光）× 两种图形（线条、实心）。图标无背景块。
+
+| 主题 | 名称 | 配色 | 图形 |
+|---|---|---|---|
+| `earth-line` | 大地 · 线条 | 雾蓝主 / 陶土·橄榄·赭·暖灰 | Feather / Lucide 路径，线宽 2.55 圆头 |
+| `earth-solid` | 大地 · 实心 | 同上 | Material Symbols Filled |
+| `graphite-line` | 石墨 · 线条 | 冷灰主 / 暖灰辅 / 金点睛 | Feather / Lucide 路径，线宽 2.55 圆头 |
+| `graphite-solid` | 石墨 · 实心 | 同上 | Material Symbols Filled |
+| `vivid-line` | 电光 · 线条 | 电蓝主 / 品红 / 少量中性灰 | Feather 路径，线宽 2.55 圆头 |
+| `vivid-solid` | 电光 · 实心 | 同上 | Material Symbols Filled |
+
+- 大地：雾蓝 92（浅 `#799AB1` / 深 `#AABFCD`）、陶土 34、橄榄 19、暖灰 15、赭 13、点睛红 8、点睛青 6
+- 石墨金：冷灰 155（浅 `#8997A6` / 深 `#B4BDC6`）、金 14（Git / 分享 / 刷新 / 铃铛）、警示红 8、成功青 6、浅驼 4
+- 电光：电蓝 121（浅 `#4075F3` / 深 `#629CF3`）、品红 55、中性灰 11
+- 187 个 glyph 均写 `lightColor` / `darkColor`，随明暗模式切换；写了颜色后不跟随选中、错误等角色色（与雪岭一致）
+- 线性版线宽 2.55 + 全程圆头（Feather 默认 2.0），作为形态签名
+- `play-circle` 复用喇叭（宿主三处 `PlayCircle` 全是语音朗读），`play` 保留三角（WebServer 启动服务用）
+- `chat.idleSend`、`chat.stop` 保留白色 tint（primary 底按钮），`settings.proxy` 跟主色
+- 图标 192×192 RGBA webp 无损，每套 187 glyph + 3 位置键
+
+依赖宿主插件 API `^1.1.0`（主题 glyphs 支持自 1.9.x 起）。
 
 ## 开发
 
