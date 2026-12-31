@@ -331,7 +331,7 @@ test('错误码归一：11217 / 12153 / 11128 / 11140 / 11159 / 14018', () => {
   assert.equal(wb.isLoginExpiredResponse(403, '{"msg":"forbidden"}'), false);
   assert.equal(wb.isLoginExpiredResponse(403, '{"msg":"请重新登录"}'), true);
 
-  // 裸 401（HTML、无 invalid_token、无 WorkBuddy 码）：不算登录失效，不消耗 refresh token
+  // 裸 401（无 invalid_token、无 WorkBuddy 码）：不算登录失效，不消耗 refresh token
   const bareHtml = { 'content-type': 'text/html' };
   assert.equal(wb.isBareUnauthorized(401, '<html>401 Authorization Required</html>', bareHtml), true);
   assert.equal(wb.isBareUnauthorized(401, '{"code":401,"msg":"unauthorized"}', { 'content-type': 'application/json' }), false);
@@ -339,6 +339,9 @@ test('错误码归一：11217 / 12153 / 11128 / 11140 / 11159 / 14018', () => {
     wb.isBareUnauthorized(401, '<html>401</html>', { ...bareHtml, 'www-authenticate': 'Bearer error="invalid_token"' }),
     false
   );
+  // 0.2.104 起：JSON 无 code、空体也算裸 401（不再只看 HTML）
+  assert.equal(wb.isBareUnauthorized(401, '{"msg":"unauthorized"}', { 'content-type': 'application/json' }), true);
+  assert.equal(wb.isBareUnauthorized(401, '', {}), true);
   const bareClassified = wb.classifyWorkbuddyError(401, '<html>401 Authorization Required</html>', bareHtml);
   assert.equal(bareClassified.kind, 'unauthorized');
   assert.equal(bareClassified.loginExpired, false);
@@ -3632,6 +3635,7 @@ test('gateway：裸 401（HTML、无 invalid_token）不消耗 refresh token，�
   let refreshCalls = 0;
   const chatCalls = [];
   let adoptSaved = false;
+  let jsonBare = false;
   const fetchImpl = async (url, init) => {
     const u = new URL(String(url));
     const headers = new Headers(init?.headers);
@@ -3642,6 +3646,12 @@ test('gateway：裸 401（HTML、无 invalid_token）不消耗 refresh token，�
     if (u.pathname === '/v2/chat/completions') {
       const auth = headers.get('authorization');
       chatCalls.push(auth);
+      if (jsonBare) {
+        return new Response('{"msg":"unauthorized"}', {
+          status: 401,
+          headers: { 'content-type': 'application/json' }
+        });
+      }
       if (auth === 'Bearer old-access') {
         // 模拟并发另一请求刚把新 token 落盘
         if (adoptSaved) await saveGatewayAccount({ uid: 'u-a', name: 'A', access: 'newer-access', refresh: 'old-refresh' });
@@ -3682,6 +3692,16 @@ test('gateway：裸 401（HTML、无 invalid_token）不消耗 refresh token，�
     assert.deepEqual(chatCalls, ['Bearer old-access', 'Bearer newer-access']);
     saved = (await accounts.listAccounts())[0];
     assert.equal(saved.access, 'newer-access');
+
+    // JSON 401 无 code（0.2.104 扩宽）：同样不刷新、登录态保留
+    jsonBare = true;
+    adoptSaved = false;
+    chatCalls.length = 0;
+    const third = await chat();
+    assert.equal(third.status, 401);
+    assert.ok(third.json.error.message.includes('refresh token'), third.text);
+    assert.equal(refreshCalls, 0);
+    assert.deepEqual(chatCalls, ['Bearer newer-access']);
   } finally {
     await gateway.stop();
   }

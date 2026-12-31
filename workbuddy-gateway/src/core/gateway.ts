@@ -1244,7 +1244,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
         if (response.status === 401 && !authRetried) {
           const text = await response.text().catch(() => '');
           posted.dispose();
-          // 裸 401（HTML 401 页、无 invalid_token / WorkBuddy 码）不花 refresh token
+          // 裸 401（无 invalid_token 亦无 WorkBuddy 码：HTML/JSON 无 code/空体）不花 refresh token
           if (isBareUnauthorized(401, text, response.headers)) {
             const newer = account.refresh ? await savedNewerAccount(account) : null;
             if (newer) {
@@ -1501,7 +1501,7 @@ async function handleMessages(req: http.IncomingMessage, res: http.ServerRespons
         if (response.status === 401 && !authRetried) {
           const text = await response.text().catch(() => '');
           posted.dispose();
-          // 裸 401（HTML 401 页、无 invalid_token / WorkBuddy 码）不花 refresh token
+          // 裸 401（无 invalid_token 亦无 WorkBuddy 码：HTML/JSON 无 code/空体）不花 refresh token
           if (isBareUnauthorized(401, text, response.headers)) {
             const newer = account.refresh ? await savedNewerAccount(account) : null;
             if (newer) {

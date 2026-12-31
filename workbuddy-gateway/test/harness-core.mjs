@@ -270,8 +270,7 @@ var BARE_401_HINT = "WorkBuddy \u56DE\u4E86\u4E0D\u5E26 invalid_token \u7684 401
 function isBareUnauthorized(status, bodyText, headers) {
   if (status !== 401) return false;
   if (/invalid_token/i.test(headerValue(headers, "www-authenticate"))) return false;
-  if (parseWorkbuddyError(status, bodyText).codes.length > 0) return false;
-  return /text\/html/i.test(headerValue(headers, "content-type"));
+  return parseWorkbuddyError(status, bodyText).codes.length === 0;
 }
 function windowOffset(text) {
   const match = /\b(?:UTC|GMT)\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?\b/i.exec(String(text ?? ""));
@@ -5022,7 +5021,7 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.17";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.18";
 }
 
 // src/core/gateway.ts

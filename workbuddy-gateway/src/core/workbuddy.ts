@@ -281,14 +281,13 @@ export function isLoginExpiredResponse(_status: number, bodyText: string, header
 export const BARE_401_HINT =
   'WorkBuddy 回了不带 invalid_token 的 401：本次不消耗 refresh token，登录态保留';
 
-// 裸 401：CDN/边缘回的 HTML 401 页，既无 WWW-Authenticate 的 invalid_token，也无 WorkBuddy 错误码。
-// 它不代表 access token 被拒，不能花一次性的 refresh token（刷新失败可能 12153 吊销，plugins#2156）；
-// 对齐上游 0.2.100：#3143。
+// 裸 401：既无 WWW-Authenticate 的 invalid_token，也无 WorkBuddy 错误码的 401（HTML 页、JSON
+// 无 code、空体都算），它不代表 access token 被拒，不能花一次性的 refresh token
+// （刷新失败可能 12153 吊销，plugins#2156）；对齐上游 0.2.100（#3143）到 0.2.104（#3100）。
 export function isBareUnauthorized(status: number, bodyText: string, headers?: HeadersInit): boolean {
   if (status !== 401) return false;
   if (/invalid_token/i.test(headerValue(headers, 'www-authenticate'))) return false;
-  if (parseWorkbuddyError(status, bodyText).codes.length > 0) return false;
-  return /text\/html/i.test(headerValue(headers, 'content-type'));
+  return parseWorkbuddyError(status, bodyText).codes.length === 0;
 }
 
 export function windowOffset(text: string): number | null {
