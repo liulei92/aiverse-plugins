@@ -15,6 +15,7 @@ export interface PluginConfig {
   freeOnly: boolean;
   hideHarnessName: boolean;
   cnFlashEstimate: boolean;
+  aiFlashEstimate: boolean;
   disabledModels: string[];
 }
 
@@ -28,6 +29,7 @@ export const DEFAULT_CONFIG: PluginConfig = {
   freeOnly: false,
   hideHarnessName: false,
   cnFlashEstimate: false,
+  aiFlashEstimate: false,
   disabledModels: []
 };
 

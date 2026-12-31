@@ -4997,6 +4997,48 @@ test('free-window：国际版窗口结束后最近一天内仍显示 0 卡（无
   assert.equal(freeWindow.freeWindowsFor({ region: 'cn', accountKey: 'cn:cn-user:', now, rows, cnFlashEstimate: false }).length, 0);
 });
 
+test('free-window：国际版估算开关（aiFlashEstimate）让免费窗口参与选号', () => {
+  const now = Date.parse('2026-12-30T04:00:00Z');
+  const key = 'global:u-g:';
+  const row = (hoursAgo, tokens) => ({
+    t: now - hoursAgo * 3600_000,
+    kind: 'chat',
+    model: 'global:deepseek-v4.1-flash',
+    region: 'global',
+    accountKey: key,
+    status: 200,
+    inputTokens: tokens
+  });
+  const full = [row(1, 50_000_000)];
+  const part = [row(1, 10_000_000)];
+
+  // 默认关：卡片仅展示（aside），不参与选号
+  const off = freeWindow.freeWindowsFor({ region: 'global', accountKey: key, now, rows: full });
+  assert.equal(off.length, 1);
+  assert.equal(off[0].aside, true);
+  assert.equal(off[0].used, 100);
+  assert.equal(freeWindow.refusedUntil(full, key, 'global', 'global:deepseek-v4.1-flash', now), null);
+  assert.equal(freeWindow.isRefusedFor(full, key, 'global', 'global:deepseek-v4.1-flash', now), false);
+
+  // 开启：卡片不再 aside，改为参与选号
+  const on = freeWindow.freeWindowsFor({ region: 'global', accountKey: key, now, rows: full, aiFlashEstimate: true });
+  assert.equal(on.length, 1);
+  assert.equal(on[0].aside, undefined);
+  assert.equal(on[0].used, 100);
+
+  // 开启且窗口用尽：按选号拒绝态过滤，返回窗口结束时间
+  const until = freeWindow.refusedUntil(full, key, 'global', 'global:deepseek-v4.1-flash', now, false, true);
+  assert.ok(typeof until === 'number' && until > now);
+  assert.equal(until, now - 3600_000 + 24 * 3600_000);
+  assert.equal(freeWindow.isRefusedFor(full, key, 'global', 'global:deepseek-v4.1-flash', now, false, true), true);
+
+  // 开启但只用 20%：不算拒绝
+  assert.equal(freeWindow.refusedUntil(part, key, 'global', 'global:deepseek-v4.1-flash', now, false, true), null);
+  assert.equal(freeWindow.isRefusedFor(part, key, 'global', 'global:deepseek-v4.1-flash', now, false, true), false);
+  // 不认的别名不受影响
+  assert.equal(freeWindow.refusedUntil(full, key, 'global', 'global:gpt-5.5', now, false, true), null);
+});
+
 test('gateway：11166 返回下线提示并从 /v1/models 隐藏，成功后恢复', async () => {
   await resetGatewayEnv('gateway-offline-model');
   await saveGatewayAccount({ uid: 'u-a', name: 'A', access: 'access-a', refresh: 'refresh-a' });

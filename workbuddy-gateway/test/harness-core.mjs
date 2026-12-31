@@ -1060,6 +1060,7 @@ var DEFAULT_CONFIG = {
   freeOnly: false,
   hideHarnessName: false,
   cnFlashEstimate: false,
+  aiFlashEstimate: false,
   disabledModels: []
 };
 function dataDir() {
@@ -3193,7 +3194,7 @@ function freeWindowOf(rows, accountKey, now, spec, options = {}) {
   }
   if (live !== null) return windowCard(spec, 0, live, true, false);
   if (spec.refusedOnly && !options.estimate) return null;
-  const routed = spec.refusedOnly ? options.estimate === true : false;
+  const routed = options.estimate === true;
   return windowCard(spec, current.used, end, false, routed);
 }
 function idleWindowOf(rows, accountKey, now, spec) {
@@ -3235,7 +3236,7 @@ function freeWindowsFor(args) {
   if (args.region === "global") {
     for (const spec of [FREE_WINDOW_AI_DEEPSEEK, FREE_WINDOW_AI_KIMI]) {
       if (!aiWindowApplies(args.models, spec)) continue;
-      const found = freeWindowOf(rows, args.accountKey, now, spec) ?? idleWindowOf(rows, args.accountKey, now, spec);
+      const found = freeWindowOf(rows, args.accountKey, now, spec, { estimate: args.aiFlashEstimate === true }) ?? idleWindowOf(rows, args.accountKey, now, spec);
       if (found) out.push(found);
     }
     return out;
@@ -3247,13 +3248,15 @@ function freeWindowsFor(args) {
   }
   return out;
 }
-function refusedUntil(rows, accountKey, region, model, now, cnFlashEstimate = false) {
+function refusedUntil(rows, accountKey, region, model, now, cnFlashEstimate = false, aiFlashEstimate = false) {
   if (!model) return null;
   if (region === "global") {
     for (const spec of [FREE_WINDOW_AI_DEEPSEEK, FREE_WINDOW_AI_KIMI]) {
       if (!windowModel(model, spec)) continue;
-      const card = freeWindowOf(rows, accountKey, now, spec);
-      if (card?.refused === true && card.resetsAt) {
+      const card = freeWindowOf(rows, accountKey, now, spec, { estimate: aiFlashEstimate });
+      if (!card) continue;
+      const stopped = card.refused === true || aiFlashEstimate && typeof card.used === "number" && card.used >= 100 && card.aside !== true;
+      if (stopped && card.resetsAt) {
         const at = Date.parse(card.resetsAt);
         if (Number.isFinite(at)) return at;
       }
@@ -3273,8 +3276,8 @@ function refusedUntil(rows, accountKey, region, model, now, cnFlashEstimate = fa
   }
   return null;
 }
-function isRefusedFor(rows, accountKey, region, model, now, cnFlashEstimate = false) {
-  const until = refusedUntil(rows, accountKey, region, model, now, cnFlashEstimate);
+function isRefusedFor(rows, accountKey, region, model, now, cnFlashEstimate = false, aiFlashEstimate = false) {
+  const until = refusedUntil(rows, accountKey, region, model, now, cnFlashEstimate, aiFlashEstimate);
   return until !== null && until > now;
 }
 var readCache = null;
@@ -4178,6 +4181,7 @@ async function fetchQuota(account, options = {}) {
     now,
     rows: options.rows,
     cnFlashEstimate: options.cnFlashEstimate === true,
+    aiFlashEstimate: options.aiFlashEstimate === true,
     models: cachedLiveModels(account.region, account, now)
   });
   for (const card of freeCards) windows.push(card);
@@ -5018,7 +5022,7 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.14";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.15";
 }
 
 // src/core/gateway.ts
@@ -5338,7 +5342,8 @@ async function selectCandidates(resolved, conversationId, cfg) {
         resolved.region,
         resolved.upstreamModel,
         now,
-        cfg.cnFlashEstimate === true
+        cfg.cnFlashEstimate === true,
+        cfg.aiFlashEstimate === true
       );
       if (until && until > now && (refusalNext === null || until < refusalNext)) refusalNext = until;
       return !(until && until > now);
@@ -6414,6 +6419,7 @@ async function handleMe(req, res) {
             ...runtimeOptions.fetchImpl ? { fetchImpl: runtimeOptions.fetchImpl } : {},
             now: nowMs(),
             cnFlashEstimate: cfg.cnFlashEstimate === true,
+            aiFlashEstimate: cfg.aiFlashEstimate === true,
             tokenDeps: tokenDeps(),
             rows,
             ...runtimeOptions.log ? { log: runtimeOptions.log } : {}
@@ -7510,6 +7516,7 @@ async function quotaFor(args = {}) {
           now: Date.now(),
           refresh: args.refresh === true,
           cnFlashEstimate: cfg.cnFlashEstimate === true,
+          aiFlashEstimate: cfg.aiFlashEstimate === true,
           rows,
           tokenDeps: deps,
           signal: controller.signal,

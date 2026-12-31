@@ -496,7 +496,8 @@ async function selectCandidates(
         resolved.region,
         resolved.upstreamModel,
         now,
-        cfg.cnFlashEstimate === true
+        cfg.cnFlashEstimate === true,
+        cfg.aiFlashEstimate === true
       );
       if (until && until > now && (refusalNext === null || until < refusalNext)) refusalNext = until;
       return !(until && until > now);
@@ -1655,6 +1656,7 @@ async function handleMe(req: http.IncomingMessage, res: http.ServerResponse): Pr
             ...(runtimeOptions.fetchImpl ? { fetchImpl: runtimeOptions.fetchImpl } : {}),
             now: nowMs(),
             cnFlashEstimate: cfg.cnFlashEstimate === true,
+            aiFlashEstimate: cfg.aiFlashEstimate === true,
             tokenDeps: tokenDeps(),
             rows,
             ...(runtimeOptions.log ? { log: runtimeOptions.log } : {})

@@ -49,6 +49,7 @@ export interface FreeWindowArgs {
   now?: number;
   rows?: FreeWindowRow[];
   cnFlashEstimate?: boolean;
+  aiFlashEstimate?: boolean;
   models?: Array<{ id: string; free?: boolean }> | null;
 }
 
@@ -237,7 +238,7 @@ export function freeWindowOf(
   if (live !== null) return windowCard(spec, 0, live, true, false);
 
   if (spec.refusedOnly && !options.estimate) return null;
-  const routed = spec.refusedOnly ? options.estimate === true : false;
+  const routed = options.estimate === true;
   return windowCard(spec, current.used, end, false, routed);
 }
 
@@ -301,7 +302,8 @@ export function freeWindowsFor(args: FreeWindowArgs): FreeWindowCard[] {
     for (const spec of [FREE_WINDOW_AI_DEEPSEEK, FREE_WINDOW_AI_KIMI]) {
       if (!aiWindowApplies(args.models, spec)) continue;
       const found =
-        freeWindowOf(rows, args.accountKey, now, spec) ?? idleWindowOf(rows, args.accountKey, now, spec);
+        freeWindowOf(rows, args.accountKey, now, spec, { estimate: args.aiFlashEstimate === true }) ??
+        idleWindowOf(rows, args.accountKey, now, spec);
       if (found) out.push(found);
     }
     return out;
@@ -322,14 +324,19 @@ export function refusedUntil(
   region: RegionId,
   model: string,
   now: number,
-  cnFlashEstimate = false
+  cnFlashEstimate = false,
+  aiFlashEstimate = false
 ): number | null {
   if (!model) return null;
   if (region === 'global') {
     for (const spec of [FREE_WINDOW_AI_DEEPSEEK, FREE_WINDOW_AI_KIMI]) {
       if (!windowModel(model, spec)) continue;
-      const card = freeWindowOf(rows, accountKey, now, spec);
-      if (card?.refused === true && card.resetsAt) {
+      const card = freeWindowOf(rows, accountKey, now, spec, { estimate: aiFlashEstimate });
+      if (!card) continue;
+      const stopped =
+        card.refused === true ||
+        (aiFlashEstimate && typeof card.used === 'number' && card.used >= 100 && card.aside !== true);
+      if (stopped && card.resetsAt) {
         const at = Date.parse(card.resetsAt);
         if (Number.isFinite(at)) return at;
       }
@@ -359,9 +366,10 @@ export function isRefusedFor(
   region: RegionId,
   model: string,
   now: number,
-  cnFlashEstimate = false
+  cnFlashEstimate = false,
+  aiFlashEstimate = false
 ): boolean {
-  const until = refusedUntil(rows, accountKey, region, model, now, cnFlashEstimate);
+  const until = refusedUntil(rows, accountKey, region, model, now, cnFlashEstimate, aiFlashEstimate);
   return until !== null && until > now;
 }
 

@@ -61,6 +61,7 @@ export const uiHandlers: Record<string, PluginHandler> = {
       freeOnly: cfg.freeOnly === true,
       hideHarnessName: cfg.hideHarnessName === true,
       cnFlashEstimate: cfg.cnFlashEstimate === true,
+      aiFlashEstimate: cfg.aiFlashEstimate === true,
       accounts: list.length,
       enabled: list.filter((account) => account.enabled !== false).length,
       invalid: list.filter((account) => account.invalidAt > 0 || tokens.isAccountInvalid(account)).length
@@ -118,6 +119,7 @@ export const uiHandlers: Record<string, PluginHandler> = {
     if (args.freeOnly !== undefined) next.freeOnly = args.freeOnly === true;
     if (args.hideHarnessName !== undefined) next.hideHarnessName = args.hideHarnessName === true;
     if (args.cnFlashEstimate !== undefined) next.cnFlashEstimate = args.cnFlashEstimate === true;
+    if (args.aiFlashEstimate !== undefined) next.aiFlashEstimate = args.aiFlashEstimate === true;
     if (args.disabledModels !== undefined) next.disabledModels = normalizeDisabledModels(args.disabledModels);
     const result = await applyConfig(next);
     logLine('info', '设置已保存');

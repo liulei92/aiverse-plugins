@@ -57,6 +57,13 @@
     </div>
     <div class="switch-row">
       <div class="switch-text">
+        <span class="switch-title">统计国际版免费模型 token 窗口</span>
+        <span class="switch-sub">国际版默认仅展示；开启后按本机日志估算（deepseek 50M/24h、kimi 25M/5h）并参与选号</span>
+      </div>
+      <aicode-switch v-model="aiFlashEstimate" />
+    </div>
+    <div class="switch-row">
+      <div class="switch-text">
         <span class="switch-title">隐藏 Harness 名称</span>
         <span class="switch-sub">配置已保存，提示词改写尚未接入（后续版本生效）</span>
       </div>
@@ -83,6 +90,7 @@ interface StateSnapshot {
   freeOnly: boolean;
   hideHarnessName: boolean;
   cnFlashEstimate: boolean;
+  aiFlashEstimate: boolean;
 }
 
 const state = ref<StateSnapshot>({
@@ -95,7 +103,8 @@ const state = ref<StateSnapshot>({
   maxAccountsPerRequest: 3,
   freeOnly: false,
   hideHarnessName: false,
-  cnFlashEstimate: false
+  cnFlashEstimate: false,
+  aiFlashEstimate: false
 });
 const loading = ref(false);
 const saving = ref(false);
@@ -115,6 +124,7 @@ const maxAccountsText = ref('3');
 const freeOnly = ref(false);
 const hideHarnessName = ref(false);
 const cnFlashEstimate = ref(false);
+const aiFlashEstimate = ref(false);
 
 function applyState(next: StateSnapshot): void {
   state.value = next;
@@ -127,6 +137,7 @@ function applyState(next: StateSnapshot): void {
   freeOnly.value = next.freeOnly === true;
   hideHarnessName.value = next.hideHarnessName === true;
   cnFlashEstimate.value = next.cnFlashEstimate === true;
+  aiFlashEstimate.value = next.aiFlashEstimate === true;
 }
 
 async function load(force = false): Promise<void> {
@@ -155,7 +166,8 @@ function isDirty(): boolean {
     maxAccountsText.value !== String(state.value.maxAccountsPerRequest || 3) ||
     freeOnly.value !== (state.value.freeOnly === true) ||
     hideHarnessName.value !== (state.value.hideHarnessName === true) ||
-    cnFlashEstimate.value !== (state.value.cnFlashEstimate === true)
+    cnFlashEstimate.value !== (state.value.cnFlashEstimate === true) ||
+    aiFlashEstimate.value !== (state.value.aiFlashEstimate === true)
   );
 }
 
@@ -175,7 +187,8 @@ async function save(): Promise<void> {
       maxAccountsPerRequest: maxAccounts,
       freeOnly: freeOnly.value,
       hideHarnessName: hideHarnessName.value,
-      cnFlashEstimate: cnFlashEstimate.value
+      cnFlashEstimate: cnFlashEstimate.value,
+      aiFlashEstimate: aiFlashEstimate.value
     });
     await toast(res.restarted ? '已保存并重启网关' : '已保存');
     await load(true);

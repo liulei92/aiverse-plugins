@@ -216,6 +216,7 @@ export async function quotaFor(
           now: Date.now(),
           refresh: args.refresh === true,
           cnFlashEstimate: cfg.cnFlashEstimate === true,
+          aiFlashEstimate: cfg.aiFlashEstimate === true,
           rows,
           tokenDeps: deps,
           signal: controller.signal,

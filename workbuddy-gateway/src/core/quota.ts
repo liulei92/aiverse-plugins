@@ -65,6 +65,7 @@ export interface QuotaOptions {
   now?: number;
   refresh?: boolean;
   cnFlashEstimate?: boolean;
+  aiFlashEstimate?: boolean;
   rows?: FreeWindowRow[];
   tokenDeps?: tokens.TokenDeps;
   log?: (level: 'info' | 'warn' | 'error', message: string) => void;
@@ -1105,6 +1106,7 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
     now,
     rows: options.rows,
     cnFlashEstimate: options.cnFlashEstimate === true,
+    aiFlashEstimate: options.aiFlashEstimate === true,
     models: catalog.cachedLiveModels(account.region, account, now)
   });
   for (const card of freeCards) windows.push(card as QuotaWindow);
