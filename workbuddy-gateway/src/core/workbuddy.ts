@@ -270,12 +270,25 @@ export function headerValue(headers: HeadersInit | undefined, name: string): str
   return '';
 }
 
-export function isLoginExpiredResponse(status: number, bodyText: string, headers?: HeadersInit): boolean {
-  if (status === 401) return true;
+// 登录失效只认 invalid_token（挑战头）或正文登录文案；裸 401 不再一律算失效（上游 0.2.100）
+export function isLoginExpiredResponse(_status: number, bodyText: string, headers?: HeadersInit): boolean {
   if (/invalid_token/i.test(headerValue(headers, 'www-authenticate'))) return true;
   return /重新登录|请登录|登录已失效|登录失效|sign in again|invalid_token|invalid_grant|revoked/i.test(
     String(bodyText ?? '')
   );
+}
+
+export const BARE_401_HINT =
+  'WorkBuddy 回了不带 invalid_token 的 401：本次不消耗 refresh token，登录态保留';
+
+// 裸 401：CDN/边缘回的 HTML 401 页，既无 WWW-Authenticate 的 invalid_token，也无 WorkBuddy 错误码。
+// 它不代表 access token 被拒，不能花一次性的 refresh token（刷新失败可能 12153 吊销，plugins#2156）；
+// 对齐上游 0.2.100：#3143。
+export function isBareUnauthorized(status: number, bodyText: string, headers?: HeadersInit): boolean {
+  if (status !== 401) return false;
+  if (/invalid_token/i.test(headerValue(headers, 'www-authenticate'))) return false;
+  if (parseWorkbuddyError(status, bodyText).codes.length > 0) return false;
+  return /text\/html/i.test(headerValue(headers, 'content-type'));
 }
 
 export function windowOffset(text: string): number | null {
@@ -458,6 +471,7 @@ export function classifyWorkbuddyError(
   } else if (status === 401) {
     kind = 'unauthorized';
     type = 'authentication_error';
+    if (isBareUnauthorized(status, text, headers)) message = `${parsed.message} — ${BARE_401_HINT}`;
   } else if (status === 403) {
     kind = 'forbidden';
     type = 'permission_error';

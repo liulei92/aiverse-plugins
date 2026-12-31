@@ -77,6 +77,7 @@ function regionOfModel(model) {
 var workbuddy_exports = {};
 __export(workbuddy_exports, {
   BAD_SIGNATURE_HINT: () => BAD_SIGNATURE_HINT,
+  BARE_401_HINT: () => BARE_401_HINT,
   EXHAUSTED_HINT: () => EXHAUSTED_HINT,
   REFUSED_HINT: () => REFUSED_HINT,
   RESTRICTED_HINT: () => RESTRICTED_HINT,
@@ -97,6 +98,7 @@ __export(workbuddy_exports, {
   exportCredential: () => exportCredential,
   headerValue: () => headerValue,
   importSignIns: () => importSignIns,
+  isBareUnauthorized: () => isBareUnauthorized,
   isLoginExpiredResponse: () => isLoginExpiredResponse,
   keySignIn: () => keySignIn,
   mergeToken: () => mergeToken,
@@ -258,12 +260,18 @@ function headerValue(headers, name) {
   }
   return "";
 }
-function isLoginExpiredResponse(status, bodyText, headers) {
-  if (status === 401) return true;
+function isLoginExpiredResponse(_status, bodyText, headers) {
   if (/invalid_token/i.test(headerValue(headers, "www-authenticate"))) return true;
   return /重新登录|请登录|登录已失效|登录失效|sign in again|invalid_token|invalid_grant|revoked/i.test(
     String(bodyText ?? "")
   );
+}
+var BARE_401_HINT = "WorkBuddy \u56DE\u4E86\u4E0D\u5E26 invalid_token \u7684 401\uFF1A\u672C\u6B21\u4E0D\u6D88\u8017 refresh token\uFF0C\u767B\u5F55\u6001\u4FDD\u7559";
+function isBareUnauthorized(status, bodyText, headers) {
+  if (status !== 401) return false;
+  if (/invalid_token/i.test(headerValue(headers, "www-authenticate"))) return false;
+  if (parseWorkbuddyError(status, bodyText).codes.length > 0) return false;
+  return /text\/html/i.test(headerValue(headers, "content-type"));
 }
 function windowOffset(text) {
   const match = /\b(?:UTC|GMT)\s*([+-])\s*(\d{1,2})(?::?(\d{2}))?\b/i.exec(String(text ?? ""));
@@ -385,6 +393,7 @@ function classifyWorkbuddyError(status, bodyText, headers, model = "") {
   } else if (status === 401) {
     kind = "unauthorized";
     type = "authentication_error";
+    if (isBareUnauthorized(status, text, headers)) message = `${parsed.message} \u2014 ${BARE_401_HINT}`;
   } else if (status === 403) {
     kind = "forbidden";
     type = "permission_error";
@@ -3895,6 +3904,24 @@ function tokenAccountOf(account) {
     ...account.key ? { key: account.key } : {}
   };
 }
+async function savedNewerToken(account, active) {
+  try {
+    const { accounts: list3 } = await listAccountsBestEffort();
+    const same = list3.find(
+      (item) => item.region === account.region && item.uid === account.uid && (item.enterpriseId ?? "") === (account.enterpriseId ?? "")
+    );
+    if (!same || !same.access || same.access === active.access) return null;
+    return tokenAccountOf({
+      ...account,
+      access: same.access,
+      refresh: same.refresh || account.refresh,
+      expiresAt: same.expiresAt,
+      refreshExpiresAt: same.refreshExpiresAt
+    });
+  } catch {
+    return null;
+  }
+}
 function applyAccountTokens(account, next) {
   return {
     ...account,
@@ -3986,19 +4013,38 @@ async function fetchQuota(account, options = {}) {
     }
   } catch (error) {
     if (error instanceof MeterError && error.status === 401) {
-      try {
-        const renewed = await refreshAfterUnauthorized(current, deps);
-        current = renewed;
-        active = applyAccountTokens(active, current);
-      } catch (refreshError) {
-        timings.summaryMs = Date.now() - summaryStart;
-        return fail(refreshError);
-      }
-      try {
-        sum = await meterRequest(account.region, active, "/billing/meter/get-user-resource-summary", {}, options);
-      } catch (retryError) {
-        timings.summaryMs = Date.now() - summaryStart;
-        return fail(retryError);
+      if (!error.invalidToken && !error.code) {
+        const newer = await savedNewerToken(account, active);
+        if (!newer) {
+          timings.summaryMs = Date.now() - summaryStart;
+          return fail(new Error(`${error.message} \u2014 ${BARE_401_HINT}`));
+        }
+        current = newer;
+        active = applyAccountTokens(active, newer);
+        try {
+          sum = await meterRequest(account.region, active, "/billing/meter/get-user-resource-summary", {}, options);
+        } catch (retryError) {
+          timings.summaryMs = Date.now() - summaryStart;
+          const bareAgain = retryError instanceof MeterError && retryError.status === 401 && !retryError.invalidToken && !retryError.code;
+          return fail(
+            bareAgain ? new Error(`${retryError.message} \u2014 ${BARE_401_HINT}`) : retryError
+          );
+        }
+      } else {
+        try {
+          const renewed = await refreshAfterUnauthorized(current, deps);
+          current = renewed;
+          active = applyAccountTokens(active, current);
+        } catch (refreshError) {
+          timings.summaryMs = Date.now() - summaryStart;
+          return fail(refreshError);
+        }
+        try {
+          sum = await meterRequest(account.region, active, "/billing/meter/get-user-resource-summary", {}, options);
+        } catch (retryError) {
+          timings.summaryMs = Date.now() - summaryStart;
+          return fail(retryError);
+        }
       }
     } else {
       timings.summaryMs = Date.now() - summaryStart;
@@ -4972,7 +5018,7 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.13";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.14";
 }
 
 // src/core/gateway.ts
@@ -5423,6 +5469,17 @@ async function readFailure(response, model = "") {
 function failureFromError(error, status = 502) {
   const message = error instanceof Error ? error.message : String(error);
   return { status, text: message, normalized: classifyWorkbuddyError(status, message), headers: new Headers() };
+}
+async function savedNewerAccount(account) {
+  try {
+    const { accounts: list3 } = await listAccountsBestEffort();
+    const same = list3.find((item) => item.credentialRef === account.credentialRef) ?? list3.find(
+      (item) => item.region === account.region && item.uid === account.uid && (item.enterpriseId ?? "") === (account.enterpriseId ?? "")
+    );
+    if (same && same.access && same.access !== account.access) return same;
+  } catch {
+  }
+  return null;
 }
 async function markInvalidIfNeeded(account, normalized) {
   if (!normalized.loginExpired) return;
@@ -5966,6 +6023,17 @@ async function handleChat(req, res) {
         if (response.status === 401 && !authRetried) {
           const text = await response.text().catch(() => "");
           posted.dispose();
+          if (isBareUnauthorized(401, text, response.headers)) {
+            const newer = account.refresh ? await savedNewerAccount(account) : null;
+            if (newer) {
+              account = newer;
+              authRetried = true;
+              continue;
+            }
+            const bare = classifyWorkbuddyError(401, text, response.headers);
+            lastFailure = { status: 401, text, normalized: bare, headers: response.headers };
+            break;
+          }
           let refreshed = null;
           try {
             refreshed = await refreshAfterUnauthorized(account, deps, { alreadyLocked: true });
@@ -6201,6 +6269,17 @@ async function handleMessages(req, res) {
         if (response.status === 401 && !authRetried) {
           const text = await response.text().catch(() => "");
           posted.dispose();
+          if (isBareUnauthorized(401, text, response.headers)) {
+            const newer = account.refresh ? await savedNewerAccount(account) : null;
+            if (newer) {
+              account = newer;
+              authRetried = true;
+              continue;
+            }
+            const bare = classifyWorkbuddyError(401, text, response.headers);
+            lastFailure = { status: 401, text, normalized: bare, headers: response.headers };
+            break;
+          }
           let refreshed = null;
           try {
             refreshed = await refreshAfterUnauthorized(account, deps, { alreadyLocked: true });

@@ -1,7 +1,8 @@
 import { keepAliveFetch } from './http';
+import * as accounts from './accounts';
 import * as tokens from './tokens';
 import { getRegion, type RegionId } from './regions';
-import { domainOf, endpointOf, enterpriseHeaders } from './workbuddy';
+import { BARE_401_HINT, domainOf, endpointOf, enterpriseHeaders } from './workbuddy';
 import { freeWindowsFor, type FreeWindowCard, type FreeWindowRow } from './free-window';
 import * as catalog from './catalog';
 
@@ -814,6 +815,29 @@ function tokenAccountOf(account: QuotaAccount): tokens.TokenAccount {
   };
 }
 
+// 裸 401 时不刷新：只捡一次已经保存的另一个 access（并发另一请求刚刷过）
+async function savedNewerToken(account: QuotaAccount, active: QuotaAccount): Promise<tokens.TokenAccount | null> {
+  try {
+    const { accounts: list } = await accounts.listAccountsBestEffort();
+    const same = list.find(
+      (item) =>
+        item.region === account.region &&
+        item.uid === account.uid &&
+        (item.enterpriseId ?? '') === (account.enterpriseId ?? '')
+    );
+    if (!same || !same.access || same.access === active.access) return null;
+    return tokenAccountOf({
+      ...account,
+      access: same.access,
+      refresh: same.refresh || account.refresh,
+      expiresAt: same.expiresAt,
+      refreshExpiresAt: same.refreshExpiresAt
+    });
+  } catch {
+    return null;
+  }
+}
+
 function applyAccountTokens(account: QuotaAccount, next: tokens.TokenAccount): QuotaAccount {
   return {
     ...account,
@@ -907,19 +931,41 @@ export async function fetchQuota(account: QuotaAccount, options: QuotaOptions = 
     }
   } catch (error) {
     if (error instanceof MeterError && error.status === 401) {
-      try {
-        const renewed = await tokens.refreshAfterUnauthorized(current, deps);
-        current = renewed;
-        active = applyAccountTokens(active, current);
-      } catch (refreshError) {
-        timings.summaryMs = Date.now() - summaryStart;
-        return fail(refreshError);
-      }
-      try {
-        sum = await meterRequest(account.region, active, '/billing/meter/get-user-resource-summary', {}, options);
-      } catch (retryError) {
-        timings.summaryMs = Date.now() - summaryStart;
-        return fail(retryError);
+      // 裸 401（无 invalid_token、也无 WorkBuddy 错误码）不消耗 refresh token（上游 0.2.100）：
+      // 只试一次已经保存的另一个 access；没有就报错、保留登录态
+      if (!error.invalidToken && !error.code) {
+        const newer = await savedNewerToken(account, active);
+        if (!newer) {
+          timings.summaryMs = Date.now() - summaryStart;
+          return fail(new Error(`${error.message} — ${BARE_401_HINT}`));
+        }
+        current = newer;
+        active = applyAccountTokens(active, newer);
+        try {
+          sum = await meterRequest(account.region, active, '/billing/meter/get-user-resource-summary', {}, options);
+        } catch (retryError) {
+          timings.summaryMs = Date.now() - summaryStart;
+          const bareAgain =
+            retryError instanceof MeterError && retryError.status === 401 && !retryError.invalidToken && !retryError.code;
+          return fail(
+            bareAgain ? new Error(`${retryError.message} — ${BARE_401_HINT}`) : retryError
+          );
+        }
+      } else {
+        try {
+          const renewed = await tokens.refreshAfterUnauthorized(current, deps);
+          current = renewed;
+          active = applyAccountTokens(active, current);
+        } catch (refreshError) {
+          timings.summaryMs = Date.now() - summaryStart;
+          return fail(refreshError);
+        }
+        try {
+          sum = await meterRequest(account.region, active, '/billing/meter/get-user-resource-summary', {}, options);
+        } catch (retryError) {
+          timings.summaryMs = Date.now() - summaryStart;
+          return fail(retryError);
+        }
       }
     } else {
       timings.summaryMs = Date.now() - summaryStart;

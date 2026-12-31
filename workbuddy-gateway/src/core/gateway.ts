@@ -31,6 +31,7 @@ import {
 import {
   classifyWorkbuddyError,
   endpointOf,
+  isBareUnauthorized,
   signedHeaders,
   type NormalizedWorkbuddyError,
   type SignIn
@@ -659,6 +660,26 @@ function failureFromError(error: unknown, status = 502): UpstreamFailure {
   return { status, text: message, normalized: classifyWorkbuddyError(status, message), headers: new Headers() };
 }
 
+// 裸 401 时不刷新：只捡一次已经保存的另一个 access（并发另一请求刚刷过）再试，
+// 都没有就把 401 原样带回、不标失效（上游 0.2.100，#3143）。
+async function savedNewerAccount(account: accounts.Account): Promise<accounts.Account | null> {
+  try {
+    const { accounts: list } = await accounts.listAccountsBestEffort();
+    const same =
+      list.find((item) => item.credentialRef === account.credentialRef) ??
+      list.find(
+        (item) =>
+          item.region === account.region &&
+          item.uid === account.uid &&
+          (item.enterpriseId ?? '') === (account.enterpriseId ?? '')
+      );
+    if (same && same.access && same.access !== account.access) return same;
+  } catch {
+    // 读不到存储就当作没有更新的凭证
+  }
+  return null;
+}
+
 async function markInvalidIfNeeded(account: accounts.Account, normalized: NormalizedWorkbuddyError): Promise<void> {
   if (!normalized.loginExpired) return;
   await accounts
@@ -1222,6 +1243,18 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse): 
         if (response.status === 401 && !authRetried) {
           const text = await response.text().catch(() => '');
           posted.dispose();
+          // 裸 401（HTML 401 页、无 invalid_token / WorkBuddy 码）不花 refresh token
+          if (isBareUnauthorized(401, text, response.headers)) {
+            const newer = account.refresh ? await savedNewerAccount(account) : null;
+            if (newer) {
+              account = newer;
+              authRetried = true;
+              continue;
+            }
+            const bare = classifyWorkbuddyError(401, text, response.headers);
+            lastFailure = { status: 401, text, normalized: bare, headers: response.headers };
+            break;
+          }
           let refreshed: tokens.TokenAccount | null = null;
           try {
             refreshed = await tokens.refreshAfterUnauthorized(account as tokens.TokenAccount, deps, { alreadyLocked: true });
@@ -1467,6 +1500,18 @@ async function handleMessages(req: http.IncomingMessage, res: http.ServerRespons
         if (response.status === 401 && !authRetried) {
           const text = await response.text().catch(() => '');
           posted.dispose();
+          // 裸 401（HTML 401 页、无 invalid_token / WorkBuddy 码）不花 refresh token
+          if (isBareUnauthorized(401, text, response.headers)) {
+            const newer = account.refresh ? await savedNewerAccount(account) : null;
+            if (newer) {
+              account = newer;
+              authRetried = true;
+              continue;
+            }
+            const bare = classifyWorkbuddyError(401, text, response.headers);
+            lastFailure = { status: 401, text, normalized: bare, headers: response.headers };
+            break;
+          }
           let refreshed: tokens.TokenAccount | null = null;
           try {
             refreshed = await tokens.refreshAfterUnauthorized(account as tokens.TokenAccount, deps, { alreadyLocked: true });

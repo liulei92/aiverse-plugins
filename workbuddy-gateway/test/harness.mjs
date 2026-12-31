@@ -323,9 +323,26 @@ test('错误码归一：11217 / 12153 / 11128 / 11140 / 11159 / 14018', () => {
   const innerString = wb.parseWorkbuddyError(400, JSON.stringify({ code: 11102, error: '11158:model not allowed' }));
   assert.equal(innerString.code, 11158);
 
-  assert.equal(wb.isLoginExpiredResponse(401, '{}'), true);
+  assert.equal(wb.isLoginExpiredResponse(401, '{}'), false);
+  assert.equal(
+    wb.isLoginExpiredResponse(401, '{}', { 'www-authenticate': 'Bearer realm="copilot", error="invalid_token"' }),
+    true
+  );
   assert.equal(wb.isLoginExpiredResponse(403, '{"msg":"forbidden"}'), false);
   assert.equal(wb.isLoginExpiredResponse(403, '{"msg":"请重新登录"}'), true);
+
+  // 裸 401（HTML、无 invalid_token、无 WorkBuddy 码）：不算登录失效，不消耗 refresh token
+  const bareHtml = { 'content-type': 'text/html' };
+  assert.equal(wb.isBareUnauthorized(401, '<html>401 Authorization Required</html>', bareHtml), true);
+  assert.equal(wb.isBareUnauthorized(401, '{"code":401,"msg":"unauthorized"}', { 'content-type': 'application/json' }), false);
+  assert.equal(
+    wb.isBareUnauthorized(401, '<html>401</html>', { ...bareHtml, 'www-authenticate': 'Bearer error="invalid_token"' }),
+    false
+  );
+  const bareClassified = wb.classifyWorkbuddyError(401, '<html>401 Authorization Required</html>', bareHtml);
+  assert.equal(bareClassified.kind, 'unauthorized');
+  assert.equal(bareClassified.loginExpired, false);
+  assert.ok(bareClassified.message.includes('refresh token'));
 
   const goneError = new wb.WBError('x', 12153, 401, 'invalid_grant');
   assert.equal(wb.signInGone(goneError), true);
@@ -2203,6 +2220,97 @@ test('quota：企业额度、API Key 未知、401 续期重试与 listedExtra �
   assert.equal(totalWindow.display, '125 / 540');
 });
 
+test('quota：裸 401（无 invalid_token）不消耗 refresh token，只换已保存的另一个 token', async () => {
+  const now = Date.parse('2026-12-26T04:00:00Z');
+  resetM5Env('quota-bare-401');
+  store.attachMemory();
+  const quotaAccount = {
+    region: 'global',
+    uid: 'u-q',
+    domain: 'www.workbuddy.ai',
+    kind: 'oauth',
+    access: 'q-access',
+    refresh: 'q-refresh',
+    expiresAt: now + 3600_000
+  };
+  const saveQ = (access) =>
+    accounts.saveAccount({
+      name: 'Q',
+      uid: 'u-q',
+      nickname: 'Q',
+      region: 'global',
+      domain: 'www.workbuddy.ai',
+      enterpriseId: '',
+      enterpriseName: '',
+      kind: 'oauth',
+      access,
+      refresh: 'q-refresh',
+      expiresAt: now + 3600_000,
+      refreshExpiresAt: now + 86400_000,
+      tokenType: 'Bearer',
+      lastLoginAt: now
+    });
+  await saveQ('q-access');
+
+  // 裸 401（HTML 401 页，无 invalid_token、无错误码）：不刷新，报错但保留登录态
+  let bareRefresh = 0;
+  const bareFetch = async (url) => {
+    const u = new URL(String(url));
+    if (u.pathname === '/v2/plugin/auth/token/refresh') {
+      bareRefresh += 1;
+      return jsonResponse({ code: 0, data: {} });
+    }
+    if (u.pathname === '/billing/meter/get-user-resource-summary') {
+      return new Response('<html><body>401 Authorization Required</body></html>', {
+        status: 401,
+        headers: { 'content-type': 'text/html' }
+      });
+    }
+    return jsonResponse({ code: 0, data: {} });
+  };
+  const bareResult = await quota.fetchQuota(quotaAccount, {
+    fetchImpl: bareFetch,
+    now,
+    tokenDeps: { fetchImpl: bareFetch, now: () => now, saveAccount: async () => {} }
+  });
+  assert.equal(bareRefresh, 0);
+  assert.equal(bareResult.signIn, 'kept');
+  assert.ok(bareResult.error.includes('refresh token'), bareResult.error);
+  assert.equal(bareResult.windows.length, 0);
+
+  // 存储里已经有更新的 access（并发另一请求刷过）：不刷新，换用它重试一次就成功
+  let adoptRefresh = 0;
+  let adoptSummary = 0;
+  const adoptedAuths = [];
+  const adoptFetch = async (url, init) => {
+    const u = new URL(String(url));
+    const headers = new Headers(init?.headers);
+    if (u.pathname === '/v2/plugin/auth/token/refresh') {
+      adoptRefresh += 1;
+      return jsonResponse({ code: 0, data: {} });
+    }
+    if (u.pathname === '/billing/meter/get-user-resource-summary') {
+      adoptSummary += 1;
+      adoptedAuths.push(headers.get('authorization'));
+      if (adoptSummary === 1) {
+        await saveQ('q-access-2');
+        return new Response('<html>401</html>', { status: 401, headers: { 'content-type': 'text/html' } });
+      }
+      return jsonResponse({ code: 0, data: { IsPaidUser: false, Packages: [{ CycleTotalCapacity: '500', CycleUsedCapacity: '50' }] } });
+    }
+    if (u.pathname.includes('packages')) return jsonResponse({ code: 0, data: { Accounts: [], TotalCount: 0 } });
+    return jsonResponse({ code: 0, data: {} });
+  };
+  const adopted = await quota.fetchQuota(quotaAccount, {
+    fetchImpl: adoptFetch,
+    now,
+    tokenDeps: { fetchImpl: adoptFetch, now: () => now, saveAccount: async () => {} }
+  });
+  assert.equal(adoptRefresh, 0);
+  assert.equal(adopted.plan, 'Free plan');
+  assert.deepEqual(adoptedAuths, ['Bearer q-access', 'Bearer q-access-2']);
+});
+
 test('quota：套餐列表 paid/free 并发拉取，分页按各自列表计数', async () => {
   const now = Date.parse('2026-12-26T04:00:00Z');
   const account = { region: 'cn', uid: 'u-page', domain: '', kind: 'oauth', access: 'a', refresh: 'r', expiresAt: now + 3600_000 };
@@ -3506,6 +3614,74 @@ test('gateway：401 时刷新令牌后重试一次，续期被拒标记失效并
     assert.ok(res.text.includes('message_start'));
     assert.equal(refreshM, 1);
     assert.deepEqual(callsM, ['Bearer access-m', 'Bearer fresh-m']);
+  } finally {
+    await gateway.stop();
+  }
+});
+
+test('gateway：裸 401（HTML、无 invalid_token）不消耗 refresh token，登录态保留', async () => {
+  const sseOk = () =>
+    sseResponse([
+      'data: {"id":"c1","object":"chat.completion.chunk","model":"x","choices":[{"index":0,"delta":{"content":"ok"}}]}\n\n',
+      'data: {"id":"c1","object":"chat.completion.chunk","model":"x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n'
+    ]);
+
+  await resetGatewayEnv('gateway-bare-401', { apiKey: '' });
+  await saveGatewayAccount({ uid: 'u-a', name: 'A', access: 'old-access', refresh: 'old-refresh' });
+  let refreshCalls = 0;
+  const chatCalls = [];
+  let adoptSaved = false;
+  const fetchImpl = async (url, init) => {
+    const u = new URL(String(url));
+    const headers = new Headers(init?.headers);
+    if (u.pathname === '/v2/plugin/auth/token/refresh') {
+      refreshCalls += 1;
+      return jsonResponse({ code: 0, data: {} });
+    }
+    if (u.pathname === '/v2/chat/completions') {
+      const auth = headers.get('authorization');
+      chatCalls.push(auth);
+      if (auth === 'Bearer old-access') {
+        // 模拟并发另一请求刚把新 token 落盘
+        if (adoptSaved) await saveGatewayAccount({ uid: 'u-a', name: 'A', access: 'newer-access', refresh: 'old-refresh' });
+        return new Response('<html><body>401 Authorization Required</body></html>', {
+          status: 401,
+          headers: { 'content-type': 'text/html' }
+        });
+      }
+      return sseOk();
+    }
+    return jsonResponse({ code: 0, data: {} });
+  };
+  const started = await gateway.start(0, '127.0.0.1', { fetchImpl, log: () => {} });
+  try {
+    const base = `http://127.0.0.1:${started.port}`;
+    const chat = () =>
+      httpJson(`${base}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'glm-5.3', stream: true, messages: [{ role: 'user', content: 'hi' }] })
+      });
+
+    // 没有更新的已保存 token：不刷新、不标失效，把 401 原样带回
+    const first = await chat();
+    assert.equal(first.status, 401);
+    assert.ok(first.json.error.message.includes('refresh token'), first.text);
+    assert.equal(refreshCalls, 0);
+    let saved = (await accounts.listAccounts())[0];
+    assert.equal(saved.access, 'old-access');
+    assert.equal(saved.invalidAt, 0);
+
+    // 存储里已有更新的 access：不刷新，直接换用它重试一次成功
+    adoptSaved = true;
+    chatCalls.length = 0;
+    const second = await chat();
+    assert.equal(second.status, 200);
+    assert.equal(refreshCalls, 0);
+    assert.deepEqual(chatCalls, ['Bearer old-access', 'Bearer newer-access']);
+    saved = (await accounts.listAccounts())[0];
+    assert.equal(saved.access, 'newer-access');
   } finally {
     await gateway.stop();
   }
