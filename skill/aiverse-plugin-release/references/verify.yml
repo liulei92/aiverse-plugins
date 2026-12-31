@@ -16,6 +16,11 @@ jobs:
         with:
           node-version: '22'
 
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
       - name: 校验商店索引
         run: python3 scripts/validate_index.py
 
@@ -67,8 +72,5 @@ jobs:
           set -e
           echo "${{ steps.changed.outputs.dirs }}" | while read -r dir; do
             [ -n "$dir" ] || continue
-            if [ -f "$dir/test/harness.mjs" ]; then
-              node "$dir/test/harness.mjs"
-            fi
-            python3 scripts/package.py "$dir"
+            python3 scripts/preflight.py --ci "$dir"
           done

@@ -471,7 +471,7 @@ git push origin dumate-gateway-v1.0.16
 ```
 
 4. tag 推送后 `release` workflow 自动打包并创建 Release，资产名固定为 `{插件ID}_{版本}.zip`；
-   `verify` / `release` 都走 `scripts/preflight.py --ci`，只有带 `package.json` 的插件才 `npm ci` 装依赖，其余插件零依赖直接跑 harness；
+   `verify` / `release` 都走 `scripts/preflight.py --ci`，只有带 `package.json` 的插件才装依赖：目录里有 `pnpm-lock.yaml` 用 `pnpm install --frozen-lockfile` 与 `pnpm run`，否则 `npm ci`、`npm run`，其余插件零依赖直接跑 harness；
    打包固定 zip 内时间戳，相同输入产出相同 sha256，便于核对 Release 资产；
    `verify` workflow 只跑改动过的插件，改 `scripts/`、`.github/` 或根 README 时跑全量；
 5. 上架商店：在 AiVerse 插件管理页上传打包好的 zip，进审核队列；通过后商店自动把源码展开到

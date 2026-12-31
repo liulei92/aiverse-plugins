@@ -51,8 +51,15 @@ def has_npm_script(plugin_dir: Path, name: str) -> bool:
     return bool((pkg.get("scripts") or {}).get(name))
 
 
+def node_runner(plugin_dir: Path) -> str:
+    return "pnpm" if (plugin_dir / "pnpm-lock.yaml").is_file() else "npm"
+
+
 def ensure_node_deps(plugin_dir: Path) -> None:
     if (plugin_dir / "node_modules").is_dir():
+        return
+    if node_runner(plugin_dir) == "pnpm":
+        run_checked(["pnpm", "install", "--frozen-lockfile"], plugin_dir)
         return
     lock = plugin_dir / "package-lock.json"
     cmd = ["npm", "ci" if lock.is_file() else "install", "--no-audit", "--no-fund"]
@@ -128,17 +135,18 @@ def check_plugin(name: str, ci: bool) -> None:
     has_pkg = (plugin_dir / "package.json").is_file()
     if has_pkg:
         ensure_node_deps(plugin_dir)
+        runner = node_runner(plugin_dir)
         for script in ("typecheck", "build", "check"):
             if has_npm_script(plugin_dir, script):
-                run_checked(["npm", "run", script], plugin_dir)
+                run_checked([runner, "run", script], plugin_dir)
         if has_npm_script(plugin_dir, "test"):
-            run_checked(["npm", "test"], plugin_dir)
+            run_checked([runner, "test"], plugin_dir)
         elif (plugin_dir / "test" / "harness.mjs").is_file():
             run_checked(["node", "test/harness.mjs"], plugin_dir)
         after = file_list(plugin_dir)
         if before and before != after:
             changed = sorted(key for key in set(before) | set(after) if before.get(key) != after.get(key))
-            fail(f"{name}: 构建产物与仓库不一致（{', '.join(changed[:8])}）；请在开发目录 npm run build 后重新同步")
+            fail(f"{name}: 构建产物与仓库不一致（{', '.join(changed[:8])}）；请在开发目录 {runner} run build 后重新同步")
         if not before and after:
             print(f"[{name}] 提示：构建生成了 dist / test/harness-core.mjs，记得一起提交")
         check_pages(plugin_dir, manifest)

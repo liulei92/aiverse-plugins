@@ -5022,7 +5022,7 @@ function anthropicMessageToChatCompletion(message, model) {
 
 // src/core/version.ts
 function pluginVersion() {
-  return process.env.AICODE_PLUGIN_VERSION || "1.0.15";
+  return process.env.AICODE_PLUGIN_VERSION || "1.0.16";
 }
 
 // src/core/gateway.ts

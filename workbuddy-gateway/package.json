@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "node node_modules/typescript-js/bin/tsc --noEmit -p tsconfig.json",
     "check": "node scripts/check.mjs",
     "test": "node test/harness.mjs && node test/smoke.mjs"
   },
@@ -16,6 +16,7 @@
     "@vitejs/plugin-vue": "^5.2.4",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
+    "typescript-js": "npm:typescript@^5.9.3",
     "vite": "^5.4.21",
     "vue": "^3.5.45",
     "vue-router": "^4.6.5"
