@@ -57,7 +57,8 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--aicode-space-sm, 8px);
-  padding-bottom: 64px;
+  /* tab 栏高 48px + 底部安全区 + 8px 间距，保证内容不被固定栏压住 */
+  padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
 }
 
 .tabbar {
@@ -67,15 +68,19 @@ onMounted(() => {
   bottom: 0;
   z-index: 55;
   display: flex;
-  padding-bottom: env(safe-area-inset-bottom, 0);
+  min-height: 48px;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
   border-top: 0.5px solid var(--aicode-subtle-border);
   background: var(--aicode-card-surface);
 }
 
 .tab {
   flex: 1;
-  min-height: 40px;
-  padding: 8px 0 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--aicode-on-surface-variant);
